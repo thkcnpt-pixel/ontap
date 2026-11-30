@@ -875,11 +875,13 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
 
 let baseWeightsCache = null;
 
+const DEFAULT_AI_PROXY_URL = 'https://thkc-gemini-proxy.thkc-ontap.workers.dev';
+
 export function getSavedAiProxyUrl() {
   try {
-    return localStorage.getItem(PROXY_URL_STORAGE) || '';
+    return localStorage.getItem(PROXY_URL_STORAGE) || DEFAULT_AI_PROXY_URL;
   } catch {
-    return '';
+    return DEFAULT_AI_PROXY_URL;
   }
 }
 

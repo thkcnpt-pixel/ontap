@@ -1,7 +1,7 @@
 # DANH MỤC CÁC NÂNG CẤP KIẾN TRÚC — ĐÃ TRIỂN KHAI HOÀN TẤT 100% (`PENDING_UPGRADES_ROADMAP.md`)
 
 > **Dự án:** Ứng dụng PWA Ôn Tập Đa Môn & AI Chẩn Đoán Nhận Thức Dọc (ĐGNL / KHKT) — **Dev by Thkc**  
-> **Trạng thái:** **ĐÃ HOÀN THÀNH TOÀN BỘ 4/4 HẠNG MỤC** tại phiên bản `v4.2.0` (`CACHE_VERSION = 'thkc-quiz-v4.2.0'`)  
+> **Trạng thái:** **ĐÃ HOÀN THÀNH TOÀN BỘ 4/4 HẠNG MỤC** tại phiên bản `v4.2.1` (`CACHE_VERSION = 'thkc-quiz-v4.2.1'`)  
 > **Mục đích:** Ghi nhận đặc tả kỹ thuật và nghiệm thu toàn bộ các nâng cấp nâng cao đã hoàn tất.
 
 ---
@@ -16,7 +16,7 @@ Trước khi xem các mục chờ làm, dưới đây là các nền tảng **đ
 
 ---
 
-## CHI TIẾT 4 HẠNG MỤC NÂNG CẤP ĐÃ CHỐT (CHƯA TRIỂN KHAI)
+## CHI TIẾT 4 HẠNG MỤC NÂNG CẤP ĐÃ TRIỂN KHAI HOÀN TẤT
 
 ### Hạng mục 1: Công cụ Giáo viên Tự Đưa Đề Riêng Lên Web (Teacher Custom Exam Ingestion)
 

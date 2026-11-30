@@ -140,6 +140,22 @@ export const SUBJECT_SKILL_AXES = Object.freeze({
     { id: 'th_ai', label: 'Trí tuệ nhân tạo & Khoa học dữ liệu', short: 'AI & Dữ liệu' },
     { id: 'th_hethong', label: 'Máy tính & Xã hội tri thức', short: 'Hệ thống số' },
   ],
+  hoahoc: [
+    { id: 'hh_este', label: 'Ester – Lipid & Xà phòng', short: 'Ester & Lipid' },
+    { id: 'hh_cacbo', label: 'Carbohydrate', short: 'Carbohydrate' },
+    { id: 'hh_amine', label: 'Amine – Amino acid – Protein', short: 'Amine & Protein' },
+    { id: 'hh_polime', label: 'Polymer & Vật liệu polymer', short: 'Polymer' },
+    { id: 'hh_dienhoa', label: 'Pin điện & Điện phân', short: 'Điện hóa' },
+    { id: 'hh_kimloai', label: 'Đại cương kim loại & Phức chất', short: 'Kim loại' },
+  ],
+  sinhhoc: [
+    { id: 'sh_dtpt', label: 'Di truyền phân tử (ADN, ARN)', short: 'DT Phân tử' },
+    { id: 'sh_dtnst', label: 'Di truyền NST & Quy luật Mendel', short: 'DT NST' },
+    { id: 'sh_dtqt', label: 'Di truyền quần thể & Người', short: 'DT Quần thể' },
+    { id: 'sh_tienhoa', label: 'Tiến hóa & Hình thành loài', short: 'Tiến hóa' },
+    { id: 'sh_sinhthai', label: 'Sinh thái học & Hệ sinh thái', short: 'Sinh thái' },
+    { id: 'sh_thucnghiem', label: 'Bài tập Phả hệ & Vận dụng thực tế', short: 'Phả hệ & VD' },
+  ],
 });
 
 /* --------------------------------------------------------------------------
@@ -275,6 +291,10 @@ const TOPIC_TO_AXIS = Object.freeze({
   'tinhoc:AI': 'th_ai', 'tinhoc:MANG': 'th_mang', 'tinhoc:WEB': 'th_html',
   'tinhoc:CSDL': 'th_csdl', 'tinhoc:LAPTRINH': 'th_python',
   'tinhoc:DAODUC': 'th_hethong', 'tinhoc:HUONGNGHIEP': 'th_hethong',
+  'hoahoc:ESTE': 'hh_este', 'hoahoc:CACBO': 'hh_cacbo', 'hoahoc:AMINE': 'hh_amine',
+  'hoahoc:POLIME': 'hh_polime', 'hoahoc:DIENHOA': 'hh_dienhoa', 'hoahoc:KIMLOAI': 'hh_kimloai',
+  'sinhhoc:DTPT': 'sh_dtpt', 'sinhhoc:DTNST': 'sh_dtnst', 'sinhhoc:DTQT': 'sh_dtqt',
+  'sinhhoc:TIENHOA': 'sh_tienhoa', 'sinhhoc:SINHTHAI': 'sh_sinhthai',
 });
 
 /**

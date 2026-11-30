@@ -36,7 +36,9 @@ import {
   saveAiProxyUrl,
 } from '../services/knowledge-graph.service.js';
 import {
+  MAX_CLASSES_PER_TEACHER,
   createClassroom,
+  deleteClassroom,
   fetchTeacherClasses,
   requestJoinClassByCode,
   reviewClassMember,
@@ -50,6 +52,7 @@ import {
   fetchApprovedClassAssignmentsForStudent,
   fetchSubmissionsAndAnalyzeClass,
 } from '../services/classroom.service.js';
+import { ADMIN_EMAIL } from '../core/firebase.js';
 import {
   loadQuestionsByKeys,
   loadTopics,
@@ -58,12 +61,18 @@ import {
   exportAllOverlaysSnapshot,
 } from '../services/data.service.js';
 import {
+  EXAM_TEMPLATE_SAMPLE,
+  GEMINI_EXAM_PROMPT,
+  compressImageFileToDataUrl,
   parseWordTextToQuestions,
   parseExamTextWithGemini,
+  extractStructuredDocxFile,
+  reattachDocxImagesToQuestions,
   saveTeacherCustomExam,
 } from '../services/exam-ingest.service.js';
 import {
   stageCandidateQuestionsFromTeacherExam,
+  publishContributedQuestionsToSystem,
   fetchCandidateQuestions,
   manuallyPromoteOrRejectCandidate,
   fetchQuestionErrataReports,
@@ -72,42 +81,64 @@ import {
 import { startQuiz } from '../quiz/controller.js';
 
 let toastFn = () => {};
+let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận thao tác?');
 let selectedRadarSubject = 'toan';
 let activeTeacherExamId = null;
 
+function activateTeacherTab(tabKey) {
+  const key = tabKey || 'classes';
+  document.querySelectorAll('[data-teacher-tab]').forEach((btn) => {
+    const isMatch = /** @type {HTMLElement} */ (btn).dataset.teacherTab === key;
+    btn.classList.toggle('is-active', isMatch);
+    btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+  });
+  document.querySelectorAll('[data-teacher-pane]').forEach((pane) => {
+    const isMatch = /** @type {HTMLElement} */ (pane).dataset.teacherPane === key;
+    /** @type {HTMLElement} */ (pane).hidden = !isMatch;
+  });
+}
+
 /**
  * Khởi tạo toàn bộ sự kiện cho AI Dashboard & Classroom LMS.
- * @param {{toast: Function}} helpers
+ * @param {{toast?: Function, confirm?: Function}} helpers
  */
-export function initAiLmsDashboard({ toast } = {}) {
+export function initAiLmsDashboard({ toast, confirm } = {}) {
   if (typeof toast === 'function') toastFn = toast;
+  if (typeof confirm === 'function') confirmFn = confirm;
 
-  // 1) Nút chuyển đổi chế độ Học Sinh <-> Giáo Viên trên Topbar
-  document.getElementById('btn-switch-role')?.addEventListener('click', async () => {
-    const user = getState('user');
-    const currentView = user?.viewRole || 'student';
-    const nextView = currentView === 'teacher' ? 'student' : 'teacher';
+  // 1) Chuyển đổi độc lập giữa Không gian Học Sinh <-> Không gian Giáo Viên
+  const switchToRole = async (nextView) => {
     await switchUserRoleMode(nextView);
     syncRoleModeUI();
+    await navigate(nextView === 'teacher' ? 'teacher' : 'home', { replace: true });
     toastFn(
       nextView === 'teacher'
-        ? '👨‍🏫 Đã chuyển sang Chế độ Giáo Viên (Quản lý lớp, duyệt học sinh & ra đề online).'
-        : '🎓 Đã chuyển sang Chế độ Học Sinh (Làm bài & AI chẩn đoán năng lực).',
+        ? '👨‍🏫 Đã chuyển sang Không gian Giáo viên.'
+        : '🎓 Đã chuyển sang Không gian Học sinh.',
       'info'
     );
+  };
+
+  document.getElementById('btn-switch-role')?.addEventListener('click', () => {
+    switchToRole('teacher');
   });
 
-  // 2) Các nút điều hướng mở màn hình AI Học Sinh & Màn hình Giáo Viên LMS
+  document.getElementById('btn-teacher-switch-student')?.addEventListener('click', () => {
+    switchToRole('student');
+  });
+
+  // 1b) Chuyển Tab chuyên biệt trong Không gian Giáo viên
+  document.querySelectorAll('[data-teacher-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activateTeacherTab(/** @type {HTMLElement} */ (btn).dataset.teacherTab || 'classes');
+    });
+  });
+
+  // 2) Các nút điều hướng màn hình AI Học Sinh
   document.getElementById('btn-open-ai-screen')?.addEventListener('click', () => {
     navigate('ai');
   });
-  document.getElementById('btn-open-teacher-screen')?.addEventListener('click', () => {
-    navigate('teacher');
-  });
   document.getElementById('btn-ai-back-home')?.addEventListener('click', () => {
-    navigate('home');
-  });
-  document.getElementById('btn-teacher-back-home')?.addEventListener('click', () => {
     navigate('home');
   });
 
@@ -170,6 +201,7 @@ export function initAiLmsDashboard({ toast } = {}) {
         subjectId: exam.subjectId,
         subjectName: `📋 ${exam.title}`,
         assignmentId: exam.id,
+        analyticsTier: exam.analyticsTier || (exam.isCustomTeacherExam && exam.allowSelectiveHarvest === false ? 'basic' : 'deep'),
         customDurationMin: exam.durationMin,
         questions,
       });
@@ -320,41 +352,49 @@ export function initAiLmsDashboard({ toast } = {}) {
     exportClassReportCsv();
   });
 
-  // 11) Giáo viên: Bóc tách đề riêng từ văn bản Word / Google Docs (Offline Regex hoặc Gemini AI)
+  // 11) Giáo viên: Bóc tách đề riêng từ văn bản Word / .docx (Offline 0 token hoặc AI chữ siêu nhẹ)
   document.getElementById('btn-parse-word-offline')?.addEventListener('click', () => {
     const rawEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('custom-exam-raw-text'));
     const subjEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'));
-    const parsed = parseWordTextToQuestions(rawEl?.value || '', subjEl?.value || 'toan');
+    const parsed = reattachDocxImagesToQuestions(
+      parseWordTextToQuestions(rawEl?.value || '', subjEl?.value || 'toan'),
+      lastDocxImageMap
+    );
     if (!parsed.length) {
       toastFn('Chưa nhận diện được câu hỏi. Hãy bắt đầu mỗi câu bằng "Câu 1: ..." kèm phương án A. B. C. D. hoặc Đáp án.', 'warning');
       return;
     }
     customIngestQuestions = parsed;
     renderCustomIngestPreview();
-    toastFn(`⚡ Đã bóc tách nhanh ${parsed.length} câu hỏi & tự động gợi ý nhãn Chuyên đề / Mức độ!`, 'success');
+    toastFn(`⚡ Đã bóc tách nhanh ${parsed.length} câu hỏi!`, 'success');
   });
 
   document.getElementById('btn-parse-word-gemini')?.addEventListener('click', async () => {
     const rawEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('custom-exam-raw-text'));
     const subjEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'));
+    const harvestEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-allow-harvest'));
     const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-parse-word-gemini'));
     if (!rawEl?.value?.trim()) {
-      toastFn('Vui lòng dán văn bản đề thi vào ô bên trên trước.', 'warning');
+      toastFn('Vui lòng tải file .docx hoặc dán văn bản đề thi vào ô bên trên trước.', 'warning');
       return;
     }
+    const allowClassify = harvestEl ? harvestEl.checked : true;
     if (btn) btn.disabled = true;
-    toastFn('✨ Gemini AI đang bóc tách cấu trúc đề và phân loại Chuyên đề / Mức độ...', 'info');
+    toastFn('✨ AI đang bóc tách cấu trúc văn bản đề thi...', 'info');
     try {
-      const parsed = await parseExamTextWithGemini(rawEl.value, subjEl?.value || 'toan');
+      const parsed = reattachDocxImagesToQuestions(
+        await parseExamTextWithGemini(rawEl.value, subjEl?.value || 'toan', { classify: allowClassify }),
+        lastDocxImageMap
+      );
       if (!parsed.length) {
         toastFn('AI không trích xuất được câu hỏi nào từ văn bản này.', 'warning');
         return;
       }
       customIngestQuestions = parsed;
       renderCustomIngestPreview();
-      toastFn(`✨ Gemini đã chuẩn hóa ${parsed.length} câu hỏi chuẩn KaTeX!`, 'success');
+      toastFn(`✨ AI đã bóc tách ${parsed.length} câu hỏi chuẩn KaTeX!`, 'success');
     } catch (err) {
-      toastFn(err.message || 'Lỗi gọi Gemini AI Parser.', 'error');
+      toastFn(err.message || 'Lỗi gọi AI Parser.', 'error');
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -384,6 +424,107 @@ export function initAiLmsDashboard({ toast } = {}) {
   document.getElementById('btn-save-publish-custom-exam')?.addEventListener('click', async () => {
     await handleSaveAndPublishCustomExam();
   });
+
+  // 11b) Khối gợi ý mẫu đề 3 dạng & Prompt Gemini sao chép nhanh
+  const samplePre = document.getElementById('ingest-template-preview');
+  if (samplePre) samplePre.textContent = EXAM_TEMPLATE_SAMPLE;
+
+  const copyTextSafe = async (txt, msg) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      toastFn(msg, 'success');
+    } catch {
+      toastFn('Trình duyệt chặn copy tự động — hãy bôi đen sao chép thủ công.', 'warning');
+    }
+  };
+
+  document.getElementById('btn-copy-exam-template')?.addEventListener('click', () => {
+    copyTextSafe(EXAM_TEMPLATE_SAMPLE, '📋 Đã sao chép mẫu đề 3 dạng chuẩn!');
+  });
+  document.getElementById('btn-fill-exam-template')?.addEventListener('click', () => {
+    const rawEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('custom-exam-raw-text'));
+    if (rawEl) {
+      rawEl.value = EXAM_TEMPLATE_SAMPLE;
+      rawEl.focus();
+      toastFn('⚡ Đã điền mẫu đề vào ô nhập — bấm "Bóc Tách Nhanh" để xem thử.', 'info');
+    }
+  });
+  document.getElementById('btn-copy-gemini-prompt')?.addEventListener('click', () => {
+    copyTextSafe(GEMINI_EXAM_PROMPT, '✨ Đã sao chép Prompt gợi ý Gemini! Dán vào Gemini kèm ảnh/file đề thi của bạn.');
+  });
+
+  // 11c) Đọc trực tiếp file Word (.docx) bằng giải mã XML trên trình duyệt (0 token ảnh, tự chuyển OMML->LaTeX & rút ảnh)
+  document.getElementById('custom-exam-docx-file')?.addEventListener('change', async (e) => {
+    const input = /** @type {HTMLInputElement} */ (e.target);
+    const file = input.files?.[0];
+    if (!file) return;
+    const rawEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('custom-exam-raw-text'));
+    const subjEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'));
+    toastFn(`📄 Đang giải mã công thức & ảnh từ ${file.name} (0 token)...`, 'info');
+    try {
+      const { text, imageMap, imageCount, mathCount, hasMathType } = await extractStructuredDocxFile(file);
+      if (!text) throw new Error('Không tìm thấy văn bản trong file .docx này.');
+      lastDocxImageMap = imageMap || {};
+      if (rawEl) rawEl.value = text;
+
+      if (hasMathType) {
+        toastFn('⚠️ File có công thức MathType cũ: trong Word hãy bấm MathType → Toggle TeX rồi lưu và tải lại để giữ 100% công thức!', 'warning');
+      }
+
+      const parsed = reattachDocxImagesToQuestions(
+        parseWordTextToQuestions(text, subjEl?.value || 'toan'),
+        lastDocxImageMap
+      );
+      if (parsed.length) {
+        customIngestQuestions = parsed;
+        renderCustomIngestPreview();
+        toastFn(`📄 Đã đọc ${file.name}: ${parsed.length} câu · ${mathCount} công thức · ${imageCount} ảnh!`, 'success');
+      } else {
+        toastFn(`📄 Đã rút văn bản (${mathCount} công thức, ${imageCount} ảnh). Hãy bấm "Bóc Tách Bằng AI" nếu đề có bố cục phức tạp.`, 'info');
+      }
+    } catch (err) {
+      toastFn(err.message || 'Không đọc được file Word (.docx).', 'error');
+    } finally {
+      input.value = '';
+    }
+  });
+
+  // 11d) Trình soạn/sửa trực quan từng câu hỏi (Visual Question Editor)
+  document.getElementById('btn-add-manual-question')?.addEventListener('click', () => {
+    openQuestionEditor(-1);
+  });
+  initQuestionEditorEvents();
+
+  // 11e) Thanh chọn đề, tìm kiếm, lọc & sắp xếp trên Tab Thống kê
+  document.getElementById('analytics-exam-select')?.addEventListener('change', async (e) => {
+    const sel = /** @type {HTMLSelectElement} */ (e.target);
+    activeTeacherExamId = sel.value || null;
+    const exam = cachedTeacherAssignments.find((a) => a.id === activeTeacherExamId) || null;
+    await renderTeacherExamAnalytics(exam);
+  });
+  ['analytics-search-input', 'analytics-filter-select', 'analytics-sort-select'].forEach((id) => {
+    const el = document.getElementById(id);
+    el?.addEventListener(id === 'analytics-search-input' ? 'input' : 'change', () => {
+      rerenderAnalyticsTableOnly();
+    });
+  });
+
+  // Đóng popup chi tiết học sinh
+  const detailDialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('student-detail-dialog'));
+  document.addEventListener('click', (e) => {
+    if (/** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-action="close-student-detail"]')) {
+      if (detailDialog?.open && typeof detailDialog.close === 'function') detailDialog.close();
+      else detailDialog?.removeAttribute('open');
+      document.body.classList.remove('is-locked');
+    }
+  });
+  detailDialog?.addEventListener('click', (e) => {
+    if (e.target === detailDialog) {
+      if (detailDialog.open && typeof detailDialog.close === 'function') detailDialog.close();
+      document.body.classList.remove('is-locked');
+    }
+  });
+  detailDialog?.addEventListener('close', () => document.body.classList.remove('is-locked'));
 
   // 12) Xuất gói Lớp phủ Delta-Sync (`export-overlay.json`) về máy để gộp vào Git định kỳ
   document.getElementById('btn-export-overlay-json')?.addEventListener('click', async () => {
@@ -433,27 +574,15 @@ async function triggerAdaptiveRemedialQuiz(subjectId = 'toan') {
 
 export function syncRoleModeUI() {
   const user = getState('user');
-  const viewRole = user?.viewRole || 'student';
-  const roleSwitchBtn = document.getElementById('btn-switch-role');
-  const roleBadge = document.getElementById('user-role-badge');
-  const teacherBanner = document.getElementById('home-teacher-quickbar');
-
-  if (roleBadge) {
-    if (viewRole === 'teacher') {
-      roleBadge.textContent = '👨‍🏫 Giáo viên';
-      roleBadge.className = 'badge badge--warn';
-    } else {
-      roleBadge.textContent = '🎓 Học sinh';
-      roleBadge.className = 'badge badge--info';
-    }
+  const teacherEmailEl = document.getElementById('teacher-user-email');
+  if (teacherEmailEl && user?.email) {
+    teacherEmailEl.textContent = user.email;
   }
 
-  if (roleSwitchBtn) {
-    roleSwitchBtn.textContent = viewRole === 'teacher' ? '⇄ Chế độ Học sinh' : '⇄ Chế độ Giáo viên';
-  }
-
-  if (teacherBanner) {
-    teacherBanner.hidden = viewRole !== 'teacher';
+  // Nút xuất gói cập nhật Git chỉ dành cho tài khoản Admin
+  const exportOverlayBtn = document.getElementById('btn-export-overlay-json');
+  if (exportOverlayBtn) {
+    exportOverlayBtn.hidden = user?.email !== ADMIN_EMAIL;
   }
 
   refreshHomeAiSummaryBar();
@@ -550,6 +679,7 @@ export async function refreshStudentClassroomWidget() {
           subjectId: ex.subjectId,
           subjectName: `📋 ${ex.title}`,
           assignmentId: ex.id,
+          analyticsTier: ex.analyticsTier || (ex.isCustomTeacherExam && ex.allowSelectiveHarvest === false ? 'basic' : 'deep'),
           customDurationMin: ex.durationMin,
           questions,
         });
@@ -746,6 +876,9 @@ function buildRadarChartSvg(axesData) {
 
 let lastAnalyzedReport = null;
 let lastAnalyzedSubmissions = [];
+let lastAnalyzedExam = null;
+let lastDocxImageMap = {};
+let cachedTeacherAssignments = [];
 let cachedTeacherTopics = [];
 let blueprintRowSeq = 1;
 let blueprintRows = [];
@@ -1141,6 +1274,23 @@ export async function renderTeacherLmsScreen() {
   await populateTeacherScopeSelects();
   const classes = await fetchTeacherClasses();
   const assignments = await fetchTeacherAssignments();
+  cachedTeacherAssignments = assignments;
+
+  // Cập nhật dropdown chọn đề trên Tab Thống kê
+  const analyticsExamSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-exam-select'));
+  if (analyticsExamSel) {
+    if (!assignments.length) {
+      analyticsExamSel.innerHTML = '<option value="">Chưa có đề thi nào</option>';
+    } else {
+      if (!activeTeacherExamId || !assignments.some((a) => a.id === activeTeacherExamId)) {
+        activeTeacherExamId = assignments[0].id;
+      }
+      analyticsExamSel.innerHTML = assignments
+        .map((a) => `<option value="${escapeHtml(a.id)}">📋 ${escapeHtml(a.title)} (Mã: ${escapeHtml(a.code)})</option>`)
+        .join('');
+      analyticsExamSel.value = activeTeacherExamId;
+    }
+  }
 
   // 1) Cập nhật dropdown chọn Lớp khi giao đề (cho cả Ma trận & Đề riêng Giáo viên)
   const classOptionsHtml = '<option value="">🌐 Mở tự do theo Mã Đề 6 số (Mọi học sinh có mã)</option>' +
@@ -1150,11 +1300,23 @@ export async function renderTeacherLmsScreen() {
   if (classSelect) classSelect.innerHTML = classOptionsHtml;
   if (customClassSelect) customClassSelect.innerHTML = classOptionsHtml;
 
+  // 1b) Cập nhật bộ đếm giới hạn tối đa 5 lớp học / giáo viên
+  const isAtClassLimit = classes.length >= MAX_CLASSES_PER_TEACHER;
+  const quotaBadge = document.getElementById('teacher-class-quota-badge');
+  if (quotaBadge) {
+    quotaBadge.textContent = `${classes.length} / ${MAX_CLASSES_PER_TEACHER} lớp`;
+    quotaBadge.className = `badge ${isAtClassLimit ? 'badge--warn' : 'badge--info'}`;
+  }
+  const limitNotice = document.getElementById('teacher-class-limit-notice');
+  if (limitNotice) limitNotice.hidden = !isAtClassLimit;
+  const createClassBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-create-class'));
+  if (createClassBtn) createClassBtn.disabled = isAtClassLimit;
+
   // 2) Render danh sách Lớp học & Danh sách Học sinh chờ duyệt (`pending` -> `approved`)
   const classesContainer = document.getElementById('teacher-classes-list');
   if (classesContainer) {
     if (classes.length === 0) {
-      classesContainer.innerHTML = '<p class="muted small">Bạn chưa tạo lớp học nào. Hãy tạo lớp ở khung bên trái để lấy Mã Lớp 6 ký tự cho học sinh.</p>';
+      classesContainer.innerHTML = '<p class="muted small">Chưa có lớp học nào. Hãy tạo lớp mới phía trên để nhận Mã Lớp 6 ký tự.</p>';
     } else {
       classesContainer.innerHTML = '';
       classes.forEach((cls) => {
@@ -1170,10 +1332,29 @@ export async function renderTeacherLmsScreen() {
               <strong>🏫 ${escapeHtml(cls.name)}</strong>
               <span class="badge badge--info">Mã lớp: ${escapeHtml(cls.code)}</span>
             </div>
-            <span class="small muted">✓ ${approvedList.length} chính thức · ⏳ ${pendingList.length} chờ duyệt</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="small muted">✓ ${approvedList.length} chính thức · ⏳ ${pendingList.length} chờ duyệt</span>
+              <button type="button" class="btn btn--ghost btn--sm btn-delete-class" title="Xóa lớp học này">🗑️ Xóa lớp</button>
+            </div>
           </div>
           <div class="lms-member-section"></div>
         `;
+
+        card.querySelector('.btn-delete-class')?.addEventListener('click', async () => {
+          const ok = await confirmFn({
+            title: 'Xóa lớp học',
+            message: `Bạn có chắc chắn muốn xóa lớp "${cls.name}" (Mã: ${cls.code})? Hành động này không thể hoàn tác.`,
+            okText: 'Xóa lớp',
+          });
+          if (!ok) return;
+          try {
+            await deleteClassroom(cls.id);
+            toastFn(`🗑️ Đã xóa lớp "${cls.name}".`, 'info');
+            await renderTeacherLmsScreen();
+          } catch (err) {
+            toastFn(err.message || 'Không thể xóa lớp học.', 'error');
+          }
+        });
 
         const memberSec = card.querySelector('.lms-member-section');
         if (members.length === 0) {
@@ -1250,6 +1431,7 @@ export async function renderTeacherLmsScreen() {
         item.querySelector('.btn-view-analytics')?.addEventListener('click', async () => {
           activeTeacherExamId = ex.id;
           await renderTeacherLmsScreen();
+          activateTeacherTab('analytics');
         });
         examsContainer.appendChild(item);
       });
@@ -1298,8 +1480,9 @@ async function renderCustomIngestPreview() {
 
     const tSel = document.createElement('select');
     tSel.className = 'input';
-    tSel.style.maxWidth = '155px';
-    tSel.style.minHeight = '28px';
+    tSel.style.maxWidth = '195px';
+    tSel.style.minHeight = '32px';
+    tSel.style.whiteSpace = 'nowrap';
     topics.forEach((t) => {
       const opt = document.createElement('option');
       opt.value = t.id;
@@ -1322,6 +1505,15 @@ async function renderCustomIngestPreview() {
     lSel.value = q.levelId || 'TH';
     lSel.addEventListener('change', () => { q.levelId = lSel.value; });
 
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn btn--ghost btn--sm';
+    const hasImg = Boolean(q.image || (Array.isArray(q.options) && q.options.some((o) => o?.image)));
+    editBtn.textContent = hasImg ? '✏️ Sửa · 🖼️' : '✏️ Sửa / Ảnh';
+    editBtn.addEventListener('click', () => {
+      openQuestionEditor(idx);
+    });
+
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn btn--ghost btn--sm';
@@ -1331,7 +1523,7 @@ async function renderCustomIngestPreview() {
       renderCustomIngestPreview();
     });
 
-    tagControls.append(tSel, lSel, delBtn);
+    tagControls.append(tSel, lSel, editBtn, delBtn);
     head.append(label, tagControls);
 
     const textEl = document.createElement('div');
@@ -1373,13 +1565,15 @@ async function handleSaveAndPublishCustomExam() {
 
     let harvestMsg = '';
     if (teacherExamDoc.allowSelectiveHarvest) {
-      const stagedRes = await stageCandidateQuestionsFromTeacherExam(teacherExamDoc, preparedQuestions);
-      harvestMsg = ` · Đưa ${stagedRes.staged} câu vào kho ứng viên (${stagedRes.duplicates} câu trùng đã lọc)`;
+      const pubRes = await publishContributedQuestionsToSystem(teacherExamDoc, preparedQuestions);
+      await stageCandidateQuestionsFromTeacherExam(teacherExamDoc, preparedQuestions);
+      harvestMsg = ` · Đã phân loại & đưa ${pubRes.published} câu mới lên ngân hàng chung (${pubRes.duplicates} câu trùng đã bỏ qua)`;
     }
 
     if (titleEl) titleEl.value = '';
     if (rawEl) rawEl.value = '';
     customIngestQuestions = [];
+    lastDocxImageMap = {};
     await renderCustomIngestPreview();
     activeTeacherExamId = teacherExamDoc.id;
     toastFn(`🎉 Đã lưu Đề riêng — Mã Đề 6 số: ${teacherExamDoc.code}${harvestMsg}`, 'success');
@@ -1501,75 +1695,243 @@ async function renderHarvesterAndErrataConsole() {
   }
 }
 
+function buildScoreDistributionSvg(submissions) {
+  const buckets = [
+    { label: '< 3.5', count: 0, color: '#fb7185' },
+    { label: '3.5–5', count: 0, color: '#f97316' },
+    { label: '5–6.5', count: 0, color: '#fbbf24' },
+    { label: '6.5–8', count: 0, color: '#6ea0ff' },
+    { label: '8–10', count: 0, color: '#4ade80' },
+  ];
+  submissions.forEach((s) => {
+    const sc = Number(s.score) || 0;
+    if (sc < 3.5) buckets[0].count += 1;
+    else if (sc < 5) buckets[1].count += 1;
+    else if (sc < 6.5) buckets[2].count += 1;
+    else if (sc < 8) buckets[3].count += 1;
+    else buckets[4].count += 1;
+  });
+
+  const maxCount = Math.max(1, ...buckets.map((b) => b.count));
+  const w = 360;
+  const h = 156;
+  const barW = 44;
+  const gap = 22;
+  const startX = 24;
+  const baseY = 126;
+  const maxBarH = 92;
+
+  const barsSvg = buckets
+    .map((b, i) => {
+      const x = startX + i * (barW + gap);
+      const bh = Math.max(b.count > 0 ? 8 : 2, Math.round((b.count / maxCount) * maxBarH));
+      const y = baseY - bh;
+      const pct = submissions.length ? Math.round((b.count / submissions.length) * 100) : 0;
+      return `
+        <g>
+          <rect x="${x}" y="${y}" width="${barW}" height="${bh}" rx="6" fill="${b.color}" opacity="${b.count > 0 ? '0.92' : '0.22'}" />
+          <text x="${x + barW / 2}" y="${y - 6}" text-anchor="middle" fill="currentColor" font-size="11" font-weight="700">${b.count} (${pct}%)</text>
+          <text x="${x + barW / 2}" y="${baseY + 18}" text-anchor="middle" fill="currentColor" opacity="0.7" font-size="11">${b.label}</text>
+        </g>
+      `;
+    })
+    .join('');
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="156" role="img" aria-label="Biểu đồ phổ điểm học sinh">
+      <line x1="16" y1="${baseY}" x2="${w - 16}" y2="${baseY}" stroke="currentColor" opacity="0.18" />
+      ${barsSvg}
+    </svg>
+  `;
+}
+
+function getFilteredSortedSubmissions() {
+  const search = (/** @type {HTMLInputElement|null} */ (document.getElementById('analytics-search-input'))?.value || '').trim().toLowerCase();
+  const filter = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-filter-select'))?.value || 'all';
+  const sort = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-sort-select'))?.value || 'score_desc';
+
+  let list = [...(lastAnalyzedSubmissions || [])];
+  if (search) {
+    list = list.filter((s) =>
+      String(s.studentName || '').toLowerCase().includes(search) ||
+      String(s.studentEmail || '').toLowerCase().includes(search)
+    );
+  }
+  if (filter === 'good') list = list.filter((s) => (Number(s.score) || 0) >= 8);
+  else if (filter === 'mid') list = list.filter((s) => (Number(s.score) || 0) >= 5 && (Number(s.score) || 0) < 8);
+  else if (filter === 'low') list = list.filter((s) => (Number(s.score) || 0) < 5);
+  else if (filter === 'warn') list = list.filter((s) => (Number(s.tabSwitches) || 0) > 0);
+
+  if (sort === 'score_asc') list.sort((a, b) => (a.score || 0) - (b.score || 0));
+  else if (sort === 'time_asc') list.sort((a, b) => (a.durationSec || 0) - (b.durationSec || 0));
+  else if (sort === 'name_asc') list.sort((a, b) => String(a.studentName || '').localeCompare(String(b.studentName || ''), 'vi'));
+  else list.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+  return list;
+}
+
+function openStudentSubmissionDetail(sub) {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('student-detail-dialog'));
+  const titleEl = document.getElementById('student-detail-title');
+  const subEl = document.getElementById('student-detail-sub');
+  const bodyEl = document.getElementById('student-detail-body');
+  if (!dialog || !bodyEl) return;
+
+  if (titleEl) titleEl.textContent = sub.studentName || 'Học sinh';
+  if (subEl) subEl.textContent = `${sub.studentEmail || ''} · Đề: ${lastAnalyzedExam?.title || ''}`;
+
+  const durStr = `${Math.floor((sub.durationSec || 0) / 60)} phút ${(sub.durationSec || 0) % 60} giây`;
+  const wrongIds = Array.isArray(sub.wrongIds) ? sub.wrongIds : [];
+  const wrongListHtml = wrongIds.length
+    ? `<div class="chip-list" style="margin-top:6px">${wrongIds.map((id) => `<span class="badge badge--bad">${escapeHtml(String(id).split('-').pop() || id)}</span>`).join('')}</div>`
+    : '<p class="small text-ok" style="margin-top:6px">✓ Không có câu sai!</p>';
+
+  const isBasicExam = lastAnalyzedExam?.analyticsTier === 'basic'
+    || (lastAnalyzedExam?.isCustomTeacherExam && lastAnalyzedExam?.allowSelectiveHarvest === false);
+
+  const aiInsightBoxHtml = isBasicExam
+    ? ''
+    : `
+    <div class="lms-box">
+      <strong class="small">🧠 Nhận xét AI</strong>
+      <p class="small muted">${escapeHtml(sub.aiHeadline || 'Học sinh đã hoàn thành bài kiểm tra.')}</p>
+    </div>`;
+
+  bodyEl.innerHTML = `
+    <div class="analytics-kpi-grid">
+      <div class="analytics-kpi-card"><small>Điểm số</small><strong>${sub.score} đ</strong></div>
+      <div class="analytics-kpi-card"><small>Đúng / Tổng</small><strong>${sub.correct}/${sub.total}</strong></div>
+      <div class="analytics-kpi-card"><small>Thời gian làm</small><strong>${durStr}</strong></div>
+      <div class="analytics-kpi-card"><small>Rời màn hình</small><strong>${sub.tabSwitches || 0} lần</strong></div>
+    </div>
+    ${aiInsightBoxHtml}
+    <div class="lms-box">
+      <strong class="small">❌ Các câu làm sai (${wrongIds.length} câu)</strong>
+      ${wrongListHtml}
+    </div>
+  `;
+
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+  document.body.classList.add('is-locked');
+}
+
+function rerenderAnalyticsTableOnly() {
+  const tbody = document.getElementById('teacher-analytics-tbody');
+  if (!tbody) return;
+  const list = getFilteredSortedSubmissions();
+
+  if (!list.length) {
+    tbody.innerHTML = '<tr><td colspan="7" class="muted small" style="text-align:center;padding:14px">Không có học sinh nào khớp bộ lọc.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = '';
+  list.forEach((s, idx) => {
+    const badgeCls = s.score >= 8 ? 'status-badge--good' : s.score >= 5 ? 'status-badge--mid' : 'status-badge--low';
+    const cheatWarn = s.tabSwitches > 0
+      ? `<span class="badge badge--warn">⚠️ ${s.tabSwitches} lần</span>`
+      : '<span class="small muted">Ổn định</span>';
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${idx + 1}</td>
+      <td><strong>${escapeHtml(s.studentName)}</strong><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
+      <td><span class="status-badge ${badgeCls}">${s.score} đ</span></td>
+      <td>${s.correct}/${s.total}</td>
+      <td>${Math.floor((s.durationSec || 0) / 60)}p ${(s.durationSec || 0) % 60}s</td>
+      <td>${cheatWarn}</td>
+      <td><button type="button" class="btn btn--ghost btn--sm btn-student-detail">👁️ Chi tiết</button></td>
+    `;
+    tr.querySelector('.btn-student-detail')?.addEventListener('click', () => openStudentSubmissionDetail(s));
+    tbody.appendChild(tr);
+  });
+}
+
 async function renderTeacherExamAnalytics(exam) {
   const wrap = document.getElementById('teacher-ai-analytics-panel');
   if (!wrap) return;
 
   if (!exam) {
-    wrap.innerHTML = '<p class="muted small">Hãy chọn hoặc tạo một đề thi để xem báo cáo phân tích AI toàn lớp.</p>';
+    wrap.innerHTML = '<p class="muted small">Chưa có đề thi nào để thống kê. Hãy tạo đề ở tab Ma trận hoặc Đưa đề riêng.</p>';
     return;
   }
 
   const { submissions, report } = await fetchSubmissionsAndAnalyzeClass(exam.id, exam);
+  lastAnalyzedExam = exam;
   lastAnalyzedReport = report;
   lastAnalyzedSubmissions = submissions;
 
-  const topWrongHtml = report.topWrongQuestions.length > 0
+  const scores = submissions.map((s) => Number(s.score) || 0);
+  const maxScore = scores.length ? Math.max(...scores).toFixed(2) : '—';
+  const minScore = scores.length ? Math.min(...scores).toFixed(2) : '—';
+  const passCount = scores.filter((sc) => sc >= 5).length;
+  const passRate = scores.length ? Math.round((passCount / scores.length) * 100) : 0;
+
+  const topWrongBarsHtml = report.topWrongQuestions.length > 0
     ? report.topWrongQuestions
-        .map((q) => `<span class="ai-archetype-chip" style="--arch-color:#f7768e">Câu ${escapeHtml(q.shortId)}: <strong>${q.wrongRatePercent}% sai</strong> (${q.wrongCount} HS)</span>`)
+        .slice(0, 6)
+        .map((q) => `
+          <div class="wrong-bar-row">
+            <div style="display:flex;justify-content:space-between;font-size:12px">
+              <span><strong>Câu ${escapeHtml(q.shortId)}</strong></span>
+              <span class="text-bad"><strong>${q.wrongRatePercent}% sai</strong> (${q.wrongCount} HS)</span>
+            </div>
+            <div class="wrong-bar-track"><div class="wrong-bar-fill" style="width:${Math.min(100, q.wrongRatePercent)}%"></div></div>
+          </div>
+        `)
         .join('')
-    : '<span class="muted small">Chưa có câu sai nổi bật.</span>';
+    : '<p class="muted small">Chưa có câu sai nổi bật.</p>';
 
-  const subRowsHtml = submissions.length > 0
-    ? submissions
-        .map((s, idx) => {
-          const badgeCls = s.score >= 8 ? 'status-badge--good' : s.score >= 5 ? 'status-badge--mid' : 'status-badge--low';
-          const cheatWarn = s.tabSwitches > 0
-            ? `<span class="badge badge--warn" title="Số lần rời màn hình thi">⚠️ Rời tab ${s.tabSwitches} lần</span>`
-            : '<span class="small muted">Nghiêm túc</span>';
-          return `
-            <tr>
-              <td>${idx + 1}</td>
-              <td><strong>${escapeHtml(s.studentName)}</strong><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
-              <td><span class="status-badge ${badgeCls}">${s.score} đ</span></td>
-              <td>${s.correct}/${s.total}</td>
-              <td>${Math.round((s.durationSec || 0) / 60)}p ${(s.durationSec || 0) % 60}s</td>
-              <td>${cheatWarn}</td>
-              <td class="small">${escapeHtml(s.aiHeadline || 'Đã phân tích')}</td>
-            </tr>
-          `;
-        })
-        .join('')
-    : '<tr><td colspan="7" class="muted small" style="text-align:center;padding:14px">Chưa có học sinh nào nộp bài cho mã đề này.</td></tr>';
+  const isBasicExam = exam.analyticsTier === 'basic'
+    || (exam.isCustomTeacherExam && exam.allowSelectiveHarvest === false);
 
-  wrap.innerHTML = `
-    <div class="ai-result-card" style="margin-bottom:14px">
-      <div class="ai-result-card__head">
-        <span class="badge badge--info">✨ Báo Cáo Sư Phạm AI Toàn Lớp — Đề: ${escapeHtml(exam.title)} (Mã: ${escapeHtml(exam.code)})</span>
-        <span class="small muted">Số bài nộp: <strong>${report.count}</strong> · Điểm TB: <strong>${report.avgScore}đ</strong> (σ = ${report.stdDev})</span>
-      </div>
-      <p class="ai-result-card__desc" style="margin:8px 0">${escapeHtml(report.pedagogicalAdvice)}</p>
-
+  const deepAnalyticsBlockHtml = isBasicExam
+    ? `
+    <div class="lms-box" style="margin-bottom:12px">
+      <span class="small muted">ℹ️ Đề thi này đang ở <strong>chế độ Cơ bản</strong> (không đóng góp câu hỏi vào ngân hàng chung) nên chỉ hiển thị điểm số, phổ điểm và thống kê câu sai cơ bản.</span>
+    </div>`
+    : `
+    <div class="ai-result-card" style="margin-bottom:12px">
+      <p class="ai-result-card__desc" style="margin:0 0 8px">${escapeHtml(report.pedagogicalAdvice)}</p>
       <div class="lms-cluster-grid">
         <div class="lms-cluster-box is-good">
-          <strong>🌟 Nhóm Giỏi (≥ 8.0đ): ${report.clusters.good.length} HS</strong>
+          <strong>🌟 Giỏi (≥ 8.0đ): ${report.clusters.good.length} HS</strong>
           <small>${report.clusters.good.map((s) => escapeHtml(s.studentName)).join(', ') || 'Chưa có'}</small>
         </div>
         <div class="lms-cluster-box is-mid">
-          <strong>📘 Nhóm Khá / TB (5.0 - 7.9đ): ${report.clusters.mid.length} HS</strong>
+          <strong>📘 Khá / TB (5.0–7.9đ): ${report.clusters.mid.length} HS</strong>
           <small>${report.clusters.mid.map((s) => escapeHtml(s.studentName)).join(', ') || 'Chưa có'}</small>
         </div>
         <div class="lms-cluster-box is-risk">
-          <strong>🚨 Nhóm Nguy Cơ Mất Gốc (< 5.0đ): ${report.clusters.risk.length} HS</strong>
+          <strong>🚨 Cần hỗ trợ (&lt; 5.0đ): ${report.clusters.risk.length} HS</strong>
           <small>${report.clusters.risk.map((s) => escapeHtml(s.studentName)).join(', ') || 'Không có'}</small>
         </div>
       </div>
+    </div>`;
 
-      <div style="margin-top:10px">
-        <small class="muted">🔥 Ma trận nhiệt các câu cả lớp sai nhiều nhất (Gợi ý giáo viên ưu tiên chữa trên lớp):</small>
-        <div class="ai-tag-list" style="margin-top:6px">${topWrongHtml}</div>
+  wrap.innerHTML = `
+    <div class="analytics-kpi-grid">
+      <div class="analytics-kpi-card"><small>Số học sinh nộp bài</small><strong>${report.count} HS</strong></div>
+      <div class="analytics-kpi-card"><small>Điểm trung bình</small><strong>${report.avgScore} đ</strong></div>
+      <div class="analytics-kpi-card"><small>Cao nhất / Thấp nhất</small><strong>${maxScore} / ${minScore}</strong></div>
+      <div class="analytics-kpi-card"><small>Tỷ lệ đạt (≥ 5.0đ)</small><strong>${passRate}%</strong></div>
+    </div>
+
+    <div class="analytics-charts-grid">
+      <div class="analytics-chart-card">
+        <strong class="small">📊 Phổ điểm lớp học</strong>
+        ${buildScoreDistributionSvg(submissions)}
+      </div>
+      <div class="analytics-chart-card">
+        <strong class="small" style="display:block;margin-bottom:8px">🔥 Top câu học sinh sai nhiều nhất</strong>
+        ${topWrongBarsHtml}
       </div>
     </div>
+
+    ${deepAnalyticsBlockHtml}
 
     <div class="lms-table-wrap">
       <table class="lms-table">
@@ -1578,18 +1940,18 @@ async function renderTeacherExamAnalytics(exam) {
             <th>#</th>
             <th>Học sinh</th>
             <th>Điểm</th>
-            <th>Số câu đúng</th>
+            <th>Đúng</th>
             <th>Thời gian</th>
-            <th>Giám sát thi</th>
-            <th>Chẩn đoán AI cá nhân</th>
+            <th>Giám sát</th>
+            <th>Xem nhanh</th>
           </tr>
         </thead>
-        <tbody>
-          ${subRowsHtml}
-        </tbody>
+        <tbody id="teacher-analytics-tbody"></tbody>
       </table>
     </div>
   `;
+
+  rerenderAnalyticsTableOnly();
 }
 
 /**
@@ -1796,3 +2158,396 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
     .join('');
 }
 
+
+/* --------------------------------------------------------------------------
+   TRÌNH SOẠN / SỬA TRỰC QUAN CÂU HỎI (VISUAL QUESTION EDITOR + ẢNH + KATEX)
+   -------------------------------------------------------------------------- */
+
+let qeEditingIndex = -1;
+let qeQuestionImage = '';
+let qeOptionsState = [
+  { text: '', image: '' },
+  { text: '', image: '' },
+  { text: '', image: '' },
+  { text: '', image: '' },
+];
+let qeCorrectOptIndex = 0;
+let qeStatementsState = [
+  { id: 'a', text: '', answer: true },
+  { id: 'b', text: '', answer: false },
+  { id: 'c', text: '', answer: true },
+  { id: 'd', text: '', answer: false },
+];
+let qeActiveInput = null;
+
+function renderQuestionEditorLiveMath() {
+  const preview = document.getElementById('qe-math-preview');
+  const qEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('qe-question'));
+  if (!preview) return;
+  preview.textContent = qEl?.value || '(Nhập nội dung câu hỏi để xem trước công thức...)';
+  if (typeof window.renderMathInElement === 'function') {
+    try {
+      window.renderMathInElement(preview, {
+        delimiters: [
+          { left: '$$', right: '$$', display: true },
+          { left: '$', right: '$', display: false },
+        ],
+        throwOnError: false,
+      });
+    } catch { /* ignore */ }
+  }
+}
+
+function syncQuestionEditorImageUI() {
+  const imgEl = /** @type {HTMLImageElement|null} */ (document.getElementById('qe-question-img-preview'));
+  const clearBtn = document.getElementById('qe-question-img-clear');
+  if (imgEl) {
+    if (qeQuestionImage) {
+      imgEl.src = qeQuestionImage;
+      imgEl.hidden = false;
+    } else {
+      imgEl.removeAttribute('src');
+      imgEl.hidden = true;
+    }
+  }
+  if (clearBtn) clearBtn.hidden = !qeQuestionImage;
+}
+
+function renderQuestionEditorOptions() {
+  const wrap = document.getElementById('qe-options-list');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+
+  qeOptionsState.forEach((opt, i) => {
+    const letter = String.fromCharCode(65 + i);
+    const row = document.createElement('div');
+    row.className = 'qe-opt-row';
+
+    const main = document.createElement('div');
+    main.className = 'qe-opt-row__main';
+
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'qe-correct-opt';
+    radio.checked = qeCorrectOptIndex === i;
+    radio.title = `Chọn ${letter} là đáp án đúng`;
+    radio.addEventListener('change', () => { qeCorrectOptIndex = i; });
+
+    const lbl = document.createElement('strong');
+    lbl.textContent = `${letter}.`;
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'input';
+    inp.placeholder = `Nội dung phương án ${letter} (dán ảnh Ctrl+V hoặc dùng $...$)`;
+    inp.value = opt.text || '';
+    inp.addEventListener('focus', () => { qeActiveInput = inp; });
+    inp.addEventListener('input', () => { qeOptionsState[i].text = inp.value; });
+    inp.addEventListener('paste', async (ev) => {
+      const items = ev.clipboardData?.items;
+      if (!items) return;
+      for (const it of items) {
+        if (it.type.startsWith('image/')) {
+          ev.preventDefault();
+          const blob = it.getAsFile();
+          if (blob) {
+            try {
+              qeOptionsState[i].image = await compressImageFileToDataUrl(blob, { maxDim: 640, quality: 0.78 });
+              renderQuestionEditorOptions();
+              toastFn(`🖼️ Đã dán ảnh cho đáp án ${letter}.`, 'success');
+            } catch (err) {
+              toastFn(err.message || 'Không nén được ảnh.', 'error');
+            }
+          }
+          break;
+        }
+      }
+    });
+
+    const imgLbl = document.createElement('label');
+    imgLbl.className = 'btn btn--ghost btn--sm';
+    imgLbl.style.cursor = 'pointer';
+    imgLbl.textContent = '🖼️';
+    imgLbl.title = `Gắn ảnh cho đáp án ${letter}`;
+    const fileInp = document.createElement('input');
+    fileInp.type = 'file';
+    fileInp.accept = 'image/*';
+    fileInp.hidden = true;
+    fileInp.addEventListener('change', async () => {
+      const f = fileInp.files?.[0];
+      if (!f) return;
+      try {
+        qeOptionsState[i].image = await compressImageFileToDataUrl(f, { maxDim: 640, quality: 0.78 });
+        renderQuestionEditorOptions();
+      } catch (err) {
+        toastFn(err.message || 'Không đọc được ảnh.', 'error');
+      }
+      fileInp.value = '';
+    });
+    imgLbl.appendChild(fileInp);
+
+    main.append(radio, lbl, inp, imgLbl);
+    row.appendChild(main);
+
+    if (opt.image) {
+      const previewRow = document.createElement('div');
+      previewRow.className = 'qe-img-row';
+      const img = document.createElement('img');
+      img.className = 'qe-img-preview';
+      img.src = opt.image;
+      img.alt = `Ảnh phương án ${letter}`;
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'btn btn--ghost btn--sm';
+      rmBtn.textContent = '✕ Xóa ảnh';
+      rmBtn.addEventListener('click', () => {
+        qeOptionsState[i].image = '';
+        renderQuestionEditorOptions();
+      });
+      previewRow.append(img, rmBtn);
+      row.appendChild(previewRow);
+    }
+
+    wrap.appendChild(row);
+  });
+}
+
+function renderQuestionEditorStatements() {
+  const wrap = document.getElementById('qe-statements-list');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+
+  qeStatementsState.forEach((st, i) => {
+    const row = document.createElement('div');
+    row.className = 'qe-opt-row';
+    const main = document.createElement('div');
+    main.className = 'qe-opt-row__main';
+
+    const lbl = document.createElement('strong');
+    lbl.textContent = `${st.id})`;
+
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.className = 'input';
+    inp.placeholder = `Mệnh đề ${st.id}...`;
+    inp.value = st.text || '';
+    inp.addEventListener('focus', () => { qeActiveInput = inp; });
+    inp.addEventListener('input', () => { qeStatementsState[i].text = inp.value; });
+
+    const sel = document.createElement('select');
+    sel.className = 'input';
+    sel.style.maxWidth = '92px';
+    sel.innerHTML = '<option value="true">Đúng</option><option value="false">Sai</option>';
+    sel.value = st.answer ? 'true' : 'false';
+    sel.addEventListener('change', () => { qeStatementsState[i].answer = sel.value === 'true'; });
+
+    main.append(lbl, inp, sel);
+    row.appendChild(main);
+    wrap.appendChild(row);
+  });
+}
+
+function syncQuestionEditorPartVisibility(partNum) {
+  const p = Number(partNum) === 2 ? 2 : Number(partNum) === 3 ? 3 : 1;
+  const p1 = document.getElementById('qe-part1-wrap');
+  const p2 = document.getElementById('qe-part2-wrap');
+  const p3 = document.getElementById('qe-part3-wrap');
+  if (p1) p1.hidden = p !== 1;
+  if (p2) p2.hidden = p !== 2;
+  if (p3) p3.hidden = p !== 3;
+}
+
+function openQuestionEditor(idx) {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('qeditor-dialog'));
+  const titleEl = document.getElementById('qeditor-title');
+  const partEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('qe-part'));
+  const levelEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('qe-level'));
+  const qEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('qe-question'));
+  const shortEl = /** @type {HTMLInputElement|null} */ (document.getElementById('qe-short-answer'));
+  const expEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('qe-explanation'));
+  if (!dialog) return;
+
+  qeEditingIndex = idx;
+  const existing = idx >= 0 ? customIngestQuestions[idx] : null;
+  if (titleEl) titleEl.textContent = existing ? `Chỉnh sửa Câu ${idx + 1}` : 'Thêm câu hỏi mới';
+
+  const part = existing ? (existing.part || (existing.type === 'truefalse' ? 2 : existing.type === 'short' ? 3 : 1)) : 1;
+  if (partEl) partEl.value = String(part);
+  if (levelEl) levelEl.value = existing?.levelId || 'TH';
+  if (qEl) qEl.value = existing?.question || '';
+  if (expEl) expEl.value = existing?.explanation || '';
+  qeQuestionImage = existing?.image || '';
+
+  qeOptionsState = [0, 1, 2, 3].map((i) => {
+    const src = existing?.options?.[i];
+    return {
+      text: typeof src === 'string' ? src : (src?.text || ''),
+      image: typeof src === 'object' && src?.image ? src.image : '',
+    };
+  });
+  qeCorrectOptIndex = typeof existing?.answer === 'number' ? existing.answer : 0;
+
+  qeStatementsState = ['a', 'b', 'c', 'd'].map((id, i) => {
+    const src = existing?.statements?.[i];
+    return { id, text: src?.text || '', answer: src ? Boolean(src.answer) : i % 2 === 0 };
+  });
+
+  if (shortEl) {
+    shortEl.value = Array.isArray(existing?.answer)
+      ? existing.answer.join(' ; ')
+      : (part === 3 && existing?.answer ? String(existing.answer) : '');
+  }
+
+  syncQuestionEditorPartVisibility(part);
+  syncQuestionEditorImageUI();
+  renderQuestionEditorOptions();
+  renderQuestionEditorStatements();
+  renderQuestionEditorLiveMath();
+
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+  document.body.classList.add('is-locked');
+}
+
+function initQuestionEditorEvents() {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('qeditor-dialog'));
+  const form = /** @type {HTMLFormElement|null} */ (document.getElementById('qeditor-form'));
+  const partEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('qe-part'));
+  const qEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('qe-question'));
+  if (!dialog || !form) return;
+
+  const close = () => {
+    if (dialog.open && typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+    document.body.classList.remove('is-locked');
+  };
+
+  document.addEventListener('click', (e) => {
+    const target = /** @type {HTMLElement|null} */ (e.target);
+    if (target?.closest?.('[data-action="close-qeditor"]')) {
+      close();
+      return;
+    }
+    const snippetBtn = target?.closest?.('[data-math-snippet]');
+    if (snippetBtn && dialog.open) {
+      const snippet = /** @type {HTMLElement} */ (snippetBtn).dataset.mathSnippet || '';
+      const active = /** @type {HTMLInputElement|HTMLTextAreaElement|null} */ (qeActiveInput || qEl);
+      if (active) {
+        const start = active.selectionStart ?? active.value.length;
+        const end = active.selectionEnd ?? active.value.length;
+        active.value = active.value.slice(0, start) + snippet + active.value.slice(end);
+        active.dispatchEvent(new Event('input', { bubbles: true }));
+        active.focus();
+      }
+    }
+  });
+
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) close();
+  });
+  dialog.addEventListener('close', () => document.body.classList.remove('is-locked'));
+
+  partEl?.addEventListener('change', () => syncQuestionEditorPartVisibility(Number(partEl.value)));
+
+  qEl?.addEventListener('focus', () => { qeActiveInput = qEl; });
+  qEl?.addEventListener('input', () => renderQuestionEditorLiveMath());
+  qEl?.addEventListener('paste', async (ev) => {
+    const items = ev.clipboardData?.items;
+    if (!items) return;
+    for (const it of items) {
+      if (it.type.startsWith('image/')) {
+        ev.preventDefault();
+        const blob = it.getAsFile();
+        if (blob) {
+          try {
+            qeQuestionImage = await compressImageFileToDataUrl(blob, { maxDim: 960, quality: 0.78 });
+            syncQuestionEditorImageUI();
+            toastFn('🖼️ Đã dán ảnh minh họa cho câu hỏi!', 'success');
+          } catch (err) {
+            toastFn(err.message || 'Không nén được ảnh.', 'error');
+          }
+        }
+        break;
+      }
+    }
+  });
+
+  document.getElementById('qe-question-img-input')?.addEventListener('change', async (e) => {
+    const inp = /** @type {HTMLInputElement} */ (e.target);
+    const f = inp.files?.[0];
+    if (!f) return;
+    try {
+      qeQuestionImage = await compressImageFileToDataUrl(f, { maxDim: 960, quality: 0.78 });
+      syncQuestionEditorImageUI();
+    } catch (err) {
+      toastFn(err.message || 'Không đọc được ảnh.', 'error');
+    }
+    inp.value = '';
+  });
+
+  document.getElementById('qe-question-img-clear')?.addEventListener('click', () => {
+    qeQuestionImage = '';
+    syncQuestionEditorImageUI();
+  });
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const part = Number(partEl?.value) === 2 ? 2 : Number(partEl?.value) === 3 ? 3 : 1;
+    const levelId = /** @type {HTMLSelectElement|null} */ (document.getElementById('qe-level'))?.value || 'TH';
+    const question = (qEl?.value || '').trim();
+    const explanation = (/** @type {HTMLTextAreaElement|null} */ (document.getElementById('qe-explanation'))?.value || '').trim();
+    if (!question) {
+      toastFn('Vui lòng nhập nội dung câu hỏi.', 'warning');
+      return;
+    }
+
+    const base = qeEditingIndex >= 0 ? { ...customIngestQuestions[qeEditingIndex] } : {};
+    const nextQ = {
+      ...base,
+      part,
+      type: part === 2 ? 'truefalse' : part === 3 ? 'short' : 'mcq',
+      levelId,
+      question,
+      explanation,
+      ...(qeQuestionImage ? { image: qeQuestionImage } : {}),
+    };
+    if (!qeQuestionImage) delete nextQ.image;
+
+    if (part === 1) {
+      nextQ.options = qeOptionsState.map((o) => ({
+        text: (o.text || '').trim(),
+        shuffle: true,
+        ...(o.image ? { image: o.image } : {}),
+      }));
+      nextQ.answer = qeCorrectOptIndex;
+      delete nextQ.statements;
+    } else if (part === 2) {
+      nextQ.statements = qeStatementsState.map((s) => ({
+        id: s.id,
+        text: (s.text || '').trim(),
+        answer: Boolean(s.answer),
+      }));
+      nextQ.answer = nextQ.statements.map((s) => s.answer);
+      delete nextQ.options;
+    } else {
+      const rawShort = (/** @type {HTMLInputElement|null} */ (document.getElementById('qe-short-answer'))?.value || '').trim();
+      const ansList = rawShort.split(/\s*;\s*/).map((s) => s.trim()).filter(Boolean);
+      nextQ.answer = ansList.length ? ansList : ['0'];
+      delete nextQ.options;
+      delete nextQ.statements;
+    }
+
+    if (qeEditingIndex >= 0) {
+      customIngestQuestions[qeEditingIndex] = nextQ;
+    } else {
+      customIngestQuestions.push(nextQ);
+    }
+
+    renderCustomIngestPreview();
+    close();
+    toastFn('💾 Đã lưu câu hỏi vào danh sách đề!', 'success');
+  });
+}

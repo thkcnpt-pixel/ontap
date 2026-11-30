@@ -1,7 +1,7 @@
 # SỔ TAY KIẾN TRÚC & BÀN GIAO HỆ THỐNG TOÀN DIỆN (`AI_HANDOFF_TRACKER.md`)
 
 > **Ứng dụng PWA Ôn Tập Đa Môn & AI Chẩn Đoán Nhận Thức Dọc (ĐGNL / KHKT) — Dev by Thkc**  
-> **Phiên bản kiến trúc hiện tại:** `v4.0.0` (`CACHE_VERSION = 'thkc-quiz-v4.0.0'`)  
+> **Phiên bản kiến trúc hiện tại:** `v4.7.0` (`CACHE_VERSION = 'thkc-quiz-v4.7.0'`)  
 > **Trang Web Sổ tay trực quan đi kèm:** Mở `system_handbook.html` trên trình duyệt để xem sơ đồ trực quan và bảng thống kê đọc trực tiếp từ ngân hàng câu hỏi.
 
 ---
@@ -90,6 +90,8 @@
 │   │   ├── knowledge-graph.service.js# Đồ thị tri thức 5 miền, IRT 3PL cố định, Time-Decay & Watchlist
 │   │   ├── ai-diagnostic.service.js  # BKT + IRT, biểu đồ Radar, sinh đề AI lấp lỗ hổng & Gia sư AI
 │   │   ├── classroom.service.js      # Tạo lớp (mã 6 ký tự), duyệt HS, giao đề mã 6 số & thống kê lớp
+│   │   ├── exam-ingest.service.js    # Nhập đề riêng GV từ Word/JSON/Gemini AI Parser (1 doc/đề)
+│   │   ├── question-harvester.service.js # Thu nhận câu hỏi chọn lọc (SimHash, p_i, r_pb) & Errata Console
 │   │   ├── auth.service.js           # Đăng nhập / đăng xuất / theo dõi phiên Firebase Auth
 │   │   ├── profile.service.js        # Đọc/ghi gộp `users/{uid}` (1 lượt đọc khi khởi động)
 │   │   ├── history.service.js        # Lưu lịch sử bài thi & nhãn tiến độ `{subject}:{topic}:{level}`

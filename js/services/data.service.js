@@ -830,7 +830,12 @@ function normalizeQuestion(raw, ctx) {
 
     const options = raw.options.map((o, idx) =>
       typeof o === 'object' && o !== null
-        ? { text: String(o.text ?? ''), shuffle: o.shuffle !== false, index: idx }
+        ? {
+            text: String(o.text ?? ''),
+            shuffle: o.shuffle !== false,
+            index: idx,
+            ...(o.image ? { image: String(o.image) } : {}),
+          }
         : { text: String(o ?? ''), shuffle: true, index: idx }
     );
 

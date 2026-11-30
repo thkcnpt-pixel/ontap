@@ -229,6 +229,48 @@ export async function switchUserRoleMode(targetRole, customDisplayName) {
 }
 
 /**
+ * Lưu tên hiển thị cá nhân (cập nhật state + localStorage + Firestore users/{uid}).
+ * @param {string} rawName
+ * @returns {Promise<string>}
+ */
+export async function saveDisplayName(rawName) {
+  const user = getState('user');
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập để đặt tên.');
+  const cleanName = String(rawName || '').trim().slice(0, 60);
+  if (!cleanName) throw new Error('Vui lòng nhập tên hiển thị.');
+
+  patchState('user', { displayName: cleanName });
+
+  try {
+    localStorage.setItem(
+      `${ROLE_CACHE_PREFIX}${user.uid}`,
+      JSON.stringify({
+        role: user.role || 'student',
+        displayName: cleanName,
+        viewRole: user.viewRole || 'student',
+      })
+    );
+  } catch { /* ignore */ }
+
+  if (isOnline()) {
+    try {
+      await setDoc(
+        userDoc(user.uid),
+        {
+          displayName: cleanName,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('[profile] Không lưu được displayName lên Firestore:', err);
+    }
+  }
+
+  return cleanName;
+}
+
+/**
  * Lưu cài đặt: cập nhật state + cache ngay, sau đó đẩy lên Firestore.
  * Mất mạng/lỗi -> xếp hàng đợi, tự đồng bộ khi online.
  * @param {Partial<typeof DEFAULT_SETTINGS>} partial

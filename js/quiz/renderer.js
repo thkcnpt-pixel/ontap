@@ -147,7 +147,15 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
       const textEl = btn.querySelector('.option__text');
 
       labelEl.textContent = String.fromCharCode(65 + pos); // A, B, C, D luôn theo thứ tự hiển thị
-      textEl.textContent = opt.text;
+      textEl.textContent = opt.text || '';
+      if (opt.image) {
+        const optImg = document.createElement('img');
+        optImg.className = 'option__image';
+        optImg.src = opt.image;
+        optImg.alt = `Hình minh họa phương án ${String.fromCharCode(65 + pos)}`;
+        optImg.loading = 'lazy';
+        textEl.appendChild(optImg);
+      }
 
       btn.addEventListener('click', () => {
         if (btn.disabled) return;

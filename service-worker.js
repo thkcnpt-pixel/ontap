@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v4.2.0';
+const CACHE_VERSION = 'thkc-quiz-v4.7.2';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -67,6 +67,8 @@ const PRECACHE_ASSETS = [
   './js/ui/settings-modal.js',
   './js/ui/geogebra-modal.js',
   './js/ui/ai-lms-dashboard.js',
+  './js/ui/theme.js',
+  './js/ui/guide-modal.js',
 
   // Data JSON danh mục nhẹ & Trọng số Mạng Nơ-ron AI
   './data/taxonomy.json',

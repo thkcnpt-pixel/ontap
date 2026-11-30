@@ -165,6 +165,7 @@ export async function startQuiz({
   topicId = null,
   levelId = null,
   assignmentId = null,
+  analyticsTier = 'deep',
   customDurationMin = null,
   questions,
   isRetry = false,
@@ -191,6 +192,7 @@ export async function startQuiz({
     topicId: topicId || null,
     levelId: levelId || null,
     assignmentId: assignmentId || null,
+    analyticsTier: analyticsTier === 'basic' ? 'basic' : 'deep',
     questions: prepared,
     answers: {},
     checked: {},
@@ -582,14 +584,17 @@ export async function submitQuiz(opts = {}) {
     answers: { ...quiz.answers },
   };
 
-  // Chạy cập nhật mô hình AI (Bayesian Knowledge Tracing + IRT + 6 Khuôn mẫu lỗi sai)
+  // Chỉ chạy mô hình AI chẩn đoán năng lực chuyên sâu khi đề KHÔNG ở chế độ Cơ bản
+  const isBasicOnly = quiz.analyticsTier === 'basic';
   let sessionDiagnosis = null;
-  try {
-    const aiOut = await updateAiModelAfterQuiz(fullResult);
-    sessionDiagnosis = aiOut.sessionDiagnosis;
-    fullResult.aiDiagnosis = sessionDiagnosis;
-  } catch (err) {
-    console.warn('[controller] Cập nhật AI model lỗi:', err);
+  if (!isBasicOnly) {
+    try {
+      const aiOut = await updateAiModelAfterQuiz(fullResult);
+      sessionDiagnosis = aiOut.sessionDiagnosis;
+      fullResult.aiDiagnosis = sessionDiagnosis;
+    } catch (err) {
+      console.warn('[controller] Cập nhật AI model lỗi:', err);
+    }
   }
 
   setState('lastResult', fullResult);

@@ -12,29 +12,36 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sổ Tay Hệ Thống &amp; Bàn Giao Kiến Trúc — Dev by Thkc</title>
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" />
   <style>
     :root {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --surface-2: #263349;
-      --border: #334155;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --primary: #38bdf8;
-      --accent: #818cf8;
-      --ok: #34d399;
+      --bg: #131722;
+      --surface: #1b2131;
+      --surface-2: #22293d;
+      --border: rgba(148, 163, 184, 0.18);
+      --text: #eef2f9;
+      --muted: #9aa6be;
+      --primary: #6ea0ff;
+      --accent: #a78bfa;
+      --ok: #4ade80;
       --warn: #fbbf24;
       --danger: #fb7185;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: var(--sans);
-      background: var(--bg);
+      background-color: var(--bg);
+      background-image: radial-gradient(880px 460px at 14% -6%, rgba(110, 160, 255, 0.14), transparent 62%),
+                        radial-gradient(720px 420px at 90% 8%, rgba(167, 139, 250, 0.11), transparent 60%);
+      background-attachment: fixed;
       color: var(--text);
-      line-height: 1.6;
+      line-height: 1.65;
+      overflow-x: hidden;
     }
     a { color: var(--primary); text-decoration: none; }
     a:hover { text-decoration: underline; }
@@ -88,15 +95,24 @@
       text-decoration: none;
     }
     .content {
-      padding: 32px clamp(18px, 4vw, 52px);
-      max-width: 1160px;
+      min-width: 0;
+      width: 100%;
+      padding: 32px clamp(16px, 3.5vw, 48px);
+      max-width: 1120px;
+      overflow-x: clip;
+    }
+    .content pre,
+    .content table {
+      max-width: 100%;
+      overflow-x: auto;
     }
     .hero {
-      background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
-      border: 1px solid var(--border);
-      border-radius: 16px;
+      background: linear-gradient(135deg, rgba(110, 160, 255, 0.14) 0%, rgba(167, 139, 250, 0.10) 48%, var(--surface) 100%);
+      border: 1px solid rgba(110, 160, 255, 0.30);
+      border-radius: 20px;
       padding: 26px 28px;
       margin-bottom: 28px;
+      box-shadow: 0 12px 32px rgba(5, 8, 18, 0.36);
     }
     .badge {
       display: inline-block;

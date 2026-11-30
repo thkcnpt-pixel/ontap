@@ -33,7 +33,7 @@ import {
 
 import { login, logout, watchAuth } from './services/auth.service.js';
 import { logLogin } from './services/audit.service.js';
-import { loadUserProfile, touchLastLogin } from './services/profile.service.js';
+import { loadUserProfile, touchLastLogin, saveDisplayName } from './services/profile.service.js';
 import {
   fetchRecentHistory,
   scheduleAutoClean,
@@ -69,6 +69,8 @@ import { initSwipeGesture } from './ui/swipe.js';
 import { initAccordion } from './ui/accordion.js';
 import { initSettingsModal, syncStep3InlineSettingsUI } from './ui/settings-modal.js';
 import { initGeoGebraModal } from './ui/geogebra-modal.js';
+import { initThemeToggle } from './ui/theme.js';
+import { initGuideModal } from './ui/guide-modal.js';
 import {
   initAiLmsDashboard,
   syncRoleModeUI,
@@ -123,21 +125,27 @@ function bootstrap() {
   });
 
   // 2) Khởi tạo các module UI & Offline
+  initThemeToggle();
+  initGuideModal();
   initOfflineSync();
   initSmartHeader();
   initAccordion();
   initGeoGebraModal();
   initSettingsModal({ toast: showToast });
   initQuizController({ confirm: showConfirm, toast: showToast });
-  initAiLmsDashboard({ toast: showToast });
+  initAiLmsDashboard({ toast: showToast, confirm: showConfirm });
   initSwipeGesture(document.getElementById('quiz-container'), {
     onSwipeLeft: () => nextQuestion(),
     onSwipeRight: () => prevQuestion(),
   });
 
   bindAuthEvents();
+  bindRenameModalEvents();
   bindHomeWizardEvents();
   bindNetworkIndicators();
+
+  // Tự động đồng bộ tên & email trên Topbar khi hồ sơ user thay đổi
+  subscribe('user', () => syncUserIdentityUI());
 
   // 3) Tải sẵn danh sách môn học (từ cache SW hoặc mạng)
   loadSubjects()
@@ -192,6 +200,8 @@ async function handleAuthStateChange(fbUser) {
 
   const emailEl = document.getElementById('user-email');
   if (emailEl) emailEl.textContent = user.email || 'Học sinh';
+  const teacherEmailEl = document.getElementById('teacher-user-email');
+  if (teacherEmailEl) teacherEmailEl.textContent = user.email || 'Giáo viên';
 
   // Nếu vừa đăng nhập qua form -> đẩy Audit Log (IP + User-Agent + Timestamp)
   if (explicitLoginPending) {
@@ -204,6 +214,7 @@ async function handleAuthStateChange(fbUser) {
   refreshPendingCount();
   const profileData = await loadUserProfile(user);
   hydrateAiModel(profileData?.aiModel || null);
+  syncUserIdentityUI();
   syncRoleModeUI();
   syncStep3InlineSettingsUI();
 
@@ -219,10 +230,11 @@ async function handleAuthStateChange(fbUser) {
     renderSubjectCards(getState('subjects'));
   }
 
-  // Luôn bắt đầu ở Bước 1 của Wizard khi mới đăng nhập vào Trang chủ
+  // Điều hướng thẳng vào không gian tương ứng theo vai trò (Học sinh hoặc Giáo viên)
   patchState('selection', { wizardStep: 1 });
+  const initialScreen = getState('user')?.viewRole === 'teacher' ? 'teacher' : 'home';
   if (!currentScreen() || currentScreen() === 'login') {
-    await navigate('home', { replace: true, force: true });
+    await navigate(initialScreen, { replace: true, force: true });
   }
   hideLoader(loader);
 
@@ -298,8 +310,8 @@ function bindAuthEvents() {
     }
   });
 
-  // Đăng xuất
-  logoutBtn?.addEventListener('click', async () => {
+  // Đăng xuất (dùng chung cho cả Không gian Học sinh & Không gian Giáo viên)
+  const handleLogoutClick = async () => {
     const pending = getState('pendingCount');
     const msg = pending > 0
       ? `Bạn đang có ${pending} mục chờ đồng bộ. Dữ liệu vẫn được giữ an toàn trên máy và sẽ đồng bộ khi bạn đăng nhập lại. Bạn muốn đăng xuất?`
@@ -317,6 +329,78 @@ function bindAuthEvents() {
       showToast('Đã đăng xuất.', 'info');
     } catch (err) {
       showToast('Không thể đăng xuất. Vui lòng thử lại.', 'error');
+    }
+  };
+  logoutBtn?.addEventListener('click', handleLogoutClick);
+  document.getElementById('btn-teacher-logout')?.addEventListener('click', handleLogoutClick);
+}
+
+function syncUserIdentityUI() {
+  const user = getState('user');
+  if (!user) return;
+  const email = user.email || '';
+  const displayName = (user.displayName || '').trim() || (email ? email.split('@')[0] : 'Người dùng');
+
+  const nameEl = document.getElementById('user-display-name');
+  if (nameEl) nameEl.textContent = displayName;
+  const teacherNameEl = document.getElementById('teacher-display-name');
+  if (teacherNameEl) teacherNameEl.textContent = displayName;
+
+  const emailEl = document.getElementById('user-email');
+  if (emailEl) emailEl.textContent = email;
+  const teacherEmailEl = document.getElementById('teacher-user-email');
+  if (teacherEmailEl) teacherEmailEl.textContent = email;
+
+  // Điền sẵn họ tên khi học sinh xin vào lớp nếu chưa nhập
+  const joinNameInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-student-fullname'));
+  if (joinNameInput && !joinNameInput.value.trim() && user.displayName) {
+    joinNameInput.value = user.displayName;
+  }
+}
+
+function bindRenameModalEvents() {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('rename-dialog'));
+  const form = /** @type {HTMLFormElement|null} */ (document.getElementById('rename-form'));
+  const input = /** @type {HTMLInputElement|null} */ (document.getElementById('rename-input'));
+  if (!dialog || !form || !input) return;
+
+  const close = () => {
+    if (dialog.open && typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+    document.body.classList.remove('is-locked');
+  };
+
+  document.addEventListener('click', (e) => {
+    const target = /** @type {HTMLElement|null} */ (e.target);
+    if (target?.closest?.('[data-action="edit-display-name"]')) {
+      const user = getState('user');
+      input.value = user?.displayName || (user?.email ? user.email.split('@')[0] : '');
+      if (typeof dialog.showModal === 'function') {
+        if (!dialog.open) dialog.showModal();
+      } else {
+        dialog.setAttribute('open', '');
+      }
+      document.body.classList.add('is-locked');
+      setTimeout(() => input.select(), 40);
+    } else if (target?.closest?.('[data-action="close-rename"]')) {
+      close();
+    }
+  });
+
+  dialog.addEventListener('click', (e) => {
+    if (e.target === dialog) close();
+  });
+  dialog.addEventListener('close', () => document.body.classList.remove('is-locked'));
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const saved = await saveDisplayName(input.value);
+      syncUserIdentityUI();
+      close();
+      showToast(`✓ Đã cập nhật tên hiển thị: ${saved}`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Không lưu được tên hiển thị.', 'error');
     }
   });
 }

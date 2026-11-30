@@ -2,7 +2,7 @@
 
 > **Tên dự án:** Ứng dụng PWA Ôn Tập Đa Môn & AI Chẩn Đoán Nhận Thức Dọc (ĐGNL / KHKT)  
 > **Bản quyền & Tác giả:** **Dev by Thkc** *(Bắt buộc giữ nguyên chữ ký này trong mọi file)*  
-> **Phiên bản kiến trúc:** `v4.2.0` (`CACHE_VERSION = 'thkc-quiz-v4.2.0'`)  
+> **Phiên bản kiến trúc:** `v4.7.0` (`CACHE_VERSION = 'thkc-quiz-v4.7.0'`)  
 > **Mục đích của tài liệu này:** Đây là tài liệu gốc (Master Handoff Specification) mô tả chi tiết **100% mã nguồn, cấu trúc dữ liệu, công thức toán học AI, luồng trạng thái, quy tắc cơ sở dữ liệu Firestore, cơ chế bộ nhớ đệm PWA và quy trình mở rộng**. Bất kỳ AI Agent (Claude, Gemini, GPT, Cursor...) hay lập trình viên nào đọc xong file này đều có thể bắt tay vào sửa lỗi, thêm tính năng hoặc nạp thêm đề ngay lập tức mà không cần hỏi lại ngữ cảnh.  
 > **Giao diện Web đi kèm:** Mở [`system_handbook.html`](./system_handbook.html) trên trình duyệt để xem bản trực quan có bảng thống kê ngân hàng câu hỏi đọc trực tiếp theo thời gian thực.
 

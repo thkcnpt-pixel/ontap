@@ -1,47 +1,65 @@
 /* ==========================================================================
-   variables.css — Design tokens (Dark Mode mặc định)
-   Dev by Thkc
+   variables.css — Design tokens (Midnight Study Dark + Paper Study Light)
+   Giao diện thân thiện, dịu mắt, sinh động — Dev by Thkc
    ========================================================================== */
 
-:root {
+:root,
+:root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* ---------- Bảng màu nền (xám than) ---------- */
-  --c-bg:            #1e1f24;   /* nền app — trùng theme-color */
-  --c-bg-elevated:   #25262c;   /* panel, card */
-  --c-surface:       #2c2e35;   /* input, option */
-  --c-surface-hover: #34363f;
-  --c-surface-active:#3c3f49;
-  --c-border:        #3a3c45;
-  --c-border-strong: #4a4d58;
-  --c-overlay:       rgba(10, 11, 14, 0.66);
+  /* ---------- Bảng màu nền (Midnight Slate — dịu mắt, có chiều sâu) ---------- */
+  --c-bg:            #131722;   /* nền app — xanh than dịu, giảm mỏi mắt ban đêm */
+  --c-bg-elevated:   #1b2131;   /* panel, card nổi */
+  --c-surface:       #22293d;   /* input, option, nút phụ */
+  --c-surface-hover: #2a334b;
+  --c-surface-active:#333e5a;
+  --c-border:        rgba(148, 163, 184, 0.16);
+  --c-border-strong: rgba(148, 163, 184, 0.30);
+  --c-overlay:       rgba(8, 11, 20, 0.72);
+
+  /* ---------- Hiệu ứng nền không gian nhẹ (Ambient Glow) ---------- */
+  --bg-ambient: radial-gradient(900px 520px at 12% -6%, rgba(99, 138, 255, 0.14), transparent 62%),
+                radial-gradient(760px 480px at 90% 8%, rgba(167, 139, 250, 0.11), transparent 60%),
+                radial-gradient(640px 420px at 50% 100%, rgba(56, 189, 248, 0.06), transparent 60%);
+  --glass-bg:        rgba(19, 23, 34, 0.80);
+  --card-sheen:      linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 42%);
 
   /* ---------- Chữ ---------- */
-  --c-text:          #e4e6eb;   /* chữ chính: sáng nhưng không trắng gắt */
-  --c-text-muted:    #9da3ae;
-  --c-text-faint:    #6b717c;
-  --c-text-invert:   #1e1f24;
+  --c-text:          #eef2f9;   /* sáng rõ nhưng không chói gắt */
+  --c-text-muted:    #9aa6be;
+  --c-text-faint:    #6c7893;
+  --c-text-invert:   #0f1422;
 
-  /* ---------- Màu nhấn ---------- */
-  --c-primary:        #7aa2f7;  /* xanh dịu */
-  --c-primary-hover:  #8fb1f9;
-  --c-primary-active: #6690ec;
-  --c-primary-soft:   rgba(122, 162, 247, 0.14);
-  --c-primary-ring:   rgba(122, 162, 247, 0.45);
+  /* ---------- Màu nhấn sinh động ---------- */
+  --c-primary:        #6ea0ff;
+  --c-primary-hover:  #86b1ff;
+  --c-primary-active: #5689f2;
+  --c-primary-soft:   rgba(110, 160, 255, 0.15);
+  --c-primary-ring:   rgba(110, 160, 255, 0.45);
+  --c-accent:         #a78bfa;
+  --c-accent-soft:    rgba(167, 139, 250, 0.15);
+  --grad-primary:     linear-gradient(135deg, #6ea0ff 0%, #8b7cf6 100%);
+  --grad-primary-hov: linear-gradient(135deg, #82aeff 0%, #9d8ff9 100%);
 
   /* ---------- Trạng thái ---------- */
-  --c-success:       #73c991;
-  --c-success-soft:  rgba(115, 201, 145, 0.14);
-  --c-danger:        #f28b82;
-  --c-danger-soft:   rgba(242, 139, 130, 0.14);
-  --c-warning:       #e8c07d;
-  --c-warning-soft:  rgba(232, 192, 125, 0.14);
-  --c-info:          #7dcfff;
-  --c-info-soft:     rgba(125, 207, 255, 0.14);
+  --c-success:       #4ade80;
+  --c-success-soft:  rgba(74, 222, 128, 0.14);
+  --c-danger:        #fb7185;
+  --c-danger-soft:   rgba(251, 113, 133, 0.15);
+  --c-warning:       #fbbf24;
+  --c-warning-soft:  rgba(251, 191, 36, 0.15);
+  --c-info:          #38bdf8;
+  --c-info-soft:     rgba(56, 189, 248, 0.15);
 
-  /* ---------- Typography ---------- */
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
-               "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  /* ---------- Đổ bóng ---------- */
+  --shadow-sm: 0 2px 6px rgba(5, 8, 18, 0.30);
+  --shadow-md: 0 8px 24px rgba(5, 8, 18, 0.36);
+  --shadow-lg: 0 18px 44px rgba(5, 8, 18, 0.50);
+  --shadow-glow: 0 8px 26px rgba(110, 160, 255, 0.28);
+
+  /* ---------- Typography (Ưu tiên Be Vietnam Pro cho tiếng Việt cực mượt) ---------- */
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto,
+               "Helvetica Neue", "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   --fs-xs:   0.75rem;   /* 12px */
@@ -58,9 +76,9 @@
   --fw-semi:    600;
   --fw-bold:    700;
 
-  --lh-tight:  1.25;
-  --lh-base:   1.6;
-  --lh-loose:  1.8;
+  --lh-tight:  1.28;
+  --lh-base:   1.62;
+  --lh-loose:  1.82;
 
   /* ---------- Khoảng cách (thang 4px) ---------- */
   --sp-1: 0.25rem;
@@ -73,31 +91,27 @@
   --sp-10: 2.5rem;
   --sp-12: 3rem;
 
-  /* ---------- Bo góc ---------- */
-  --radius-sm:   6px;
-  --radius-md:   10px;
-  --radius-lg:   14px;
-  --radius-xl:   20px;
+  /* ---------- Bo góc mềm mại, thân thiện ---------- */
+  --radius-sm:   8px;
+  --radius-md:   12px;
+  --radius-lg:   16px;
+  --radius-xl:   22px;
   --radius-full: 999px;
 
-  /* ---------- Đổ bóng (nhẹ, hợp nền tối) ---------- */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.45);
-
-  /* ---------- Chuyển động ---------- */
+  /* ---------- Chuyển động mượt & có độ nảy nhẹ ---------- */
   --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --dur-fast:    120ms;
-  --dur-base:    220ms;
-  --dur-slow:    360ms;
+  --dur-fast:    140ms;
+  --dur-base:    240ms;
+  --dur-slow:    380ms;
 
   /* ---------- Layout ---------- */
-  --container-max:   720px;
+  --container-max:   760px;
   --tap-min:         44px;       /* kích thước chạm tối thiểu */
-  --topbar-h:        56px;
-  --smart-header-h:  112px;      /* tổng chiều cao header màn làm bài */
-  --quiz-nav-h:      64px;
+  --topbar-h:        60px;
+  --smart-header-h:  114px;      /* tổng chiều cao header màn làm bài */
+  --quiz-nav-h:      66px;
 
   /* Safe-area cho iPhone tai thỏ / thanh home */
   --safe-top:    env(safe-area-inset-top, 0px);
@@ -115,11 +129,62 @@
   --z-loader:   1200;
 }
 
+/* ==========================================================================
+   PAPER STUDY LIGHT MODE (Nền sáng dịu mắt, ấm áp cho ban ngày)
+   ========================================================================== */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --c-bg:            #f4f6fb;
+  --c-bg-elevated:   #ffffff;
+  --c-surface:       #f0f3fa;
+  --c-surface-hover: #e6ebf6;
+  --c-surface-active:#dbe3f2;
+  --c-border:        rgba(15, 23, 42, 0.10);
+  --c-border-strong: rgba(15, 23, 42, 0.20);
+  --c-overlay:       rgba(15, 23, 42, 0.45);
+
+  --bg-ambient: radial-gradient(880px 480px at 10% -5%, rgba(79, 110, 247, 0.10), transparent 62%),
+                radial-gradient(720px 440px at 92% 6%, rgba(139, 92, 246, 0.09), transparent 60%),
+                radial-gradient(600px 400px at 50% 100%, rgba(14, 165, 233, 0.06), transparent 60%);
+  --glass-bg:        rgba(244, 246, 251, 0.84);
+  --card-sheen:      linear-gradient(180deg, rgba(255, 255, 255, 0.75) 0%, rgba(255, 255, 255, 0) 45%);
+
+  --c-text:          #1a2236;
+  --c-text-muted:    #52607a;
+  --c-text-faint:    #8290ab;
+  --c-text-invert:   #ffffff;
+
+  --c-primary:        #4f6ef7;
+  --c-primary-hover:  #3f5ee8;
+  --c-primary-active: #344fd4;
+  --c-primary-soft:   rgba(79, 110, 247, 0.11);
+  --c-primary-ring:   rgba(79, 110, 247, 0.36);
+  --c-accent:         #7c5cfa;
+  --c-accent-soft:    rgba(124, 92, 250, 0.11);
+  --grad-primary:     linear-gradient(135deg, #4f6ef7 0%, #7c5cfa 100%);
+  --grad-primary-hov: linear-gradient(135deg, #3f5ee8 0%, #6d48f2 100%);
+
+  --c-success:       #16a34a;
+  --c-success-soft:  rgba(22, 163, 74, 0.11);
+  --c-danger:        #e11d48;
+  --c-danger-soft:   rgba(225, 29, 72, 0.10);
+  --c-warning:       #d97706;
+  --c-warning-soft:  rgba(217, 119, 6, 0.11);
+  --c-info:          #0284c7;
+  --c-info-soft:     rgba(2, 132, 199, 0.11);
+
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 22px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.12);
+  --shadow-glow: 0 8px 24px rgba(79, 110, 247, 0.26);
+}
+
 /* Màn hình rộng: tăng nhẹ cỡ chữ nội dung */
 @media (min-width: 768px) {
   :root {
     --fs-md: 1.125rem;
-    --container-max: 780px;
+    --container-max: 820px;
   }
 }
 

@@ -23,7 +23,7 @@ export function normalizeShortAnswer(input) {
     .trim()
     .toLowerCase()
     .replace(/(\d),(\d)/g, '$1.$2')
-    .replace(/(?!\b\d+\.\d+\b)\./g, ' ')
+    .replace(/(?<!\d)\.|\.(?!\d)/g, ' ')
     .replace(/[!"#$%&'()*,:;<=>?@[\\\]^_`{|}~…“”‘’«»]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

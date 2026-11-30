@@ -38,6 +38,8 @@ const SUBJECT_CODES = Object.freeze({
   vatly: 'VATLY',
   tinhoc: 'TINHOC',
   tienganh: 'TIENGANH',
+  hoahoc: 'HOAHOC',
+  sinhhoc: 'SINHHOC',
 });
 
 /** Luật từ khóa gợi ý nhanh `topicId` + `skill` khi nhập đề offline không cần AI */
@@ -76,6 +78,21 @@ const AUTO_TAG_RULES = Object.freeze({
     { topicId: 'DOCDIEN', skill: null, rx: /read the following passage/i },
     { topicId: 'NGUPHAP', skill: null, rx: /the more|the higher|since |recently|yesterday|while |first time/i },
     { topicId: 'TUVUNG', skill: null, rx: /.{1,}/i },
+  ],
+  hoahoc: [
+    { topicId: 'ESTE', skill: null, rx: /ester|este|lipid|chất béo|xà phòng|triolein|tristearin|thủy phân.*naoh/i },
+    { topicId: 'CACBO', skill: null, rx: /glucose|fructose|saccharose|tinh bột|cellulose|carbohydrate|tráng bạc/i },
+    { topicId: 'AMINE', skill: null, rx: /amine|amin|amino acid|glycine|alanine|peptide|protein|biuret|aniline/i },
+    { topicId: 'POLIME', skill: null, rx: /polymer|polime|trùng hợp|trùng ngưng|cao su|tơ nilon|pe\b|pvc\b|chất dẻo/i },
+    { topicId: 'DIENHOA', skill: null, rx: /pin điện|điện phân|thế điện cực|suất điện động|faraday|anode|cathode/i },
+    { topicId: 'KIMLOAI', skill: null, rx: /kim loại|ăn mòn|phức chất|chuyển tiếp|sắt|đồng|nhôm|fe\b|cu\b|al\b/i },
+  ],
+  sinhhoc: [
+    { topicId: 'DTPT', skill: null, rx: /adn|dna|arn|rna|phiên mã|dịch mã|codon|đột biến gen|operon|ribosome/i },
+    { topicId: 'DTNST', skill: null, rx: /nhiễm sắc thể|nst|mendel|tương tác gen|liên kết gen|hoán vị gen|đa bội|lệch bội/i },
+    { topicId: 'DTQT', skill: null, rx: /quần thể.*di truyền|hardy|weinberg|phả hệ|bệnh di truyền|tần số alen/i },
+    { topicId: 'TIENHOA', skill: null, rx: /tiến hóa|darwin|chọn lọc tự nhiên|hình thành loài|cách li|hóa thạch/i },
+    { topicId: 'SINHTHAI', skill: null, rx: /sinh thái|quần xã|hệ sinh thái|chuỗi thức ăn|lưới thức ăn|bậc dinh dưỡng|sinh quyển/i },
   ],
 });
 
@@ -327,20 +344,25 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
  * @param {string} [subjectId='toan']
  * @returns {Promise<Array<Object>>}
  */
-export async function parseExamTextWithGemini(rawText, subjectId = 'toan') {
+export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { classify = true } = {}) {
   const proxyUrl = getSavedAiProxyUrl();
   const directKey = getSavedGeminiKey();
   if (!proxyUrl && !directKey) {
-    throw new Error('Chưa cấu hình URL Cloudflare Proxy hoặc Gemini API Key (có thể dùng nút Phân tích Nhanh Offline ngay bên cạnh).');
+    throw new Error('Chưa cấu hình URL Cloudflare Proxy hoặc Gemini API Key (có thể dùng nút Bóc Tách Nhanh Offline ngay bên cạnh).');
   }
 
-  const topics = await loadTopics(subjectId);
-  const topicGuide = topics.map((t) => `${t.id}: ${t.name}`).join('; ');
+  let topicLine = '';
+  if (classify) {
+    const topics = await loadTopics(subjectId);
+    const topicGuide = topics.map((t) => `${t.id}: ${t.name}`).join('; ');
+    topicLine = `Danh sách mã chuyên đề hợp lệ (topicId): ${topicGuide || 'CHUNG'}.`;
+  }
 
   const prompt = [
     `Bạn là bộ chuyển đổi đề thi chuẩn Bộ GD&ĐT Việt Nam cho môn "${subjectId}".`,
-    `Danh sách mã chuyên đề hợp lệ (topicId): ${topicGuide || 'CHUNG'}.`,
-    'Hãy trích xuất văn bản đề dưới đây thành mảng JSON các câu hỏi. TUYỆT ĐỐI KHÔNG dùng thẻ HTML (<br>, <b>, <sup>); công thức toán đặt trong $...$ hoặc $$...$$.',
+    ...(topicLine ? [topicLine] : ['KHÔNG cần phân loại topicId/levelId (đặt mặc định "CUSTOM").']),
+    'Hãy trích xuất văn bản đề dưới đây thành mảng JSON các câu hỏi. TUYỆT ĐỐI KHÔNG dùng thẻ HTML (<br>, <b>, <sup>); công thức Toán/Lý/Hóa/Sinh đặt trong $...$ hoặc $$...$$. Giữ nguyên các mã [IMG_1], [IMG_2]... nếu có trong câu hỏi hoặc đáp án.',
+    'Nếu cuối đề có bảng đáp án (VD: 1A 2B 3C...), hãy tự khớp đúng đáp án vào từng câu.',
     'Mỗi phần tử tuân thủ đúng 1 trong 3 dạng:',
     '1) MCQ: {"part":1,"type":"mcq","topicId":"...","levelId":"NB|TH|VD|VDC","question":"...","options":[{"text":"...","shuffle":true},...],"answer":0,"explanation":"..."} (answer là số 0..3).',
     '2) Đúng/Sai: {"part":2,"type":"truefalse","topicId":"...","levelId":"TH|VD","question":"...","statements":[{"id":"a","text":"...","answer":true},{"id":"b",...},{"id":"c",...},{"id":"d",...}],"explanation":"..."}.',
@@ -403,7 +425,9 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan') {
       }));
       cleanQ.answer = cleanQ.statements.map((s) => s.answer);
     }
-    return { ...cleanQ, ...suggestQuestionTags(subjectId, cleanQ) };
+    return classify
+      ? { ...cleanQ, ...suggestQuestionTags(subjectId, cleanQ) }
+      : { ...cleanQ, topicId: 'CUSTOM', levelId: 'CUSTOM', skill: null };
   }).filter((q) => q.question);
 }
 
@@ -458,8 +482,10 @@ export async function saveTeacherCustomExam({
   const baseTimeSeq = Date.now() % 900000;
 
   const preparedQuestions = questions.map((q, idx) => {
-    const tags = suggestQuestionTags(subjectId, q);
     const seq = String(baseTimeSeq + idx + 1).padStart(6, '0');
+    const tags = allowSelectiveHarvest
+      ? suggestQuestionTags(subjectId, q)
+      : { topicId: 'CUSTOM', levelId: 'CUSTOM', skill: null };
     const qId = q.id && /^T[A-Z0-9]+-[A-Z]+-[A-Z]+-[A-Z]+-\d+$/.test(q.id)
       ? q.id
       : `${teacherPrefix}-${subjCode}-${tags.topicId}-${tags.levelId}-${seq}`;
@@ -482,6 +508,7 @@ export async function saveTeacherCustomExam({
   const code = String(Math.floor(100000 + Math.random() * 900000));
   const examId = `texam_${code}_${Date.now().toString(36)}`;
   const now = Date.now();
+  const analyticsTier = allowSelectiveHarvest ? 'deep' : 'basic';
 
   const teacherExamDoc = {
     id: examId,
@@ -493,6 +520,7 @@ export async function saveTeacherCustomExam({
     classId: classId || null,
     requireApproval: Boolean(requireApproval),
     allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
+    analyticsTier,
     teacherId: user.uid,
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     questionCount: preparedQuestions.length,
@@ -520,6 +548,7 @@ export async function saveTeacherCustomExam({
         isCustomTeacherExam: true,
         customExamRef: examId,
         allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
+        analyticsTier,
         title: cleanTitle,
         subjectId,
         classId: classId || null,
@@ -582,4 +611,498 @@ export async function fetchMyCustomTeacherExams() {
   } catch {
     return local;
   }
+}
+
+/* ==========================================================================
+   TIỆN ÍCH MỞ RỘNG v4.5.0: MẪU ĐỀ CHUẨN, PROMPT GEMINI, NÉN ẢNH, ĐỌC PDF/ẢNH/DOCX
+   ========================================================================== */
+
+export const EXAM_TEMPLATE_SAMPLE = `PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn
+Câu 1: Đạo hàm của hàm số $y = x^3 - 3x^2 + 2$ là
+*A. $y' = 3x^2 - 6x$
+B. $y' = 3x^2 - 3x$
+C. $y' = x^2 - 6x$
+D. $y' = 3x^2 + 6x$
+Lời giải: Áp dụng công thức $(x^n)' = n x^{n-1}$ ta được $y' = 3x^2 - 6x$.
+
+PHẦN II. Câu trắc nghiệm đúng sai
+Câu 2: Cho hàm số $f(x) = \\frac{x^2 + 1}{x}$ trên $(0; +\\infty)$.
+a) $f'(x) = 1 - \\frac{1}{x^2}$ (Đ)
+b) Hàm số đồng biến trên $(0; 1)$ (S)
+c) Giá trị nhỏ nhất của hàm số trên $(0; +\\infty)$ bằng $2$ (Đ)
+d) Phương trình $f(x) = 1$ có nghiệm dương (S)
+Lời giải: $f(x) = x + \\frac{1}{x} \\ge 2$ theo BĐT Cô-si, dấu bằng xảy ra khi $x = 1$.
+
+PHẦN III. Câu trắc nghiệm trả lời ngắn
+Câu 3: Tính tích phân $I = \\int_0^1 (3x^2 + 1)\\,dx$.
+Đáp án: 2
+Lời giải: $I = (x^3 + x)\\big|_0^1 = 2$.`;
+
+export const GEMINI_EXAM_PROMPT = `Bạn là chuyên gia số hóa đề thi đa môn (Toán, Vật lý, Hóa học, Sinh học, Tin học, Tiếng Anh...) chuẩn Bộ GD&ĐT Việt Nam.
+Hãy chuyển toàn bộ đề thi (và bảng đáp án nếu có) tôi gửi kèm sang định dạng văn bản chuẩn sau để tôi dán trực tiếp vào ứng dụng ôn tập:
+
+QUY TẮC BẮT BUỘC:
+1. Mọi công thức Toán, Vật lý, Hóa học, Sinh học bắt buộc viết bằng LaTeX nằm trong dấu $ ... $ (inline) hoặc $$ ... $$ (block). TUYỆT ĐỐI không dùng thẻ HTML (<br>, <sup>, <sub>...).
+   - Toán / Vật lý: dùng $\\frac{a}{b}$, $\\sqrt{x}$, $\\int_a^b$, $\\vec{F}$, $30^\\circ$, $\\Omega$, $\\lambda$...
+   - Hóa học: viết rõ chỉ số dưới/trên, ion, mũi tên phản ứng bằng LaTeX chuẩn (VD: $\\text{H}_2\\text{SO}_4$, $\\text{Fe}^{3+}$, $\\xrightarrow{t^\\circ}$, $\\rightleftharpoons$, $\\downarrow$, $\\uparrow$).
+   - Sinh học: giữ chuẩn ký hiệu gen, mạch ADN/ARN, công thức tính (VD: $\\text{AaBb} \\times \\text{aabb}$, $5'\\text{-AUG-3'}$, $L = \\frac{N}{2}\\cdot 3{,}4\\,\\text{\\AA}$).
+2. Với Phần I (Trắc nghiệm 4 lựa chọn): đặt dấu sao * ngay trước chữ cái đáp án đúng (VD: *A. ...). Nếu đề chưa ghi đáp án, hãy tự giải chính xác và đánh dấu *.
+3. Với Phần II (Đúng/Sai 4 ý a, b, c, d): giữ nguyên 1 câu dẫn nhập chung + 4 ý a), b), c), d), cuối mỗi ý ghi rõ (Đ) hoặc (S).
+4. Với Phần III (Trả lời ngắn): ghi rõ dòng "Đáp án: <giá trị số>" (nếu là số thập phân có thể ghi dạng 1,5).
+5. Với mỗi câu, thêm dòng "Lời giải: ..." ngắn gọn, dễ hiểu. Nếu câu nào có hình vẽ, sơ đồ mạch điện, bảng biến thiên hoặc đồ thị cần đính kèm ảnh, ghi chú [CẦN CHÈN ẢNH] ở cuối câu đó.
+6. Chỉ trả về đúng nội dung đề đã chuẩn hóa theo mẫu, không thêm lời chào hay giải thích thừa.`;
+
+/**
+ * Nén file ảnh (hoặc ảnh dán từ clipboard) về WebP/JPEG kích thước nhẹ (~20-60KB)
+ * để lưu gọn gàng trong 1 document teacher_exams trên Firestore.
+ * @param {File|Blob} file
+ * @param {{maxDim?: number, quality?: number}} [opts]
+ * @returns {Promise<string>} data URL
+ */
+export function compressImageFileToDataUrl(file, { maxDim = 960, quality = 0.78 } = {}) {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('Không tìm thấy tệp ảnh.'));
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Định dạng ảnh không hợp lệ.'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('Trình duyệt không hỗ trợ xử lý ảnh Canvas.'));
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        let out = '';
+        try {
+          out = canvas.toDataURL('image/webp', quality);
+        } catch {
+          out = '';
+        }
+        if (!out || !out.startsWith('data:image/webp')) {
+          out = canvas.toDataURL('image/jpeg', quality);
+        }
+        resolve(out);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+let jsZipLoaderPromise = null;
+
+function ensureJsZipLoaded() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  if (jsZipLoaderPromise) return jsZipLoaderPromise;
+  jsZipLoaderPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+    s.crossOrigin = 'anonymous';
+    s.onload = () => (window.JSZip ? resolve(window.JSZip) : reject(new Error('Không khởi tạo được bộ giải nén .docx (JSZip).')));
+    s.onerror = () => reject(new Error('Không tải được thư viện đọc Word (.docx). Hãy kiểm tra kết nối mạng.'));
+    document.head.appendChild(s);
+  });
+  return jsZipLoaderPromise;
+}
+
+const OMML_SYMBOL_MAP = Object.freeze({
+  '×': '\\times ',
+  '÷': '\\div ',
+  '±': '\\pm ',
+  '∓': '\\mp ',
+  '≤': '\\le ',
+  '≥': '\\ge ',
+  '≠': '\\ne ',
+  '≈': '\\approx ',
+  '∞': '\\infty ',
+  '→': '\\to ',
+  '⇌': '\\rightleftharpoons ',
+  '⇒': '\\Rightarrow ',
+  '⇔': '\\Leftrightarrow ',
+  '°': '^\\circ',
+  'α': '\\alpha ',
+  'β': '\\beta ',
+  'γ': '\\gamma ',
+  'Δ': '\\Delta ',
+  'δ': '\\delta ',
+  'λ': '\\lambda ',
+  'μ': '\\mu ',
+  'π': '\\pi ',
+  'σ': '\\sigma ',
+  'φ': '\\varphi ',
+  'ω': '\\omega ',
+  'Ω': '\\Omega ',
+  '∈': '\\in ',
+  '∉': '\\notin ',
+  '⊂': '\\subset ',
+  '∪': '\\cup ',
+  '∩': '\\cap ',
+  '∀': '\\forall ',
+  '∃': '\\exists ',
+  '⊥': '\\perp ',
+  '∥': '\\parallel ',
+  '·': '\\cdot ',
+});
+
+function localName(el) {
+  return (el?.localName || el?.nodeName || '').replace(/^.*:/, '');
+}
+
+function directChild(el, name) {
+  if (!el?.childNodes) return null;
+  for (const ch of el.childNodes) {
+    if (ch.nodeType === 1 && localName(ch) === name) return ch;
+  }
+  return null;
+}
+
+function directChildren(el, name) {
+  const out = [];
+  if (!el?.childNodes) return out;
+  for (const ch of el.childNodes) {
+    if (ch.nodeType === 1 && localName(ch) === name) out.push(ch);
+  }
+  return out;
+}
+
+function mapMathText(str) {
+  let out = '';
+  for (const ch of String(str || '')) {
+    out += OMML_SYMBOL_MAP[ch] ?? ch;
+  }
+  return out;
+}
+
+/**
+ * Chuyển đổi đệ quy nút Word Equation XML (OMML `<m:oMath>`) sang LaTeX chuẩn KaTeX.
+ * Chạy 100% cục bộ trên trình duyệt — 0 token máy chủ, chính xác 100%.
+ * @param {Node} node
+ * @returns {string}
+ */
+export function ommlNodeToLatex(node) {
+  if (!node) return '';
+  if (node.nodeType === 3) return mapMathText(node.nodeValue || '');
+  if (node.nodeType !== 1) return '';
+
+  const tag = localName(node);
+  const childrenLatex = (parent) => {
+    let s = '';
+    for (const ch of parent?.childNodes || []) s += ommlNodeToLatex(ch);
+    return s;
+  };
+
+  switch (tag) {
+    case 't':
+      return mapMathText(node.textContent || '');
+    case 'f': {
+      const num = childrenLatex(directChild(node, 'num')).trim();
+      const den = childrenLatex(directChild(node, 'den')).trim();
+      return `\\frac{${num}}{${den}}`;
+    }
+    case 'rad': {
+      const deg = childrenLatex(directChild(node, 'deg')).trim();
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      return deg ? `\\sqrt[${deg}]{${e}}` : `\\sqrt{${e}}`;
+    }
+    case 'sSup': {
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      const sup = childrenLatex(directChild(node, 'sup')).trim();
+      return `{${e}}^{${sup}}`;
+    }
+    case 'sSub': {
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      const sub = childrenLatex(directChild(node, 'sub')).trim();
+      return `{${e}}_{${sub}}`;
+    }
+    case 'sSubSup': {
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      const sub = childrenLatex(directChild(node, 'sub')).trim();
+      const sup = childrenLatex(directChild(node, 'sup')).trim();
+      return `{${e}}_{${sub}}^{${sup}}`;
+    }
+    case 'nary': {
+      const pr = directChild(node, 'naryPr');
+      const chrEl = pr ? directChild(pr, 'chr') : null;
+      const chr = chrEl?.getAttribute('m:val') || chrEl?.getAttribute('val') || '∫';
+      const op = chr === '∑' ? '\\sum' : chr === '∏' ? '\\prod' : '\\int';
+      const sub = childrenLatex(directChild(node, 'sub')).trim();
+      const sup = childrenLatex(directChild(node, 'sup')).trim();
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      return `${op}${sub ? `_{${sub}}` : ''}${sup ? `^{${sup}}` : ''} ${e}`;
+    }
+    case 'd': {
+      const pr = directChild(node, 'dPr');
+      const begEl = pr ? directChild(pr, 'begChr') : null;
+      const endEl = pr ? directChild(pr, 'endChr') : null;
+      const beg = begEl?.getAttribute('m:val') || begEl?.getAttribute('val') || '(';
+      const end = endEl?.getAttribute('m:val') || endEl?.getAttribute('val') || ')';
+      const inner = directChildren(node, 'e').map((e) => childrenLatex(e).trim()).join(', ');
+      const lDelim = beg === '{' ? '\\{' : beg === '[' ? '[' : beg === '|' ? '|' : '(';
+      const rDelim = end === '}' ? '\\}' : end === ']' ? ']' : end === '|' ? '|' : ')';
+      return `\\left${lDelim}${inner}\\right${rDelim}`;
+    }
+    case 'acc': {
+      const pr = directChild(node, 'accPr');
+      const chrEl = pr ? directChild(pr, 'chr') : null;
+      const chr = chrEl?.getAttribute('m:val') || chrEl?.getAttribute('val') || '';
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      if (chr === '⃗' || chr === '→') return `\\vec{${e}}`;
+      if (chr === '̄' || chr === '¯') return `\\overline{${e}}`;
+      return `\\hat{${e}}`;
+    }
+    case 'bar': {
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      return `\\overline{${e}}`;
+    }
+    case 'm': {
+      const rows = directChildren(node, 'mr').map((mr) =>
+        directChildren(mr, 'e').map((e) => childrenLatex(e).trim()).join(' & ')
+      );
+      return `\\begin{cases} ${rows.join(' \\\\ ')} \\end{cases}`;
+    }
+    case 'limLow': {
+      const e = childrenLatex(directChild(node, 'e')).trim();
+      const lim = childrenLatex(directChild(node, 'lim')).trim();
+      return `\\${e === 'lim' ? 'lim' : `operatorname{${e}}`}_{${lim}}`;
+    }
+    case 'rPr':
+    case 'fPr':
+    case 'radPr':
+    case 'sSupPr':
+    case 'sSubPr':
+    case 'sSubSupPr':
+    case 'naryPr':
+    case 'dPr':
+    case 'accPr':
+    case 'mPr':
+    case 'ctrlPr':
+      return '';
+    default:
+      return childrenLatex(node);
+  }
+}
+
+function isRunMarkedCorrect(rNode) {
+  const rPr = directChild(rNode, 'rPr');
+  if (!rPr) return false;
+  const uEl = directChild(rPr, 'u');
+  if (uEl) {
+    const val = uEl.getAttribute('w:val') || uEl.getAttribute('val') || 'single';
+    if (val !== 'none') return true;
+  }
+  const colorEl = directChild(rPr, 'color');
+  if (colorEl) {
+    const hex = String(colorEl.getAttribute('w:val') || colorEl.getAttribute('val') || '').toUpperCase();
+    if (['FF0000', 'C00000', 'E00000', 'DC2626', 'D93025', 'EE0000'].includes(hex)) return true;
+  }
+  const hlEl = directChild(rPr, 'highlight');
+  if (hlEl) {
+    const val = String(hlEl.getAttribute('w:val') || hlEl.getAttribute('val') || '').toLowerCase();
+    if (val && val !== 'none') return true;
+  }
+  return false;
+}
+
+/**
+ * Giải nén & đọc trực tiếp file Word `.docx` ngay trên trình duyệt (JSZip + XML):
+ * - Chuyển Word Equation (`<m:oMath>`) -> LaTeX `$ ... $`
+ * - Nhận diện đáp án đúng bằng gạch chân / tô đỏ -> gắn dấu `*`
+ * - Tách riêng ảnh nhúng giữ trên trình duyệt (nén gọn, gán mã `[IMG_1]`, `[IMG_2]`...)
+ * - Phát hiện công thức MathType cũ để cảnh báo giáo viên bấm Toggle TeX
+ * @param {File} file
+ * @returns {Promise<{text: string, imageMap: Record<string, string>, imageCount: number, mathCount: number, hasMathType: boolean}>}
+ */
+export async function extractStructuredDocxFile(file) {
+  if (!file) throw new Error('Chưa chọn tệp Word (.docx).');
+  const JSZip = await ensureJsZipLoaded();
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+
+  const docXmlStr = await zip.file('word/document.xml')?.async('string');
+  if (!docXmlStr) throw new Error('Tệp .docx không hợp lệ (thiếu word/document.xml).');
+
+  // 1) Đọc ánh xạ rId -> đường dẫn file ảnh trong word/media/
+  const relsXmlStr = (await zip.file('word/_rels/document.xml.rels')?.async('string')) || '';
+  const parser = new DOMParser();
+  const relsDoc = parser.parseFromString(relsXmlStr, 'application/xml');
+  const relMap = new Map();
+  for (const rel of relsDoc.getElementsByTagName('Relationship')) {
+    const id = rel.getAttribute('Id');
+    const target = rel.getAttribute('Target') || '';
+    if (id && target) relMap.set(id, target.replace(/^\/+/, ''));
+  }
+
+  let hasMathType = false;
+  for (const path of Object.keys(zip.files)) {
+    if (/word\/embeddings\/oleObject/i.test(path) || /\.wmf$/i.test(path)) {
+      hasMathType = true;
+      break;
+    }
+  }
+
+  const docXml = parser.parseFromString(docXmlStr, 'application/xml');
+  const imageMap = {};
+  const rIdToToken = new Map();
+  let imgSeq = 0;
+  let mathCount = 0;
+
+  async function resolveImageToken(rId) {
+    if (!rId) return '';
+    if (rIdToToken.has(rId)) return rIdToToken.get(rId);
+    const target = relMap.get(rId);
+    if (!target) return '';
+    const fullPath = target.startsWith('word/') ? target : `word/${target.replace(/^\.\.\//, '')}`;
+    const entry = zip.file(fullPath);
+    if (!entry) return '';
+    if (/\.(wmf|emf)$/i.test(fullPath)) {
+      hasMathType = true;
+      return '';
+    }
+    try {
+      const blob = await entry.async('blob');
+      const dataUrl = await compressImageFileToDataUrl(blob, { maxDim: 860, quality: 0.78 });
+      imgSeq += 1;
+      const token = `[IMG_${imgSeq}]`;
+      imageMap[token] = dataUrl;
+      rIdToToken.set(rId, token);
+      return token;
+    } catch {
+      return '';
+    }
+  }
+
+  async function extractParagraphText(pNode) {
+    let out = '';
+    for (const ch of pNode.childNodes || []) {
+      if (ch.nodeType !== 1) continue;
+      const tag = localName(ch);
+      if (tag === 'oMath' || tag === 'oMathPara') {
+        const latex = ommlNodeToLatex(ch).trim();
+        if (latex) {
+          mathCount += 1;
+          out += tag === 'oMathPara' ? ` $$${latex}$$ ` : `$${latex}$`;
+        }
+      } else if (tag === 'r') {
+        if (directChild(ch, 'object')) hasMathType = true;
+        const marked = isRunMarkedCorrect(ch);
+        let runText = '';
+        for (const rCh of ch.childNodes || []) {
+          if (rCh.nodeType !== 1) continue;
+          const rTag = localName(rCh);
+          if (rTag === 't') runText += rCh.textContent || '';
+          else if (rTag === 'tab') runText += '   ';
+          else if (rTag === 'br') runText += '\n';
+          else if (rTag === 'drawing' || rTag === 'pict') {
+            const blips = rCh.getElementsByTagName('*');
+            for (const b of blips) {
+              const bName = localName(b);
+              if (bName === 'blip' || bName === 'imagedata') {
+                const rId = b.getAttribute('r:embed') || b.getAttribute('r:id') || b.getAttribute('embed');
+                const tok = await resolveImageToken(rId);
+                if (tok) runText += ` ${tok} `;
+              }
+            }
+          }
+        }
+        if (marked && /^\s*([A-D])\s*[.)]/.test(runText)) {
+          runText = runText.replace(/^(\s*)([A-D]\s*[.)])/, '$1*$2');
+        }
+        out += runText;
+      } else if (tag === 'hyperlink') {
+        out += await extractParagraphText(ch);
+      }
+    }
+    return out.trim();
+  }
+
+  const lines = [];
+  const body = docXml.getElementsByTagName('*');
+  let bodyEl = null;
+  for (const el of body) {
+    if (localName(el) === 'body') {
+      bodyEl = el;
+      break;
+    }
+  }
+
+  async function walkContainer(container) {
+    for (const ch of container?.childNodes || []) {
+      if (ch.nodeType !== 1) continue;
+      const tag = localName(ch);
+      if (tag === 'p') {
+        const line = await extractParagraphText(ch);
+        if (line) lines.push(line);
+      } else if (tag === 'tbl') {
+        const rows = directChildren(ch, 'tr');
+        for (const tr of rows) {
+          const cells = directChildren(tr, 'tc');
+          const cellTexts = [];
+          for (const tc of cells) {
+            const subLines = [];
+            for (const p of directChildren(tc, 'p')) {
+              const t = await extractParagraphText(p);
+              if (t) subLines.push(t);
+            }
+            if (subLines.length) cellTexts.push(subLines.join(' '));
+          }
+          if (cellTexts.length) lines.push(cellTexts.join('   '));
+        }
+      }
+    }
+  }
+
+  await walkContainer(bodyEl);
+  return {
+    text: lines.join('\n').trim(),
+    imageMap,
+    imageCount: imgSeq,
+    mathCount,
+    hasMathType,
+  };
+}
+
+/**
+ * Lắp lại ảnh đã tách (`[IMG_1]`, `[IMG_2]`...) vào đúng `question.image` và `option.image`
+ * sau khi bóc tách Offline hoặc AI máy chủ trả JSON về.
+ * @param {Array<Object>} questions
+ * @param {Record<string, string>} imageMap
+ */
+export function reattachDocxImagesToQuestions(questions = [], imageMap = {}) {
+  if (!imageMap || !Object.keys(imageMap).length) return questions;
+  const tokenRx = /\[IMG_\d+\]/g;
+
+  return questions.map((q) => {
+    const next = { ...q };
+    if (typeof next.question === 'string') {
+      const m = next.question.match(tokenRx);
+      if (m && m.length) {
+        if (!next.image && imageMap[m[0]]) next.image = imageMap[m[0]];
+        next.question = next.question.replace(tokenRx, '').replace(/\s{2,}/g, ' ').trim();
+      }
+    }
+    if (Array.isArray(next.options)) {
+      next.options = next.options.map((o) => {
+        const opt = typeof o === 'string' ? { text: o, shuffle: true } : { ...o };
+        if (typeof opt.text === 'string') {
+          const m = opt.text.match(tokenRx);
+          if (m && m.length) {
+            if (!opt.image && imageMap[m[0]]) opt.image = imageMap[m[0]];
+            opt.text = opt.text.replace(tokenRx, '').replace(/\s{2,}/g, ' ').trim();
+          }
+        }
+        return opt;
+      });
+    }
+    return next;
+  });
 }

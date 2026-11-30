@@ -188,6 +188,88 @@
      "desc": "Điền từ vào đoạn văn"
     }
    ]
+  },
+  {
+   "id": "hoahoc",
+   "name": "Hóa học",
+   "icon": "🧪",
+   "code": "HOAHOC",
+   "topics": [
+    {
+     "id": "ESTE",
+     "name": "Ester – Lipid & Xà phòng",
+     "icon": "🫧",
+     "desc": "Cấu tạo, danh pháp, phản ứng xà phòng hóa, chất béo"
+    },
+    {
+     "id": "CACBO",
+     "name": "Carbohydrate",
+     "icon": "🍬",
+     "desc": "Glucose, fructose, saccharose, tinh bột, cellulose"
+    },
+    {
+     "id": "AMINE",
+     "name": "Amine – Amino acid – Peptide & Protein",
+     "icon": "⚗️",
+     "desc": "Tính base của amine, tính lưỡng tính amino acid, phản ứng màu biuret"
+    },
+    {
+     "id": "POLIME",
+     "name": "Polymer & Vật liệu polymer",
+     "icon": "🧵",
+     "desc": "Phản ứng trùng hợp, trùng ngưng, chất dẻo, tơ, cao su"
+    },
+    {
+     "id": "DIENHOA",
+     "name": "Pin điện & Điện phân",
+     "icon": "🔋",
+     "desc": "Thế điện cực chuẩn, suất điện động pin, định luật Faraday"
+    },
+    {
+     "id": "KIMLOAI",
+     "name": "Đại cương kim loại & Nguyên tố chuyển tiếp",
+     "icon": "⚙️",
+     "desc": "Tính chất kim loại, ăn mòn điện hóa, điều chế, phức chất"
+    }
+   ]
+  },
+  {
+   "id": "sinhhoc",
+   "name": "Sinh học",
+   "icon": "🧬",
+   "code": "SINHHOC",
+   "topics": [
+    {
+     "id": "DTPT",
+     "name": "Di truyền phân tử",
+     "icon": "🔬",
+     "desc": "ADN, nhân đôi, phiên mã, dịch mã, điều hòa biểu hiện gen & đột biến gen"
+    },
+    {
+     "id": "DTNST",
+     "name": "Di truyền NST & Quy luật di truyền",
+     "icon": "🌱",
+     "desc": "Đột biến NST, quy luật Mendel, tương tác gen, liên kết & hoán vị gen"
+    },
+    {
+     "id": "DTQT",
+     "name": "Di truyền học quần thể & Người",
+     "icon": "👨‍👩‍👧‍👦",
+     "desc": "Định luật Hardy–Weinberg, phả hệ, bệnh di truyền ở người"
+    },
+    {
+     "id": "TIENHOA",
+     "name": "Tiến hóa & Phát sinh loài",
+     "icon": "🦕",
+     "desc": "Bằng chứng tiến hóa, học thuyết Darwin, thuyết tiến hóa tổng hợp hiện đại"
+    },
+    {
+     "id": "SINHTHAI",
+     "name": "Sinh thái học & Môi trường",
+     "icon": "🌍",
+     "desc": "Quần thể, quần xã, hệ sinh thái, chuỗi thức ăn & sinh quyển"
+    }
+   ]
   }
  ]
 }

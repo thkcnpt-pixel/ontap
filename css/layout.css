@@ -57,10 +57,11 @@
   gap: var(--sp-3);
   min-height: calc(var(--topbar-h) + var(--safe-top));
   padding: var(--safe-top) var(--sp-4) 0;
-  background: color-mix(in srgb, var(--c-bg) 88%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid var(--c-border);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 .topbar__info {
@@ -71,6 +72,49 @@
 }
 
 .topbar__greet { font-size: var(--fs-xs); color: var(--c-text-muted); }
+
+.topbar__name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.topbar__display-name {
+  font-size: var(--fs-md);
+  font-weight: var(--fw-bold);
+  color: var(--c-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.topbar__email {
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.topbar__edit-name {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  color: var(--c-text-muted);
+  flex-shrink: 0;
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+
+.topbar__edit-name:hover {
+  background: var(--c-surface);
+  color: var(--c-primary);
+}
 
 .topbar__user {
   font-size: var(--fs-sm);
@@ -90,13 +134,17 @@
 
 /* ---------- Panel ---------- */
 .panel {
-  background: var(--c-bg-elevated);
+  background-color: var(--c-bg-elevated);
+  background-image: var(--card-sheen);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-lg);
-  padding: var(--sp-4);
+  padding: var(--sp-5);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--dur-base) var(--ease-out),
+              box-shadow var(--dur-base) var(--ease-out);
 }
 
 .panel--compact { padding: var(--sp-3) var(--sp-4); }

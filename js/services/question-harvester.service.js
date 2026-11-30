@@ -612,3 +612,75 @@ export async function applyHotfixFromErrataReport(report, patch = {}) {
 
   return { updatedQuestion, oldPackId, newPackId };
 }
+
+/**
+ * Khi giáo viên TÍCH CHỌN cho phép đóng góp câu hỏi:
+ * 1) Kiểm tra trùng lặp với toàn bộ ngân hàng hiện có của môn (SimHash + Jaccard > 80%).
+ * 2) Các câu chưa có trong hệ thống được phân loại đúng `{subjectId}-{topicId}-{levelId}`
+ *    và đưa thẳng lên Lớp phủ Ngân hàng chung (`question_packs_overlay/{packId}`).
+ * @param {Object} teacherExamDoc
+ * @param {Array<Object>} preparedQuestions
+ * @returns {Promise<{published: number, duplicates: number}>}
+ */
+export async function publishContributedQuestionsToSystem(teacherExamDoc, preparedQuestions = []) {
+  if (!teacherExamDoc?.allowSelectiveHarvest || !preparedQuestions.length) {
+    return { published: 0, duplicates: 0 };
+  }
+
+  const subjectId = teacherExamDoc.subjectId || 'toan';
+  let existingPool = [];
+  try {
+    existingPool = await loadQuestions(subjectId, {});
+  } catch {
+    existingPool = [];
+  }
+
+  const existingTexts = existingPool.map((q) => String(q.question || ''));
+  const existingHashes = new Set(existingTexts.map((t) => computeSimHashHex(t)));
+
+  const byPack = new Map();
+  let published = 0;
+  let duplicates = 0;
+
+  for (const q of preparedQuestions) {
+    const qText = String(q.question || '').trim();
+    if (!qText || qText.length < 8) continue;
+
+    const hash = computeSimHashHex(qText);
+    const isDup =
+      existingHashes.has(hash) ||
+      existingTexts.some((ex) => computeTextSimilarity(qText, ex) >= 0.8);
+
+    if (isDup) {
+      duplicates += 1;
+      continue;
+    }
+
+    existingHashes.add(hash);
+    existingTexts.push(qText);
+
+    const topicId = q.topicId && q.topicId !== 'CUSTOM' ? q.topicId : 'CHUNG';
+    const levelId = ['NB', 'TH', 'VD', 'VDC'].includes(q.levelId) ? q.levelId : 'TH';
+    const pid = packIdOf(subjectId, topicId, levelId);
+    if (!byPack.has(pid)) byPack.set(pid, []);
+    byPack.get(pid).push({
+      ...q,
+      topicId,
+      levelId,
+      status: 'active',
+      version: Date.now(),
+      contributedAt: Date.now(),
+    });
+    published += 1;
+  }
+
+  for (const [pid, list] of byPack.entries()) {
+    try {
+      await upsertQuestionsToPackOverlay(pid, list);
+    } catch (err) {
+      console.warn(`[harvester] Không đẩy được pack ${pid} lên lớp phủ:`, err);
+    }
+  }
+
+  return { published, duplicates };
+}

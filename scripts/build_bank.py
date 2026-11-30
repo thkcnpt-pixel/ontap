@@ -44,6 +44,8 @@ SUBJECTS = OrderedDict([
     ("vatly", {"name": "Vật lý", "icon": "⚡", "code": "VATLY"}),
     ("tinhoc", {"name": "Tin học", "icon": "💻", "code": "TINHOC"}),
     ("tienganh", {"name": "Tiếng Anh", "icon": "🇬🇧", "code": "TIENGANH"}),
+    ("hoahoc", {"name": "Hóa học", "icon": "🧪", "code": "HOAHOC"}),
+    ("sinhhoc", {"name": "Sinh học", "icon": "🧬", "code": "SINHHOC"}),
 ])
 
 TOPICS = OrderedDict([
@@ -291,11 +293,113 @@ def clean_question(q, new_id, skill):
     return out
 
 
+def merge_overlay_snapshot(overlay_path, out_dir):
+    """
+    Gộp gói `export-overlay.json` (xuất từ màn hình Admin/Errata Console) về thẳng
+    kho tĩnh `data/bank/**` và tính lại chỉ mục + mã băm SHA-1 trong `data/catalog.json`.
+    - Bảo toàn ID bất biến (`id`).
+    - Ẩn/gỡ các câu mang trạng thái `status == "retired"`.
+    - Cập nhật câu đã sửa nóng hoặc nối thêm câu mới được thăng hạng.
+    """
+    with open(overlay_path, "r", encoding="utf-8") as f:
+        snapshot = json.load(f)
+
+    overlay_packs = snapshot.get("packs") or {}
+    catalog_path = os.path.join(out_dir, "catalog.json")
+    with open(catalog_path, "r", encoding="utf-8") as f:
+        catalog = json.load(f)
+
+    code_to_subj = {v["code"]: k for k, v in SUBJECTS.items()}
+    added_count = 0
+    updated_count = 0
+    retired_count = 0
+
+    for pack_id, overlay_qs in overlay_packs.items():
+        if not isinstance(overlay_qs, list) or not overlay_qs:
+            continue
+        parts = pack_id.split("-")
+        if len(parts) < 3:
+            print(f"[SKIP] Pack ID không hợp lệ: {pack_id}")
+            continue
+        subj_code = parts[0].upper()
+        level_id = parts[-1].upper()
+        topic_id = "-".join(parts[1:-1]).upper()
+        subj = code_to_subj.get(subj_code, subj_code.lower())
+
+        pack_file = os.path.join(out_dir, "bank", subj, f"{topic_id}-{level_id}.json")
+        if os.path.exists(pack_file):
+            with open(pack_file, "r", encoding="utf-8") as f:
+                pack_payload = json.load(f)
+        else:
+            pack_payload = {
+                "packId": pack_id,
+                "subject": subj,
+                "topic": topic_id,
+                "level": level_id,
+                "questions": [],
+            }
+
+        qs_by_id = OrderedDict((q["id"], q) for q in pack_payload.get("questions", []) if q.get("id"))
+
+        for oq in overlay_qs:
+            qid = oq.get("id")
+            if not qid:
+                continue
+            if oq.get("status") == "retired":
+                if qid in qs_by_id:
+                    del qs_by_id[qid]
+                    retired_count += 1
+                continue
+            cleaned = clean_question(oq, qid, oq.get("skill"))
+            if qid in qs_by_id:
+                qs_by_id[qid] = cleaned
+                updated_count += 1
+            else:
+                qs_by_id[qid] = cleaned
+                added_count += 1
+
+        merged_qs = list(qs_by_id.values())
+        pack_payload["questions"] = merged_qs
+        raw = json.dumps(pack_payload, ensure_ascii=False, separators=(",", ":"))
+        os.makedirs(os.path.dirname(pack_file), exist_ok=True)
+        with open(pack_file, "w", encoding="utf-8") as f:
+            f.write(raw)
+
+        by_part = [0, 0, 0]
+        for q in merged_qs:
+            p_idx = max(0, min(2, int(q.get("part") or 1) - 1))
+            by_part[p_idx] += 1
+
+        catalog.setdefault("packs", {})[pack_id] = {
+            "n": len(merged_qs),
+            "p": by_part,
+            "v": hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8],
+        }
+
+    catalog["total"] = sum(int(m.get("n") or 0) for m in catalog.get("packs", {}).values())
+    with open(catalog_path, "w", encoding="utf-8") as f:
+        json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
+
+    print(
+        f"Đã gộp overlay từ {overlay_path}: +{added_count} câu mới, "
+        f"~{updated_count} câu sửa nóng, -{retired_count} câu gỡ bỏ. "
+        f"Tổng ngân hàng: {catalog['total']} câu."
+    )
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", required=True, help="Thư mục chứa các file JSON nguồn cũ")
+    ap.add_argument("--src", help="Thư mục chứa các file JSON nguồn cũ (dùng khi build lại từ đầu)")
+    ap.add_argument("--merge-overlay", help="Đường dẫn file export-overlay.json để gộp vào data/bank/ & data/catalog.json")
     ap.add_argument("--out", default="data", help="Thư mục dữ liệu đầu ra (mặc định: data)")
     args = ap.parse_args()
+
+    if args.merge_overlay:
+        merge_overlay_snapshot(args.merge_overlay, args.out)
+        return
+
+    if not args.src:
+        ap.error("Cần truyền --src <thư-mục-nguồn> hoặc --merge-overlay <file-overlay.json>")
 
     items = collect(args.src)
     by_topic = defaultdict(list)

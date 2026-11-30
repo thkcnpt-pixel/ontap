@@ -76,8 +76,11 @@ function writeLocalCache(key, data) {
    1. QUẢN LÝ LỚP HỌC & KIỂM DUYỆT HỌC SINH (CLASSES & APPROVAL WORKFLOW)
    -------------------------------------------------------------------------- */
 
+/** Giới hạn tối đa số lớp học mỗi giáo viên được quản lý đồng thời */
+export const MAX_CLASSES_PER_TEACHER = 5;
+
 /**
- * Giáo viên tạo lớp học mới.
+ * Giáo viên tạo lớp học mới (tối đa 5 lớp / giáo viên).
  * @param {{name: string, subjectId: string, grade?: string, requireApproval?: boolean}} payload
  */
 export async function createClassroom({ name, subjectId = 'toan', grade = '12', requireApproval = true }) {
@@ -86,6 +89,13 @@ export async function createClassroom({ name, subjectId = 'toan', grade = '12', 
 
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new Error('Vui lòng nhập tên lớp học.');
+
+  const existingClasses = await fetchTeacherClasses();
+  if (existingClasses.length >= MAX_CLASSES_PER_TEACHER) {
+    throw new Error(
+      `Bạn đã đạt giới hạn tối đa ${MAX_CLASSES_PER_TEACHER} lớp học. Vui lòng xóa bớt lớp cũ trước khi tạo lớp mới.`
+    );
+  }
 
   const code = generateShortCode(6, false);
   const classId = `cls_${code}_${Date.now().toString(36)}`;
@@ -162,6 +172,36 @@ export async function fetchTeacherClasses() {
   }
 
   return [...byId.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+/**
+ * Giáo viên xóa lớp học cũ (để giải phóng giới hạn tối đa 5 lớp).
+ * @param {string} classId
+ */
+export async function deleteClassroom(classId) {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập để xóa lớp học.');
+  const cleanId = String(classId || '').trim();
+  if (!cleanId) throw new Error('Thiếu mã định danh lớp học.');
+
+  const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
+  const nextLocal = localList.filter((c) => c.id !== cleanId);
+  writeLocalCache(LOCAL_CLASSES_KEY, nextLocal);
+
+  if (isOnline()) {
+    try {
+      await withTimeout(
+        deleteDoc(doc(db, COLLECTIONS.CLASSES, cleanId)),
+        TIMEOUT_MS,
+        'Xóa lớp học'
+      );
+    } catch (err) {
+      console.warn('[classroom] Xóa lớp trên Firestore lỗi:', err);
+      throw new Error('Không thể xóa lớp trên máy chủ lúc này. Vui lòng thử lại khi có mạng.');
+    }
+  }
+
+  return { deletedId: cleanId, remaining: nextLocal.filter((c) => c.teacherId === user.uid).length };
 }
 
 /**

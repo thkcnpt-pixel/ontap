@@ -38,6 +38,8 @@ body {
   min-height: 100vh;
   min-height: 100dvh;
   background-color: var(--c-bg);
+  background-image: var(--bg-ambient);
+  background-attachment: fixed;
   color: var(--c-text);
   font-family: var(--font-sans);
   font-size: var(--fs-base);
@@ -48,6 +50,8 @@ body {
   text-rendering: optimizeLegibility;
   overflow-x: hidden;
   overscroll-behavior-y: none; /* chặn kéo-để-tải-lại gây mất bài */
+  transition: background-color var(--dur-base) var(--ease-out),
+              color var(--dur-base) var(--ease-out);
 }
 
 /* Khóa cuộn nền khi mở modal (JS gắn class) */
