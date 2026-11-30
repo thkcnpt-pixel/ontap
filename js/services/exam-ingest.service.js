@@ -386,12 +386,12 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'parse-exam',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.8-flash',
         payload: geminiPayload,
       }),
     });
   } else {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(directKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(directKey)}`;
     res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

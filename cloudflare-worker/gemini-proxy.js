@@ -72,7 +72,7 @@ export default {
       const body = await request.json();
       const action = body.action || 'general'; // 'explain-question' | 'analyze-progress' | 'parse-exam'
       const cacheKey = typeof body.cacheKey === 'string' ? body.cacheKey.trim() : '';
-      const model = body.model || 'gemini-2.5-flash';
+      const model = body.model || 'gemini-3.8-flash';
       const payload = body.payload || body;
 
       // 1) Chỉ đọc/ghi Cloudflare KV cho `explain-question` có khóa `explain:qKey:wrongOption`
