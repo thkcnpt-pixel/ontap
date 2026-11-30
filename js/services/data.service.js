@@ -1,18 +1,30 @@
 /* ==========================================================================
-   js/services/data.service.js — Tải & chuẩn hóa dữ liệu câu hỏi (JSON tĩnh)
-   - Hỗ trợ cả 2 cấu trúc dữ liệu:
-     1) Cấu trúc phẳng (Mảng câu hỏi): dùng cho `*-truong.json`, `vatly-ngoai.json`, `tinhoc-ngoai.json`...
-     2) Cấu trúc phân nhánh sâu (Chuyên đề `categories` -> Bài nhỏ `lessons` -> `questions`):
-        dùng cho `toan-ngoai.json` (Tổng hợp / Xác suất -> Bài 1, Bài 2...).
-   - Có sẵn bộ khung Chuyên đề mặc định (Fallback Skeleton: "Tổng hợp" & "Xác suất")
-     cho Toán > Đề ngoài để giao diện chọn danh mục LUÔN hiển thị kể cả khi
-     file chưa tải xong hoặc đang rỗng.
+   js/services/data.service.js — Ngân hàng câu hỏi: Môn → Chuyên đề → Mức độ
+   - Dữ liệu tĩnh, chia nhỏ thành "pack" (1 chuyên đề × 1 mức độ):
+       data/taxonomy.json                 Môn → Chuyên đề (tên, biểu tượng, mô tả) + danh sách mức độ
+       data/catalog.json                  Số câu / số câu theo Phần / hash của từng pack (~5KB)
+       data/bank/{môn}/{CHUYÊN ĐỀ}-{MỨC}.json   Câu hỏi (mỗi câu có ID riêng bất biến)
+   - Danh sách chuyên đề, số câu, thống kê Phần 1/2/3 đều lấy từ catalog → không phải tải pack.
+   - Chỉ tải pack khi bắt đầu làm bài; URL gắn `?v=hash` nên cache bất biến (xem service-worker.js).
+   - ID câu hỏi: {MÔN}-{CHUYÊN ĐỀ}-{MỨC}-{STT}, ví dụ `TOAN-HHKG-VD-000142`.
    Dev by Thkc
    ========================================================================== */
 
-import { setState, getState, SOURCES } from '../core/state.js';
+import { setState, getState } from '../core/state.js';
+import {
+  auth,
+  db,
+  COLLECTIONS,
+  doc,
+  getDoc,
+  setDoc,
+  serverTimestamp,
+} from '../core/firebase.js';
 
 const DATA_DIR = 'data/';
+const OVERLAY_DB_NAME = 'thkc_bank_overlay_db';
+const OVERLAY_STORE_PACKS = 'overlay_packs';
+const OVERLAY_MANIFEST_LOCAL_KEY = 'thkc_overlay_manifest_v1';
 
 const TYPE_ALIASES = {
   mcq: 'mcq', multiple_choice: 'mcq', choice: 'mcq',
@@ -27,235 +39,6 @@ const TYPE_TO_PART = {
 };
 
 /**
- * Cấu trúc danh mục mặc định bắt buộc cho Toán > Đề ngoài.
- * Đảm bảo UI luôn hiển thị 2 danh mục "Tổng hợp" và "Xác suất" kèm các bài nhỏ
- * ngay cả khi mạng lỗi hoặc file JSON rỗng.
- */
-export const DEFAULT_TOAN_NGOAI_CATEGORIES = Object.freeze([
-  {
-    id: 'tonghop',
-    name: 'Tổng hợp',
-    icon: '📚',
-    description: 'Các đề ôn tập tổng hợp kiến thức Giải tích & Hình học',
-    chapters: [
-      {
-        id: 'chuong_1',
-        name: 'Chương 1: Ứng dụng đạo hàm để khảo sát hàm số',
-        lessons: [
-          { id: 'bai_01', name: 'Bài 01: Mô hình hàm số bậc nhất và hàm bậc hai', questions: [] },
-          { id: 'bai_02', name: 'Bài 02: Mô hình hàm số bậc ba', questions: [] },
-          { id: 'bai_03', name: 'Bài 03: Mô hình hàm phân thức', questions: [] },
-          { id: 'bai_04', name: 'Bài 04: Mô hình hàm số lượng giác', questions: [] },
-          { id: 'bai_05', name: 'Bài 05: Mô hình hàm số mũ và logarit', questions: [] },
-          { id: 'bai_06', name: 'Bài 06: Mô hình đường tròn - elip - hypebol - parabol', questions: [] },
-          { id: 'bai_07', name: 'Bài 07: Ý nghĩa cơ học của đạo hàm', questions: [] },
-          { id: 'bai_08', name: 'Bài 08: Một số dạng toán tổng hợp', questions: [] },
-        ],
-      },
-      {
-        id: 'chuong_2',
-        name: 'Chương 2: Nguyên hàm – Tích phân và ứng dụng',
-        lessons: [
-          { id: 'bai_01', name: 'Bài 01: Ứng dụng tích phân trong thực tế - Phần 1', questions: [] },
-          { id: 'bai_02', name: 'Bài 02: Ứng dụng tích phân trong thực tế - Phần 2', questions: [] },
-          { id: 'bai_03', name: 'Bài 03: Mô hình tích phân trong bài toán chuyển động', questions: [] },
-          { id: 'bai_04', name: 'Bài 04: Mô hình vi phân trong thực tế', questions: [] },
-          { id: 'bai_05', name: 'Bài 05: Diện tích hình thang cong - Phần 1', questions: [] },
-          { id: 'bai_06', name: 'Bài 06: Diện tích hình thang cong - Phần 2', questions: [] },
-          { id: 'bai_07', name: 'Bài 07: Thể tích của khối tròn xoay - Phần 1', questions: [] },
-          { id: 'bai_08', name: 'Bài 08: Thể tích của khối tròn xoay - Phần 2', questions: [] },
-          { id: 'bai_09', name: 'Bài 09: Thể tích của một vật thể', questions: [] },
-          { id: 'bai_10', name: 'Bài 10: Một số dạng tích phân khác', questions: [] },
-        ],
-      },
-      {
-        id: 'chuong_3',
-        name: 'Chương 3: Tổ hợp – Xác suất',
-        lessons: [
-          { id: 'bai_01', name: 'Bài 01: Bài toán đếm tư duy - Phần 1', questions: [] },
-          { id: 'bai_02', name: 'Bài 02: Bài toán đếm tư duy - Phần 2', questions: [] },
-          { id: 'bai_03', name: 'Bài 03: Xác suất trong bài toán đếm', questions: [] },
-          { id: 'bai_04', name: 'Bài 04: Xác suất trò chơi', questions: [] },
-          { id: 'bai_05', name: 'Bài 05: Phép cộng và phép nhân xác suất', questions: [] },
-          { id: 'bai_06', name: 'Bài 06: Bài toán chia kẹo Euler và công thức Bernoulli', questions: [] },
-          { id: 'bai_07', name: 'Bài 07: Xác suất có điều kiện và công thức Bayes - Phần 1', questions: [] },
-          { id: 'bai_08', name: 'Bài 08: Xác suất có điều kiện và công thức Bayes - Phần 2', questions: [] },
-        ],
-      },
-      {
-        id: 'chuong_4',
-        name: 'Chương 4: Hệ phương trình, lý thuyết đồ thị, dãy số và tài chính',
-        lessons: [
-          { id: 'bai_01', name: 'Bài 01: Quy hoạch tuyến tính', questions: [] },
-          { id: 'bai_02', name: 'Bài 02: Ứng dụng hệ phương trình, hệ bất phương trình', questions: [] },
-          { id: 'bai_03', name: 'Bài 03: Ứng dụng của lý thuyết đồ thị', questions: [] },
-          { id: 'bai_04', name: 'Bài 04: Dãy số - Cấp số cộng - Cấp số nhân và giới hạn', questions: [] },
-          { id: 'bai_05', name: 'Bài 05: Ứng dụng toán học trong tài chính', questions: [] },
-        ],
-      },
-      {
-        id: 'chuong_5',
-        name: 'Chương 5: Phương pháp tọa độ trong không gian',
-        lessons: [
-          { id: 'bai_01', name: 'Bài 01: Một số bài toán vectơ thường gặp', questions: [] },
-          { id: 'bai_02', name: 'Bài 02: Mô hình vectơ trong không gian', questions: [] },
-          { id: 'bai_03', name: 'Bài 03: Mô hình vectơ trong không gian có yếu tố cực trị', questions: [] },
-          { id: 'bai_04', name: 'Bài 04: Viết phương trình mặt cầu', questions: [] },
-          { id: 'bai_05', name: 'Bài 05: Viết phương trình mặt phẳng', questions: [] },
-          { id: 'bai_06', name: 'Bài 06: Viết phương trình đường thẳng', questions: [] },
-          { id: 'bai_07', name: 'Bài 07: Mô hình đường thẳng – mặt phẳng – mặt cầu trong hệ Oxyz', questions: [] },
-          { id: 'bai_08', name: 'Bài 08: Bài toán cực trị Oxyz – Phần 1', questions: [] },
-          { id: 'bai_09', name: 'Bài 09: Bài toán cực trị Oxyz – Phần 2', questions: [] },
-          { id: 'bai_10', name: 'Bài 10: Mô hình Oxyz có yếu tố cực trị', questions: [] },
-        ],
-      },
-      {
-        id: 'chuong_6',
-        name: 'Chương 6: Góc, khoảng cách và thể tích không gian',
-        lessons: [
-          { id: 'bai_01', name: 'Bài 01: Góc giữa đường thẳng và mặt phẳng', questions: [] },
-          { id: 'bai_02', name: 'Bài 02: Góc nhị diện và góc giữa hai mặt phẳng', questions: [] },
-          { id: 'bai_03', name: 'Bài 03: Khoảng cách từ điểm đến mặt phẳng', questions: [] },
-          { id: 'bai_04', name: 'Bài 04: Khoảng cách giữa hai đường thẳng chéo nhau', questions: [] },
-          { id: 'bai_05', name: 'Bài 05: Thể tích khối đa diện', questions: [] },
-          { id: 'bai_06', name: 'Bài 06: Các bài toán liên quan đến khối nón – khối cầu – khối trụ', questions: [] },
-        ],
-      },
-    ],
-    lessons: [],
-  },
-  {
-    id: 'xacsuat',
-    name: 'Xác suất',
-    icon: '🎲',
-    description: 'Tổ hợp, Xác suất cổ điển và Xác suất có điều kiện',
-    chapters: [],
-    lessons: [
-      { id: 'bai_01', name: 'Bài 01: Các quy tắc đếm cơ bản', questions: [] },
-      { id: 'bai_02', name: 'Bài 02: Xác suất và các quy tắc tính xác suất', questions: [] },
-      { id: 'bai_03', name: 'Bài 03: Bài toán xếp chỗ phần 1', questions: [] },
-      { id: 'bai_04', name: 'Bài 04: Bài toán xếp chỗ phần 2', questions: [] },
-      { id: 'bai_05', name: 'Bài 05: Hoán vị vòng tròn', questions: [] },
-      { id: 'bai_06', name: 'Bài 06: Bài toán chia kẹo Euler', questions: [] },
-    ],
-  },
-]);
-
-/**
- * Cấu trúc danh mục mặc định cho Tin học > Đề ngoài (phân loại theo từng trường THPT).
- */
-export const DEFAULT_TINHOC_NGOAI_CATEGORIES = Object.freeze([
-  {
-    id: 'de_cac_truong',
-    name: 'Đề thi theo trường THPT',
-    icon: '🏫',
-    description: 'Đề thi thử & đề ôn tập Tin học phân loại theo từng trường / cụm trường THPT',
-    chapters: [],
-    lessons: [
-      { id: 'chuyen-pho-thong-nang-khieu', name: 'Chuyên Phổ thông Năng khiếu (Đề 01)', questions: [] },
-      { id: 'chuyen-pho-thong-nang-khieu-de-02', name: 'Chuyên Phổ thông Năng khiếu (Đề 02)', questions: [] },
-      { id: 'cum-5-truong-thpt-ninh-binh', name: 'Cụm 5 trường THPT – Ninh Bình', questions: [] },
-      { id: 'cum-7-truong-phia-dong-hai-phong', name: 'Cụm 7 trường phía Đông – Hải Phòng (Đề 01)', questions: [] },
-      { id: 'cum-7-truong-phia-dong-hai-phong-de-02', name: 'Cụm 7 trường phía Đông – Hải Phòng (Đề 02)', questions: [] },
-      { id: 'cum-chuyen-mon-so-10-dak-lak', name: 'Cụm chuyên môn số 10 – Đắk Lắk (Đề 01)', questions: [] },
-      { id: 'cum-chuyen-mon-so-10-dak-lak-de-02', name: 'Cụm chuyên môn số 10 – Đắk Lắk (Đề 02)', questions: [] },
-      { id: 'cum-chuyen-mon-so-2-dak-lak', name: 'Cụm chuyên môn số 2 – Đắk Lắk', questions: [] },
-      { id: 'cum-chuyen-mon-so-3-dak-lak', name: 'Cụm chuyên môn số 3 – Đắk Lắk', questions: [] },
-      { id: 'cum-chuyen-mon-so-8-dak-lak', name: 'Cụm chuyên môn số 8 – Đắk Lắk', questions: [] },
-      { id: 'cum-ha-tinh-nghe-an', name: 'Cụm trường THPT Hà Tĩnh – Nghệ An', questions: [] },
-      { id: 'cum-truong-bac-lao-cai', name: 'Cụm trường Bắc Lào Cai', questions: [] },
-      { id: 'cum-truong-thpt-so-8-ha-noi', name: 'Cụm trường THPT số 8 – Hà Nội', questions: [] },
-      { id: 'lien-truong-thpt', name: 'Liên trường THPT', questions: [] },
-      { id: 'lien-truong-thpt-ha-noi', name: 'Liên trường THPT – Hà Nội', questions: [] },
-      { id: 'thpt-b-nguyen-khuyen', name: 'THPT B Nguyễn Khuyến', questions: [] },
-      { id: 'thpt-binh-khanh', name: 'THPT Bình Khánh', questions: [] },
-      { id: 'thpt-chu-van-an-gia-nghia', name: 'THPT Chu Văn An – Gia Nghĩa', questions: [] },
-      { id: 'thpt-chuyen-hung-vuong', name: 'THPT Chuyên Hùng Vương (Đề 01)', questions: [] },
-      { id: 'thpt-chuyen-hung-vuong-de-02', name: 'THPT Chuyên Hùng Vương (Đề 02)', questions: [] },
-      { id: 'thpt-chuyen-le-khiet', name: 'THPT Chuyên Lê Khiết', questions: [] },
-      { id: 'thpt-chuyen-le-quy-don', name: 'THPT Chuyên Lê Quý Đôn', questions: [] },
-      { id: 'thpt-chuyen-luong-van-chanh', name: 'THPT Chuyên Lương Văn Chánh – Phú Yên (Đề 01)', questions: [] },
-      { id: 'thpt-chuyen-luong-van-chanh-de-02', name: 'THPT Chuyên Lương Văn Chánh – Phú Yên (Đề 02)', questions: [] },
-      { id: 'thpt-chuyen-quang-trung', name: 'THPT Chuyên Quang Trung', questions: [] },
-      { id: 'thpt-hoang-van-thu', name: 'THPT Hoàng Văn Thụ', questions: [] },
-      { id: 'thpt-le-thanh-tong', name: 'THPT Lê Thánh Tông (Đề 01)', questions: [] },
-      { id: 'thpt-le-thanh-tong-de-02', name: 'THPT Lê Thánh Tông (Đề 02)', questions: [] },
-      { id: 'thpt-le-thuy', name: 'THPT Lệ Thủy', questions: [] },
-      { id: 'thpt-ly-son', name: 'THPT Lý Sơn – Quảng Ngãi', questions: [] },
-      { id: 'thpt-ly-tu-trong', name: 'THPT Lý Tự Trọng', questions: [] },
-      { id: 'thpt-marie-curie', name: 'THPT Marie Curie', questions: [] },
-      { id: 'thpt-nguyen-binh-khiem', name: 'THPT Nguyễn Bỉnh Khiêm', questions: [] },
-      { id: 'thpt-nguyen-quang-thieu', name: 'THPT Nguyễn Quang Thiệu', questions: [] },
-      { id: 'thpt-nguyen-van-cu', name: 'THPT Nguyễn Văn Cừ', questions: [] },
-      { id: 'thpt-nguyen-van-troi', name: 'THPT Nguyễn Văn Trỗi', questions: [] },
-      { id: 'thpt-pham-van-sang', name: 'THPT Phạm Văn Sáng (Đề 01)', questions: [] },
-      { id: 'thpt-pham-van-sang-de-02', name: 'THPT Phạm Văn Sáng (Đề 02)', questions: [] },
-      { id: 'thpt-phan-boi-chau', name: 'THPT Phan Bội Châu – Phú Yên', questions: [] },
-      { id: 'thpt-phuc-loi', name: 'THPT Phúc Lợi', questions: [] },
-      { id: 'thpt-tam-phuoc', name: 'THPT Tam Phước', questions: [] },
-      { id: 'thpt-thanh-my-tay', name: 'THPT Thạnh Mỹ Tây – An Giang', questions: [] },
-      { id: 'thpt-tran-hung-dao', name: 'THPT Trần Hưng Đạo (Đề 01)', questions: [] },
-      { id: 'thpt-tran-hung-dao-de-02', name: 'THPT Trần Hưng Đạo (Đề 02)', questions: [] },
-      { id: 'thpt-tran-van-quan', name: 'THPT Trần Văn Quan – Vũng Tàu', questions: [] },
-      { id: 'thpt-trung-van', name: 'THPT Trung Văn', questions: [] },
-      { id: 'thpt-van-quan', name: 'THPT Văn Quán – Vĩnh Phúc', questions: [] },
-      { id: 'thpt-vo-thi-sau', name: 'THPT Võ Thị Sáu', questions: [] },
-      { id: 'truong-ptdtnt-thpt-binh-phuoc', name: 'Trường PTDTNT THPT Bình Phước', questions: [] },
-    ],
-  },
-]);
-
-/**
- * Cấu trúc danh mục mặc định cho Vật lí > Đề ngoài (Bộ 12 đề thi thử).
- */
-export const DEFAULT_VATLY_NGOAI_CATEGORIES = Object.freeze([
-  {
-    id: 'de_vatly_ngoai',
-    name: 'Đề thi thử Vật lí',
-    icon: '⚡',
-    description: 'Bộ 12 đề thi thử Vật lí (Đề số 7 – Đề số 18)',
-    chapters: [],
-    lessons: [
-      { id: 'de-so-7-to-4', name: 'Đề số 7 – Tổ 4', questions: [] },
-      { id: 'de-so-8-to-5', name: 'Đề số 8 – Tổ 5', questions: [] },
-      { id: 'de-so-9-to-6', name: 'Đề số 9 – Tổ 6', questions: [] },
-      { id: 'de-so-10-to-6', name: 'Đề số 10 – Tổ 6', questions: [] },
-      { id: 'de-so-11-to-7', name: 'Đề số 11 – Tổ 7', questions: [] },
-      { id: 'de-so-12-to-7', name: 'Đề số 12 – Tổ 7', questions: [] },
-      { id: 'de-so-13-to-8', name: 'Đề số 13 – Tổ 8', questions: [] },
-      { id: 'de-so-14-to-8', name: 'Đề số 14 – Tổ 8', questions: [] },
-      { id: 'de-so-15-to-9', name: 'Đề số 15 – Tổ 9', questions: [] },
-      { id: 'de-so-16-to-9', name: 'Đề số 16 – Tổ 9', questions: [] },
-      { id: 'de-so-17-to-10', name: 'Đề số 17 – Tổ 10', questions: [] },
-      { id: 'de-so-18-to-10', name: 'Đề số 18 – Tổ 10', questions: [] },
-    ],
-  },
-]);
-
-/**
- * Cấu trúc danh mục mặc định cho Tiếng Anh > Đề trường.
- */
-export const DEFAULT_TIENGANH_TRUONG_CATEGORIES = Object.freeze([
-  {
-    id: 'de_tienganh_truong',
-    name: 'Đề kiểm tra Tiếng Anh',
-    icon: '🇬🇧',
-    description: 'Các bài kiểm tra và đề ôn tập Tiếng Anh',
-    chapters: [],
-    lessons: [
-      { id: 'test-15p-23-11', name: 'Test 15p (23/11)', questions: [] },
-    ],
-  },
-]);
-
-/**
- * Cache theo file:
- * "toan-truong" -> { kind: 'flat', questions: Question[], categories: [] }
- * "toan-ngoai"  -> { kind: 'nested', questions: Question[], categories: CategoryNode[] }
- */
-const fileCache = new Map();
-
-/**
  * @typedef {Object} QuestionOption
  * @property {string}  text
  * @property {boolean} shuffle  false = khóa vị trí khi xáo
@@ -264,15 +47,14 @@ const fileCache = new Map();
 
 /**
  * @typedef {Object} Question
- * @property {string} key          Định danh duy nhất toàn app
- * @property {string} id
+ * @property {string} key          Trùng với `id` (định danh duy nhất toàn hệ thống)
+ * @property {string} id           VD: `TOAN-HHKG-VD-000142` hoặc `TGV01-TOAN-HHKG-VD-000001`
  * @property {1|2|3}  part         Phần ôn: 1 (MCQ), 2 (Đúng/Sai), 3 (Trả lời ngắn)
  * @property {'mcq'|'truefalse'|'short'} type
  * @property {string} subjectId
- * @property {'truong'|'ngoai'} source
- * @property {string|null} [categoryId]
- * @property {string|null} [chapterId]
- * @property {string|null} [lessonId]
+ * @property {string} topicId      Mã chuyên đề (VD: `HHKG`)
+ * @property {string} levelId      `NB` | `TH` | `VD` | `VDC`
+ * @property {string|null} skill   Vi chủ đề trong đồ thị tri thức (nếu có)
  * @property {string} question
  * @property {string|null} image
  * @property {QuestionOption[]} options
@@ -282,28 +64,157 @@ const fileCache = new Map();
  */
 
 /**
- * @typedef {Object} LessonNode
+ * @typedef {Object} LevelInfo
  * @property {string} id
  * @property {string} name
- * @property {Question[]} questions
+ * @property {number} count
+ * @property {number[]} byPart   [phần 1, phần 2, phần 3]
  */
 
 /**
- * @typedef {Object} ChapterNode
- * @property {string} id
- * @property {string} name
- * @property {LessonNode[]} lessons
- */
-
-/**
- * @typedef {Object} CategoryNode
+ * @typedef {Object} TopicInfo
  * @property {string} id
  * @property {string} name
  * @property {string} icon
- * @property {string} description
- * @property {ChapterNode[]} [chapters]
- * @property {LessonNode[]} lessons
+ * @property {string} desc
+ * @property {number} total
+ * @property {LevelInfo[]} levels   Chỉ gồm các mức có câu hỏi
  */
+
+/** Taxonomy + catalog tĩnh đã nạp */
+let taxonomy = null;
+let catalog = null;
+
+/**
+ * Lớp phủ Delta-Sync (`system_meta/catalog_manifest`):
+ * `{ packs: { "TOAN-HHKG-VD": { v: "ov_hash", addedP: [1,0,0], updatedAt } } }`
+ */
+let overlayManifest = { packs: {} };
+let overlaySyncedThisSession = false;
+
+/** Cache pack theo packId -> Question[] (đã gộp lớp phủ & chuẩn hóa) */
+const packCache = new Map();
+
+/** Bản đồ key cũ -> ID mới (tải lười, chỉ khi gặp key kiểu cũ trong lịch sử/đề đã giao) */
+let legacyKeyMap = null;
+
+/* --------------------------------------------------------------------------
+   IndexedDB cho Lớp phủ Delta-Sync (0 lượt đọc lặp lại lên Firestore)
+   -------------------------------------------------------------------------- */
+
+function openOverlayIdb() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(OVERLAY_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const idb = req.result;
+        if (!idb.objectStoreNames.contains(OVERLAY_STORE_PACKS)) {
+          idb.createObjectStore(OVERLAY_STORE_PACKS, { keyPath: 'packId' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbGetOverlayPack(packId) {
+  const idb = await openOverlayIdb();
+  if (!idb) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = idb.transaction(OVERLAY_STORE_PACKS, 'readonly');
+      const req = tx.objectStore(OVERLAY_STORE_PACKS).get(packId);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutOverlayPack(record) {
+  const idb = await openOverlayIdb();
+  if (!idb || !record?.packId) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = idb.transaction(OVERLAY_STORE_PACKS, 'readwrite');
+      tx.objectStore(OVERLAY_STORE_PACKS).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function idbGetAllOverlayPacks() {
+  const idb = await openOverlayIdb();
+  if (!idb) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = idb.transaction(OVERLAY_STORE_PACKS, 'readonly');
+      const req = tx.objectStore(OVERLAY_STORE_PACKS).getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+function readLocalOverlayManifest() {
+  try {
+    const raw = localStorage.getItem(OVERLAY_MANIFEST_LOCAL_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed.packs === 'object') return parsed;
+  } catch { /* ignore */ }
+  return { packs: {} };
+}
+
+function saveLocalOverlayManifest(manifestObj) {
+  try {
+    localStorage.setItem(OVERLAY_MANIFEST_LOCAL_KEY, JSON.stringify(manifestObj || { packs: {} }));
+  } catch { /* ignore */ }
+}
+
+/**
+ * Đồng bộ Delta-Sync Lớp 2: đọc ĐÚNG 1 document `system_meta/catalog_manifest` (~5KB) mỗi phiên đăng nhập.
+ * Pack nào không đổi `v` -> dùng thẳng IndexedDB / Pack tĩnh (0 lượt đọc thêm).
+ * @param {boolean} [force=false]
+ */
+export async function syncBankOverlayManifest(force = false) {
+  overlayManifest = readLocalOverlayManifest();
+  if (overlaySyncedThisSession && !force) return overlayManifest;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return overlayManifest;
+  if (!auth.currentUser) return overlayManifest;
+
+  overlaySyncedThisSession = true;
+  try {
+    const snap = await getDoc(doc(db, COLLECTIONS.SYSTEM_META, 'catalog_manifest'));
+    if (snap.exists()) {
+      const remote = snap.data() || {};
+      const remotePacks = remote.packs && typeof remote.packs === 'object' ? remote.packs : {};
+      // Xóa RAM cache của những pack vừa có phiên bản mới trên Firestore
+      for (const [pid, meta] of Object.entries(remotePacks)) {
+        if (overlayManifest.packs?.[pid]?.v !== meta?.v) {
+          packCache.delete(pid);
+        }
+      }
+      overlayManifest = { packs: remotePacks, updatedAt: remote.updatedAt || Date.now() };
+      saveLocalOverlayManifest(overlayManifest);
+    }
+  } catch (err) {
+    console.warn('[data] Không đọc được catalog_manifest trên Firestore (dùng cache cục bộ):', err);
+  }
+  return overlayManifest;
+}
 
 /* --------------------------------------------------------------------------
    Fetch
@@ -321,31 +232,76 @@ async function fetchJson(url) {
 }
 
 /* --------------------------------------------------------------------------
-   Môn học & Cấu hình Nguồn đề theo môn
+   Danh mục: Môn → Chuyên đề → Mức độ (Gộp Tĩnh + Lớp phủ Delta)
    -------------------------------------------------------------------------- */
 
+async function ensureCatalog() {
+  if (!taxonomy || !catalog) {
+    const [tax, cat] = await Promise.all([
+      fetchJson(`${DATA_DIR}taxonomy.json`),
+      fetchJson(`${DATA_DIR}catalog.json`),
+    ]);
+    if (!tax || !Array.isArray(tax.subjects) || !Array.isArray(tax.levels)) {
+      throw new Error('taxonomy.json sai định dạng');
+    }
+    if (!cat || typeof cat.packs !== 'object') throw new Error('catalog.json sai định dạng');
+    taxonomy = tax;
+    catalog = cat;
+    overlayManifest = readLocalOverlayManifest();
+  }
+  if (auth.currentUser && !overlaySyncedThisSession) {
+    await syncBankOverlayManifest(false);
+  }
+}
+
 /**
- * Tải danh sách 6 môn vào state.subjects.
- * @returns {Promise<Array<{id: string, name: string, icon: string, sources: string[]}>>}
+ * Thông tin số câu hiệu dụng của 1 pack (gộp catalog tĩnh + phần bổ sung từ overlay manifest).
+ * @param {string} packId
+ * @returns {{n: number, p: number[], v: string, hasOverlay: boolean}|null}
+ */
+function getEffectivePackInfo(packId) {
+  const base = catalog?.packs?.[packId];
+  const ov = overlayManifest?.packs?.[packId];
+  if (!base && !ov) return null;
+  const baseP = base?.p || [0, 0, 0];
+  const addP = Array.isArray(ov?.addedP) ? ov.addedP : [0, 0, 0];
+  const p = [
+    Math.max(0, (baseP[0] || 0) + (addP[0] || 0)),
+    Math.max(0, (baseP[1] || 0) + (addP[1] || 0)),
+    Math.max(0, (baseP[2] || 0) + (addP[2] || 0)),
+  ];
+  return {
+    n: p[0] + p[1] + p[2],
+    p,
+    v: base?.v || 'ov',
+    hasOverlay: Boolean(ov),
+  };
+}
+
+/** @param {string} subjectId @param {string} topicId @param {string} levelId */
+export function packIdOf(subjectId, topicId, levelId) {
+  const subj = taxonomy?.subjects?.find((s) => s.id === subjectId);
+  return subj ? `${subj.code}-${topicId}-${levelId}` : '';
+}
+
+export function getTaxonomySync() {
+  return taxonomy;
+}
+
+/**
+ * Tải danh sách môn (chỉ môn có câu hỏi) vào `state.subjects`.
+ * @returns {Promise<Array<{id: string, name: string, icon: string, total: number}>>}
  */
 export async function loadSubjects() {
-  const raw = await fetchJson(`${DATA_DIR}subjects.json`);
-  if (!Array.isArray(raw)) throw new Error('subjects.json phải là một mảng');
-
-  const subjects = raw
-    .filter((s) => s && /^[a-z0-9-]+$/.test(s.id) && typeof s.name === 'string')
-    .map((s) => {
-      const validSources = Array.isArray(s.sources)
-        ? s.sources.filter((src) => src === SOURCES.TRUONG || src === SOURCES.NGOAI)
-        : [SOURCES.TRUONG];
-      return {
-        id: s.id,
-        name: s.name.trim(),
-        icon: s.icon || '📘',
-        sources: validSources.length ? validSources : [SOURCES.TRUONG],
-      };
-    });
-
+  await ensureCatalog();
+  const subjects = taxonomy.subjects
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      icon: s.icon || '📘',
+      total: countFromCatalog(s.id),
+    }))
+    .filter((s) => s.total > 0);
   setState('subjects', subjects);
   return subjects;
 }
@@ -355,135 +311,145 @@ export function getSubjectById(id) {
   return getState('subjects').find((s) => s.id === id) || null;
 }
 
-/**
- * Kiểm tra tổ hợp Môn + Nguồn đề có sử dụng màn hình phân nhánh Chuyên đề / Trường -> Bài nhỏ hay không.
- * Theo đặc tả: **Toán > Đề ngoài** và **Tin học > Đề ngoài** chuyển qua màn hình 2b.
- * @param {string} subjectId
- * @param {string} source
- * @returns {boolean}
- */
-export function requiresCategoryStep(subjectId, source) {
-  if (subjectId === 'tienganh' && source === SOURCES.TRUONG) return true;
-  return (subjectId === 'toan' || subjectId === 'tinhoc' || subjectId === 'vatly') && source === SOURCES.NGOAI;
+/** Danh sách mức độ chuẩn: [{id, name}] */
+export function getLevels() {
+  return taxonomy ? taxonomy.levels.map((l) => ({ ...l })) : [];
 }
 
-/* --------------------------------------------------------------------------
-   Truy xuất Danh mục Chuyên đề & Bài nhỏ (dành cho Toán / Tin học / Vật lí > Đề ngoài, Tiếng Anh > Đề trường)
-   -------------------------------------------------------------------------- */
+/** @param {string} levelId */
+export function getLevelName(levelId) {
+  const lv = taxonomy?.levels.find((l) => l.id === levelId);
+  return lv ? lv.name : levelId || '';
+}
 
 /**
- * Lấy danh sách Chuyên đề / Trường và các Bài nhỏ bên trong.
+ * Danh sách chuyên đề của một môn kèm số câu theo từng mức (lấy từ catalog + overlay, không tải pack).
  * @param {string} subjectId
- * @param {'truong'|'ngoai'} source
- * @returns {Promise<CategoryNode[]>}
+ * @returns {Promise<TopicInfo[]>}
  */
-export async function loadNestedCategories(subjectId, source) {
-  try {
-    const cleanSource = source === SOURCES.NGOAI ? SOURCES.NGOAI : SOURCES.TRUONG;
-    const parsed = await loadFile(subjectId, cleanSource);
-    if (parsed.categories && parsed.categories.length > 0) {
-      return structuredClone(parsed.categories);
+export async function loadTopics(subjectId) {
+  await ensureCatalog();
+  const subj = taxonomy.subjects.find((s) => s.id === subjectId);
+  if (!subj) return [];
+
+  return subj.topics
+    .map((t) => {
+      const levels = taxonomy.levels
+        .map((lv) => {
+          const info = getEffectivePackInfo(`${subj.code}-${t.id}-${lv.id}`);
+          return info && info.n > 0 ? { id: lv.id, name: lv.name, count: info.n, byPart: info.p } : null;
+        })
+        .filter(Boolean);
+      return {
+        id: t.id,
+        name: t.name,
+        icon: t.icon || '📂',
+        desc: t.desc || '',
+        total: levels.reduce((sum, l) => sum + l.count, 0),
+        levels,
+      };
+    })
+    .filter((t) => t.total > 0);
+}
+
+/**
+ * Danh sách packId khớp phạm vi (môn + chuyên đề + mức; null = tất cả).
+ * @param {string} subjectId
+ * @param {{topicId?: string|null, levelId?: string|null}} [scope]
+ * @returns {string[]}
+ */
+function packIdsForScope(subjectId, scope = {}) {
+  const subj = taxonomy?.subjects.find((s) => s.id === subjectId);
+  if (!subj) return [];
+  const ids = [];
+  subj.topics.forEach((t) => {
+    if (scope.topicId && t.id !== scope.topicId) return;
+    taxonomy.levels.forEach((lv) => {
+      if (scope.levelId && lv.id !== scope.levelId) return;
+      const pid = `${subj.code}-${t.id}-${lv.id}`;
+      const info = getEffectivePackInfo(pid);
+      if (info && info.n > 0) ids.push(pid);
+    });
+  });
+  return ids;
+}
+
+function countFromCatalog(subjectId, scope = {}) {
+  return packIdsForScope(subjectId, scope).reduce((sum, pid) => sum + (getEffectivePackInfo(pid)?.n || 0), 0);
+}
+
+/**
+ * Tra cứu danh sách câu hỏi theo mảng ID (hỗ trợ cả ID kho chuẩn `TOAN-HHKG-VD-000142`,
+ * ID giáo viên đóng góp đã thăng hạng `TGV...-TOAN-HHKG-VD-000001`, lẫn key kiểu cũ qua `legacy-key-map.json`).
+ * @param {string[]} keys
+ * @returns {Promise<Question[]>}
+ */
+export async function loadQuestionsByKeys(keys = []) {
+  if (!Array.isArray(keys) || keys.length === 0) return [];
+  await ensureCatalog();
+
+  let ids = keys.map((k) => String(k || ''));
+  if (ids.some((k) => k.includes(':'))) {
+    if (!legacyKeyMap) {
+      try {
+        legacyKeyMap = await fetchJson(`${DATA_DIR}legacy-key-map.json`);
+      } catch (err) {
+        console.warn('[data] Không tải được legacy-key-map.json:', err);
+        legacyKeyMap = {};
+      }
     }
-  } catch (err) {
-    console.warn('[data] Không tải được danh mục từ JSON, dùng danh mục mặc định:', err);
+    ids = ids.map((k) => (k.includes(':') ? legacyKeyMap[k] || '' : k));
   }
 
-  if (subjectId === 'toan' && source === SOURCES.NGOAI) {
-    return structuredClone(DEFAULT_TOAN_NGOAI_CATEGORIES);
-  }
-  if (subjectId === 'tinhoc' && source === SOURCES.NGOAI) {
-    return structuredClone(DEFAULT_TINHOC_NGOAI_CATEGORIES);
-  }
-  if (subjectId === 'vatly' && source === SOURCES.NGOAI) {
-    return structuredClone(DEFAULT_VATLY_NGOAI_CATEGORIES);
-  }
-  if (subjectId === 'tienganh' && source === SOURCES.TRUONG) {
-    return structuredClone(DEFAULT_TIENGANH_TRUONG_CATEGORIES);
-  }
-  return [];
+  const packIds = new Set();
+  ids.forEach((id) => {
+    // Khớp cả `TOAN-HHKG-VD-000142` và `TGV07-TOAN-HHKG-VD-000003`
+    const m = /^(?:T[A-Z0-9]+-)?([A-Z]+-[A-Z]+-[A-Z]+)-\d+$/.exec(id);
+    if (m && getEffectivePackInfo(m[1])) packIds.add(m[1]);
+  });
+
+  const byId = new Map();
+  await Promise.all(
+    [...packIds].map(async (pid) => {
+      try {
+        (await loadPack(pid)).forEach((q) => byId.set(q.id, q));
+      } catch (err) {
+        console.warn(`[data] Không tải được pack ${pid}:`, err);
+      }
+    })
+  );
+
+  const result = [];
+  ids.forEach((id) => {
+    const q = byId.get(id);
+    if (q) result.push(structuredClone(q));
+  });
+  return result;
 }
 
 /* --------------------------------------------------------------------------
-   Câu hỏi & Lọc theo Bài nhỏ / Phần ôn (Part 1, 2, 3)
+   Câu hỏi & Lọc theo Phần ôn (Part 1, 2, 3)
    -------------------------------------------------------------------------- */
 
 /**
  * @typedef {Object} QuestionFilterOptions
  * @property {number[]} [parts]       Các phần ôn cần lọc: [1, 2, 3]
- * @property {string|null} [categoryId] Mã chuyên đề (VD: 'tonghop' | 'xacsuat')
- * @property {string|null} [chapterId]  Mã chương (VD: 'chuong_6')
- * @property {string|null} [lessonId]   Mã bài nhỏ (VD: 'bai_01' | 'bai_02')
+ * @property {string|null} [topicId]  Mã chuyên đề (VD: 'HHKG'); null = tất cả
+ * @property {string|null} [levelId]  Mức độ ('NB'|'TH'|'VD'|'VDC'); null = tất cả
  */
 
 /**
- * Tải câu hỏi theo môn + nguồn ('truong' hoặc 'ngoai'),
- * lọc theo Bài nhỏ (nếu là cấu trúc phân nhánh sâu như Toán > Đề ngoài)
- * và lọc theo Phần ôn (`parts`: 1, 2, 3).
- * Trả về BẢN SAO để việc xáo trộn không làm hỏng cache.
+ * Tải câu hỏi theo môn (+ chuyên đề, mức độ, phần ôn). Trả về BẢN SAO để xáo trộn không làm hỏng cache.
  * @param {string} subjectId
- * @param {'truong'|'ngoai'} source
- * @param {number[]|QuestionFilterOptions} [filterOrParts]
+ * @param {QuestionFilterOptions} [opts]
  * @returns {Promise<Question[]>}
  */
-export async function loadQuestions(subjectId, source, filterOrParts) {
-  const cleanSource = source === SOURCES.NGOAI ? SOURCES.NGOAI : SOURCES.TRUONG;
-  const parsed = await loadFile(subjectId, cleanSource);
-
-  const opts = Array.isArray(filterOrParts)
-    ? { parts: filterOrParts }
-    : (filterOrParts || {});
-
-  const baseQuestions = selectQuestionsFromParsed(parsed, opts.categoryId, opts.chapterId, opts.lessonId);
-  const filtered = filterQuestionsByParts(baseQuestions, opts.parts);
-  return structuredClone(filtered);
-}
-
-/**
- * Trích xuất danh sách câu hỏi từ dữ liệu đã parse (hỗ trợ lọc theo categoryId, chapterId & lessonId).
- * @param {{kind: string, questions: Question[], categories: CategoryNode[]}} parsed
- * @param {string|null} [categoryId]
- * @param {string|null} [chapterId]
- * @param {string|null} [lessonId]
- * @returns {Question[]}
- */
-function selectQuestionsFromParsed(parsed, categoryId, chapterId, lessonId) {
-  if (!parsed) return [];
-
-  if (parsed.kind === 'nested' && Array.isArray(parsed.categories)) {
-    if (categoryId) {
-      const cat = parsed.categories.find((c) => c.id === categoryId);
-      if (!cat) return [];
-
-      // Trường hợp chuyên đề có phân chia theo Chương (VD: Tổng hợp -> Chương 6 -> Bài 01..06)
-      if (Array.isArray(cat.chapters) && cat.chapters.length > 0) {
-        if (chapterId) {
-          const ch = cat.chapters.find((chItem) => chItem.id === chapterId);
-          if (!ch) return [];
-          if (lessonId) {
-            const les = ch.lessons.find((l) => l.id === lessonId);
-            return les ? les.questions : [];
-          }
-          return ch.lessons.flatMap((l) => l.questions);
-        }
-        if (lessonId) {
-          for (const ch of cat.chapters) {
-            const les = ch.lessons.find((l) => l.id === lessonId);
-            if (les) return les.questions;
-          }
-          return [];
-        }
-        return cat.chapters.flatMap((ch) => ch.lessons.flatMap((l) => l.questions));
-      }
-
-      if (lessonId) {
-        const les = cat.lessons.find((l) => l.id === lessonId);
-        return les ? les.questions : [];
-      }
-      return cat.lessons.flatMap((l) => l.questions);
-    }
-  }
-
-  return parsed.questions || [];
+export async function loadQuestions(subjectId, opts = {}) {
+  await ensureCatalog();
+  const packs = await Promise.all(
+    packIdsForScope(subjectId, opts).map((pid) => loadPack(pid))
+  );
+  return structuredClone(filterQuestionsByParts(packs.flat(), opts.parts));
 }
 
 /**
@@ -506,24 +472,23 @@ export function filterQuestionsByParts(questions, parts) {
 }
 
 /**
- * Thống kê số lượng câu hỏi theo từng phần (Phần 1, 2, 3) cho 1 môn + nguồn đề (+ chương/bài nhỏ nếu có).
- * Không throw — trả về null nếu file lỗi.
+ * Thống kê số câu theo từng phần (1, 2, 3) cho một phạm vi — đọc từ catalog nên tức thì, không tải pack.
  * @param {string} subjectId
- * @param {'truong'|'ngoai'} source
- * @param {{categoryId?: string|null, chapterId?: string|null, lessonId?: string|null}} [scope]
+ * @param {{topicId?: string|null, levelId?: string|null}} [scope]
  * @returns {Promise<{total: number, byPart: {1: number, 2: number, 3: number}}|null>}
  */
-export async function getQuestionBreakdown(subjectId, source, scope = {}) {
+export async function getQuestionBreakdown(subjectId, scope = {}) {
   try {
-    const cleanSource = source === SOURCES.NGOAI ? SOURCES.NGOAI : SOURCES.TRUONG;
-    const parsed = await loadFile(subjectId, cleanSource);
-    const list = selectQuestionsFromParsed(parsed, scope.categoryId, scope.chapterId, scope.lessonId);
+    await ensureCatalog();
     const byPart = { 1: 0, 2: 0, 3: 0 };
-    list.forEach((q) => {
-      const p = Number(q.part) || TYPE_TO_PART[q.type] || 1;
-      if (p === 1 || p === 2 || p === 3) byPart[p] += 1;
+    packIdsForScope(subjectId, scope).forEach((pid) => {
+      const info = getEffectivePackInfo(pid);
+      if (!info) return;
+      byPart[1] += info.p[0];
+      byPart[2] += info.p[1];
+      byPart[3] += info.p[2];
     });
-    return { total: list.length, byPart };
+    return { total: byPart[1] + byPart[2] + byPart[3], byPart };
   } catch (err) {
     console.warn('[data] Thống kê câu hỏi lỗi:', err);
     return null;
@@ -531,167 +496,287 @@ export async function getQuestionBreakdown(subjectId, source, scope = {}) {
 }
 
 /**
- * Đếm tổng số câu theo môn + nguồn (+ phạm vi chuyên đề/bài nhỏ/phần ôn). Không throw.
+ * Đếm số câu theo phạm vi (không tải pack). Không throw.
  * @param {string} subjectId
- * @param {'truong'|'ngoai'} source
- * @param {number[]|QuestionFilterOptions} [filterOrParts]
+ * @param {{topicId?: string|null, levelId?: string|null}} [scope]
  * @returns {Promise<number|null>}
  */
-export async function countQuestions(subjectId, source, filterOrParts) {
-  try {
-    return (await loadQuestions(subjectId, source, filterOrParts)).length;
-  } catch (err) {
-    console.warn('[data] Đếm câu hỏi lỗi:', err);
-    return null;
-  }
+export async function countQuestions(subjectId, scope = {}) {
+  const breakdown = await getQuestionBreakdown(subjectId, scope);
+  return breakdown ? breakdown.total : null;
+}
+
+/**
+ * Đếm tồn kho câu hỏi khả dụng cho đúng 1 ô Ma trận (Môn + Chuyên đề/Tất cả + Mức độ + Phần 1/2/3).
+ * Đọc trực tiếp từ `catalog.json` + `overlayManifest` trong RAM -> O(1), tốn 0 lượt tải pack.
+ * @param {string} subjectId
+ * @param {{topicId?: string|null, levelId?: string|null, part?: 1|2|3}} cell
+ * @returns {Promise<number>}
+ */
+export async function getBlueprintInventory(subjectId, { topicId = null, levelId = null, part = 1 } = {}) {
+  await ensureCatalog();
+  const partIdx = (Number(part) || 1) - 1;
+  if (partIdx < 0 || partIdx > 2) return 0;
+  return packIdsForScope(subjectId, { topicId: topicId || null, levelId: levelId || null })
+    .reduce((sum, pid) => sum + (getEffectivePackInfo(pid)?.p?.[partIdx] || 0), 0);
 }
 
 /* --------------------------------------------------------------------------
-   Tải & Chuẩn hóa File JSON (Hỗ trợ cả Phẳng lẫn Lồng nhau)
+   Tải, Gộp Lớp phủ Delta & Chuẩn hóa Pack
    -------------------------------------------------------------------------- */
 
-/**
- * @param {string} subjectId
- * @param {'truong'|'ngoai'} source
- * @returns {Promise<{kind: 'flat'|'nested', questions: Question[], categories: CategoryNode[]}>}
- */
-async function loadFile(subjectId, source) {
-  const cacheKey = `${subjectId}-${source}`;
-  if (fileCache.has(cacheKey)) return fileCache.get(cacheKey);
-
-  const raw = await fetchJson(`${DATA_DIR}${cacheKey}.json`);
-  const parsed = parseRawFileData(raw, subjectId, source, cacheKey);
-  fileCache.set(cacheKey, parsed);
-  return parsed;
+function parsePackIdParts(packId) {
+  const [code = '', topic = '', level = 'TH'] = String(packId || '').split('-');
+  const subj = taxonomy?.subjects?.find((s) => s.code === code);
+  return {
+    code,
+    subjectId: subj ? subj.id : code.toLowerCase(),
+    topicId: topic,
+    levelId: level,
+  };
 }
 
 /**
- * Phân tích dữ liệu JSON thô:
- * - Nếu là cấu trúc lồng nhau (`{ categories: [...] }`) hoặc là `toan-ngoai` -> chuẩn hóa cây Chuyên đề -> (Chương) -> Bài nhỏ -> Câu hỏi.
- * - Nếu là mảng phẳng (`[...]`) -> chuẩn hóa danh sách câu hỏi.
+ * Nạp phần câu hỏi Lớp phủ (Hot-Overlay) của 1 pack từ IndexedDB hoặc Firestore (tối đa 1 lượt đọc khi có hash mới).
+ * @param {string} packId
+ * @returns {Promise<Array<Object>>}
  */
-function parseRawFileData(raw, subjectId, source, cacheKey) {
+async function loadOverlayQuestionsForPack(packId) {
+  const ovMeta = overlayManifest?.packs?.[packId];
+  if (!ovMeta) return [];
+
+  const cached = await idbGetOverlayPack(packId);
+  if (cached && cached.v === ovMeta.v && Array.isArray(cached.questions)) {
+    return cached.questions;
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return Array.isArray(cached?.questions) ? cached.questions : [];
+  }
+
+  try {
+    const snap = await getDoc(doc(db, COLLECTIONS.PACKS_OVERLAY, packId));
+    if (snap.exists()) {
+      const data = snap.data() || {};
+      const qs = Array.isArray(data.questions) ? data.questions : [];
+      await idbPutOverlayPack({ packId, v: ovMeta.v, questions: qs, updatedAt: Date.now() });
+      return qs;
+    }
+  } catch (err) {
+    console.warn(`[data] Không tải được overlay pack ${packId}:`, err);
+  }
+  return Array.isArray(cached?.questions) ? cached.questions : [];
+}
+
+/**
+ * Nạp 1 pack hoàn chỉnh = Pack tĩnh CDN + Lớp phủ Delta-Sync (ưu tiên bản mới hơn theo ID, ẩn câu `status === 'retired'`).
+ * @param {string} packId   VD: `TOAN-HHKG-VD`
+ * @returns {Promise<Question[]>}
+ */
+async function loadPack(packId) {
+  if (packCache.has(packId)) return packCache.get(packId);
+
+  const baseInfo = catalog.packs[packId];
+  const ovMeta = overlayManifest?.packs?.[packId];
+  if (!baseInfo && !ovMeta) throw new Error(`Pack ${packId} không có trong catalog hoặc lớp phủ`);
+
+  const meta = parsePackIdParts(packId);
+  let baseQuestionsRaw = [];
+  if (baseInfo) {
+    const raw = await fetchJson(`${DATA_DIR}bank/${packPath(packId)}?v=${baseInfo.v}`);
+    if (raw && Array.isArray(raw.questions)) {
+      baseQuestionsRaw = raw.questions;
+    }
+  }
+
+  const overlayQuestionsRaw = ovMeta ? await loadOverlayQuestionsForPack(packId) : [];
+
+  // Gộp theo ID: câu trong Overlay có thể thêm mới, ghi đè sửa nóng, hoặc đánh dấu `status: 'retired'`
+  const retiredIds = new Set();
+  const overlayById = new Map();
+  overlayQuestionsRaw.forEach((oq) => {
+    if (!oq || !oq.id) return;
+    if (oq.status === 'retired') {
+      retiredIds.add(String(oq.id));
+      return;
+    }
+    // Nếu câu bị chuyển sang pack khác (khác topic/level đích) -> ẩn khỏi pack cũ
+    if (oq.targetPackId && oq.targetPackId !== packId) {
+      retiredIds.add(String(oq.id));
+      return;
+    }
+    overlayById.set(String(oq.id), oq);
+  });
+
+  const mergedRaw = [];
   const seen = new Set();
 
-  // Trường hợp 1: Cấu trúc lồng nhau (Chuyên đề -> Chương / Bài nhỏ -> Câu hỏi)
-  const rawCategories = !Array.isArray(raw) && raw && Array.isArray(raw.categories)
-    ? raw.categories
-    : null;
-
-  if (rawCategories || (subjectId === 'toan' && source === SOURCES.NGOAI)) {
-    const sourceCats = rawCategories && rawCategories.length > 0
-      ? rawCategories
-      : DEFAULT_TOAN_NGOAI_CATEGORIES;
-
-    /** @type {CategoryNode[]} */
-    const categories = [];
-    /** @type {Question[]} */
-    const allQuestions = [];
-
-    const parseLessonsList = (rawLessons, catId, chId = null) => {
-      /** @type {LessonNode[]} */
-      const lessons = [];
-      (Array.isArray(rawLessons) ? rawLessons : []).forEach((lesRaw, lIdx) => {
-        if (!lesRaw || typeof lesRaw !== 'object') return;
-        const lesId = String(lesRaw.id || `bai-${lIdx + 1}`).trim();
-        const lesName = String(lesRaw.name || `Bài ${lIdx + 1}`).trim();
-        const rawQs = Array.isArray(lesRaw.questions) ? lesRaw.questions : [];
-
-        /** @type {Question[]} */
-        const qs = [];
-        rawQs.forEach((qRaw, qIdx) => {
-          const q = normalizeQuestion(qRaw, {
-            subjectId,
-            source,
-            categoryId: catId,
-            chapterId: chId,
-            lessonId: lesId,
-            index: qIdx,
-            file: chId ? `${cacheKey}/${catId}/${chId}/${lesId}` : `${cacheKey}/${catId}/${lesId}`,
-          });
-          if (!q) return;
-          if (seen.has(q.key)) {
-            q.key = `${q.key}#${qIdx}`;
-          }
-          seen.add(q.key);
-          qs.push(q);
-          allQuestions.push(q);
-        });
-
-        lessons.push({ id: lesId, name: lesName, questions: qs });
-      });
-      return lessons;
-    };
-
-    sourceCats.forEach((catRaw, cIdx) => {
-      if (!catRaw || typeof catRaw !== 'object') return;
-      const catId = String(catRaw.id || `cat-${cIdx + 1}`).trim();
-      const catName = String(catRaw.name || `Chuyên đề ${cIdx + 1}`).trim();
-      const catIcon = String(catRaw.icon || '📂').trim();
-      const catDesc = String(catRaw.description || '').trim();
-
-      /** @type {ChapterNode[]} */
-      const chapters = [];
-      if (Array.isArray(catRaw.chapters)) {
-        catRaw.chapters.forEach((chRaw, chIdx) => {
-          if (!chRaw || typeof chRaw !== 'object') return;
-          const chId = String(chRaw.id || `chuong-${chIdx + 1}`).trim();
-          const chName = String(chRaw.name || `Chương ${chIdx + 1}`).trim();
-          const chLessons = parseLessonsList(chRaw.lessons, catId, chId);
-          if (chLessons.length > 0) {
-            chapters.push({ id: chId, name: chName, lessons: chLessons });
-          }
-        });
-      }
-
-      const lessons = parseLessonsList(catRaw.lessons, catId, null);
-
-      categories.push({
-        id: catId,
-        name: catName,
-        icon: catIcon,
-        description: catDesc,
-        chapters,
-        lessons,
-      });
-    });
-
-    // Đảm bảo cho Toán > Đề ngoài luôn có đủ 2 danh mục Tổng hợp và Xác suất
-    if (subjectId === 'toan' && source === SOURCES.NGOAI) {
-      DEFAULT_TOAN_NGOAI_CATEGORIES.forEach((defCat) => {
-        if (!categories.some((c) => c.id === defCat.id)) {
-          categories.push(structuredClone(defCat));
-        }
-      });
+  baseQuestionsRaw.forEach((bq) => {
+    const qid = String(bq?.id || '');
+    if (!qid || retiredIds.has(qid)) return;
+    if (overlayById.has(qid)) {
+      mergedRaw.push(overlayById.get(qid));
+      overlayById.delete(qid);
+    } else {
+      mergedRaw.push(bq);
     }
+  });
 
-    return { kind: 'nested', questions: allQuestions, categories };
-  }
+  overlayById.forEach((oq) => {
+    mergedRaw.push(oq);
+  });
 
-  // Trường hợp 2: Cấu trúc mảng phẳng chuẩn
-  if (!Array.isArray(raw)) {
-    throw new Error(`${cacheKey}.json phải là một mảng câu hỏi hoặc object chứa categories`);
-  }
-
-  /** @type {Question[]} */
   const list = [];
-  raw.forEach((item, i) => {
-    const q = normalizeQuestion(item, { subjectId, source, index: i, file: cacheKey });
-    if (!q) return;
-    if (seen.has(q.key)) {
-      console.warn(`[data] ${cacheKey}.json: trùng id "${q.id}" — tự đổi key.`);
-      q.key = `${q.key}#${i}`;
-    }
-    seen.add(q.key);
+  mergedRaw.forEach((item, i) => {
+    const q = normalizeQuestion(item, {
+      subjectId: item.subjectId || meta.subjectId,
+      topicId: item.topicId || meta.topicId,
+      levelId: item.levelId || meta.levelId,
+      index: i,
+      file: packId,
+    });
+    if (!q || seen.has(q.id)) return;
+    seen.add(q.id);
     list.push(q);
   });
 
-  return { kind: 'flat', questions: list, categories: [] };
+  packCache.set(packId, list);
+  return list;
+}
+
+/**
+ * Ghi / Cập nhật nóng 1 hoặc nhiều câu hỏi vào Lớp phủ Firestore (`question_packs_overlay/{packId}`)
+ * và cập nhật chỉ mục `system_meta/catalog_manifest` để mọi học sinh nhận câu mới mà không cần redeploy.
+ * @param {string} targetPackId  VD: `TOAN-HHKG-VD`
+ * @param {Array<Object>} newOrUpdatedQuestions
+ */
+export async function upsertQuestionsToPackOverlay(targetPackId, newOrUpdatedQuestions = []) {
+  await ensureCatalog();
+  if (!targetPackId || !Array.isArray(newOrUpdatedQuestions) || !newOrUpdatedQuestions.length) return null;
+
+  let existingOverlay = [];
+  try {
+    const snap = await getDoc(doc(db, COLLECTIONS.PACKS_OVERLAY, targetPackId));
+    if (snap.exists() && Array.isArray(snap.data()?.questions)) {
+      existingOverlay = snap.data().questions;
+    }
+  } catch {
+    const localRec = await idbGetOverlayPack(targetPackId);
+    if (localRec && Array.isArray(localRec.questions)) existingOverlay = localRec.questions;
+  }
+
+  const byId = new Map();
+  existingOverlay.forEach((q) => {
+    if (q?.id) byId.set(String(q.id), q);
+  });
+
+  newOrUpdatedQuestions.forEach((q) => {
+    if (!q?.id) return;
+    const prev = byId.get(String(q.id));
+    byId.set(String(q.id), {
+      ...prev,
+      ...q,
+      version: (Number(prev?.version) || 1) + (prev ? 1 : 0),
+      updatedAt: Date.now(),
+    });
+  });
+
+  const mergedOverlayList = [...byId.values()];
+  const baseIds = new Set();
+  if (catalog.packs[targetPackId]) {
+    try {
+      const rawBase = await fetchJson(`${DATA_DIR}bank/${packPath(targetPackId)}?v=${catalog.packs[targetPackId].v}`);
+      (rawBase?.questions || []).forEach((bq) => {
+        if (bq?.id) baseIds.add(String(bq.id));
+      });
+    } catch { /* ignore */ }
+  }
+
+  // Tính chênh lệch số lượng câu theo Phần [P1, P2, P3] so với pack tĩnh gốc
+  const addedP = [0, 0, 0];
+  mergedOverlayList.forEach((oq) => {
+    const pIdx = Math.min(2, Math.max(0, (Number(oq.part) || 1) - 1));
+    const isInBase = baseIds.has(String(oq.id));
+    if (oq.status === 'retired' || (oq.targetPackId && oq.targetPackId !== targetPackId)) {
+      if (isInBase) addedP[pIdx] -= 1;
+    } else if (!isInBase) {
+      addedP[pIdx] += 1;
+    }
+  });
+
+  const newVersionHash = `ov_${Date.now().toString(36)}_${mergedOverlayList.length}`;
+  const packRecord = {
+    packId: targetPackId,
+    v: newVersionHash,
+    questions: mergedOverlayList,
+    updatedAt: Date.now(),
+  };
+
+  await idbPutOverlayPack(packRecord);
+  overlayManifest.packs = overlayManifest.packs || {};
+  overlayManifest.packs[targetPackId] = {
+    v: newVersionHash,
+    addedP,
+    overlayCount: mergedOverlayList.length,
+    updatedAt: Date.now(),
+  };
+  saveLocalOverlayManifest(overlayManifest);
+  packCache.delete(targetPackId);
+
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    await setDoc(doc(db, COLLECTIONS.PACKS_OVERLAY, targetPackId), {
+      ...packRecord,
+      serverUpdatedAt: serverTimestamp(),
+    }, { merge: true });
+
+    await setDoc(doc(db, COLLECTIONS.SYSTEM_META, 'catalog_manifest'), {
+      packs: overlayManifest.packs,
+      updatedAt: Date.now(),
+      serverUpdatedAt: serverTimestamp(),
+    }, { merge: true });
+  }
+
+  await loadSubjects();
+  return packRecord;
+}
+
+/**
+ * Xuất toàn bộ các Pack Lớp phủ hiện có thành 1 JSON tổng hợp (`export-overlay.json`)
+ * để Admin định kỳ gộp ngược về Git repo tĩnh nếu muốn.
+ */
+export async function exportAllOverlaysSnapshot() {
+  await ensureCatalog();
+  await syncBankOverlayManifest(true);
+  const packIds = Object.keys(overlayManifest?.packs || {});
+  const packsData = {};
+
+  for (const pid of packIds) {
+    packsData[pid] = await loadOverlayQuestionsForPack(pid);
+  }
+  const localAll = await idbGetAllOverlayPacks();
+  localAll.forEach((rec) => {
+    if (rec?.packId && !packsData[rec.packId]) {
+      packsData[rec.packId] = rec.questions || [];
+    }
+  });
+
+  return {
+    exportedAt: new Date().toISOString(),
+    manifest: overlayManifest,
+    packs: packsData,
+  };
+}
+
+/** `TOAN-HHKG-VD` -> `toan/HHKG-VD.json` */
+function packPath(packId) {
+  const [code, topic, level] = packId.split('-');
+  const subj = taxonomy.subjects.find((s) => s.code === code);
+  return `${subj ? subj.id : code.toLowerCase()}/${topic}-${level}.json`;
 }
 
 /**
  * @param {any} raw
- * @param {{subjectId: string, source: string, categoryId?: string, chapterId?: string|null, lessonId?: string, index: number, file: string}} ctx
+ * @param {{subjectId: string, topicId: string, levelId: string, index: number, file: string}} ctx
  * @returns {Question|null}
  */
 function normalizeQuestion(raw, ctx) {
@@ -706,26 +791,20 @@ function normalizeQuestion(raw, ctx) {
   const question = typeof raw.question === 'string' ? raw.question.trim() : '';
   if (!question) return warn('thiếu nội dung "question"');
 
-  const id = String(raw.id ?? ctx.index + 1);
+  const id = String(raw.id || '').trim();
+  if (!id) return warn('thiếu "id"');
   const rawPart = Number(raw.part);
   const part = rawPart === 1 || rawPart === 2 || rawPart === 3 ? rawPart : TYPE_TO_PART[type];
 
-  const keyPrefix = ctx.categoryId && ctx.lessonId
-    ? (ctx.chapterId
-        ? `${ctx.subjectId}:${ctx.source}:${ctx.categoryId}:${ctx.chapterId}:${ctx.lessonId}:${id}`
-        : `${ctx.subjectId}:${ctx.source}:${ctx.categoryId}:${ctx.lessonId}:${id}`)
-    : `${ctx.subjectId}:${ctx.source}:${id}`;
-
   const base = {
-    key: keyPrefix,
+    key: id,
     id,
     part,
     type,
     subjectId: ctx.subjectId,
-    source: ctx.source,
-    categoryId: ctx.categoryId || null,
-    chapterId: ctx.chapterId || null,
-    lessonId: ctx.lessonId || null,
+    topicId: ctx.topicId,
+    levelId: ctx.levelId,
+    skill: typeof raw.skill === 'string' && raw.skill ? raw.skill : null,
     question,
     image: typeof raw.image === 'string' && raw.image.trim() ? raw.image.trim() : null,
     geogebra: (() => {

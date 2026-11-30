@@ -46,7 +46,8 @@ const historyCol = (uid) => collection(db, COLLECTIONS.USERS, uid, COLLECTIONS.H
  * @property {string}   id
  * @property {string}   subjectId
  * @property {string}   subjectName
- * @property {string}   source        'truong' | 'ngoai' | 'all'
+ * @property {string|null} topicId   Mã chuyên đề (null = trộn nhiều chuyên đề)
+ * @property {string|null} levelId   NB | TH | VD | VDC (null = trộn nhiều mức)
  * @property {number}   score         Điểm thang 10 (làm tròn 2 chữ số)
  * @property {number}   correct
  * @property {number}   wrong
@@ -60,7 +61,8 @@ const historyCol = (uid) => collection(db, COLLECTIONS.USERS, uid, COLLECTIONS.H
  */
 
 /**
- * Ghi 1 bản ghi lên Firestore (idempotent nhờ ID cố định).
+ * Ghi 1 bản ghi lên Firestore (idempotent nhờ ID cố định)
+ * ĐỒNG THỜI cập nhật tóm tắt tiến độ (`progressSummary`) vào `users/{uid}` để mở app chỉ tốn 1 read.
  * @param {HistoryRecord} record
  * @param {string} uid
  */
@@ -71,6 +73,30 @@ async function writeRemote(record, uid) {
     createdAt: Timestamp.fromMillis(createdAt),
     syncedAt: serverTimestamp(),
   });
+
+  // Cập nhật bản đồ tiến độ tóm tắt vào document users/{uid} (tiết kiệm 99% reads khi khởi động)
+  const pKey = inferProgressKeyFromRecord(record);
+  if (pKey) {
+    try {
+      await setDoc(
+        doc(db, COLLECTIONS.USERS, uid),
+        {
+          progressSummary: {
+            [pKey]: {
+              score: Number(record.score) || 0,
+              correct: Number(record.correct) || 0,
+              total: Number(record.total) || 0,
+              createdAt: Number(createdAt) || Date.now(),
+            },
+          },
+          progressUpdatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn('[history] Không cập nhật được progressSummary:', err);
+    }
+  }
 }
 
 registerFlusher('history', writeRemote);
@@ -84,15 +110,19 @@ registerFlusher('history', writeRemote);
 function buildRecord(result, uid) {
   const total = Number(result.total) || 0;
   const correct = Number(result.correct) || 0;
+  const earned = result.earnedPoints !== undefined ? Number(result.earnedPoints) : correct;
+  const computedScore = result.score !== undefined
+    ? Number(result.score)
+    : (total ? Math.round((earned / total) * 1000) / 100 : 0);
+
   return {
     id: doc(historyCol(uid)).id, // sinh ID offline được
     subjectId: String(result.subjectId || ''),
     subjectName: String(result.subjectName || ''),
-    source: String(result.source || ''),
-    categoryId: result.categoryId ? String(result.categoryId) : null,
-    chapterId: result.chapterId ? String(result.chapterId) : null,
-    lessonId: result.lessonId ? String(result.lessonId) : null,
-    score: total ? Math.round((correct / total) * 1000) / 100 : 0,
+    topicId: result.topicId ? String(result.topicId) : null,
+    levelId: result.levelId ? String(result.levelId) : null,
+    assignmentId: result.assignmentId ? String(result.assignmentId) : null,
+    score: computedScore,
     correct,
     wrong: Number(result.wrong) || 0,
     unanswered: Number(result.unanswered) || 0,
@@ -117,56 +147,22 @@ const PROGRESS_STORAGE_PREFIX = 'thkc_progress_';
 const progressMap = new Map();
 
 /**
- * Tạo khóa định danh duy nhất cho 1 đề / bài học / đề trường.
- * @param {{subjectId?: string|null, source?: string|null, categoryId?: string|null, chapterId?: string|null, lessonId?: string|null}} opts
+ * Tạo khóa tiến độ cho một phạm vi ôn tập: `{môn}:{chuyên đề|*}:{mức|*}`.
+ * @param {{subjectId?: string|null, topicId?: string|null, levelId?: string|null}} opts
  * @returns {string}
  */
-export function buildProgressKey({ subjectId, source, categoryId, chapterId, lessonId } = {}) {
-  const subj = String(subjectId || '').trim();
-  const src = String(source || 'truong').trim();
-  if (lessonId) {
-    return `${subj}:${src}:${categoryId || ''}:${chapterId || ''}:${lessonId}`;
-  }
-  return `${subj}:${src}:::`;
+export function buildProgressKey({ subjectId, topicId, levelId } = {}) {
+  return `${String(subjectId || '').trim()}:${topicId || '*'}:${levelId || '*'}`;
 }
 
 /**
- * Suy luận khóa tiến độ từ bản ghi lịch sử (hỗ trợ cả bản ghi cũ chưa lưu lessonId).
+ * Suy luận khóa tiến độ từ bản ghi lịch sử (bản ghi cũ chưa có `topicId` bị bỏ qua).
  * @param {any} rec
  * @returns {string|null}
  */
 function inferProgressKeyFromRecord(rec) {
-  if (!rec || !rec.subjectId || !rec.source) return null;
-  if (rec.lessonId) {
-    return buildProgressKey(rec);
-  }
-  // Thử suy luận từ wrongIds (VD: "toan:ngoai:tonghop:chuong_6:bai_01:cau_01" hoặc "toan:ngoai:xacsuat:bai_01:cau_01")
-  if (Array.isArray(rec.wrongIds) && rec.wrongIds.length > 0) {
-    const parts = String(rec.wrongIds[0]).split(':');
-    if (parts.length >= 6) {
-      return buildProgressKey({
-        subjectId: parts[0],
-        source: parts[1],
-        categoryId: parts[2],
-        chapterId: parts[3],
-        lessonId: parts[4],
-      });
-    }
-    if (parts.length === 5) {
-      return buildProgressKey({
-        subjectId: parts[0],
-        source: parts[1],
-        categoryId: parts[2],
-        chapterId: null,
-        lessonId: parts[3],
-      });
-    }
-  }
-  // Nếu là đề phẳng (không phải Toán/Tin đề ngoài chia bài)
-  if (!(rec.subjectId === 'toan' && rec.source === 'ngoai') && !(rec.subjectId === 'tinhoc' && rec.source === 'ngoai')) {
-    return buildProgressKey({ subjectId: rec.subjectId, source: rec.source });
-  }
-  return null;
+  if (!rec || !rec.subjectId || !rec.topicId) return null;
+  return buildProgressKey(rec);
 }
 
 function saveProgressToLocal(uid) {
@@ -215,12 +211,39 @@ function applyRecordToProgress(rec) {
 }
 
 /**
+ * Nạp trực tiếp `progressSummary` từ document `users/{uid}` (đã lấy ở `loadUserProfile`)
+ * vào `progressMap` mà KHÔNG cần tốn thêm 150 lượt đọc Firestore.
+ * @param {Object|null} summaryObj
+ */
+export function hydrateProgressFromSummary(summaryObj) {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  loadProgressFromLocal(uid);
+  if (summaryObj && typeof summaryObj === 'object') {
+    for (const [k, v] of Object.entries(summaryObj)) {
+      if (v && typeof v.score === 'number') {
+        const prev = progressMap.get(k);
+        if (!prev || (Number(v.createdAt) || 0) >= (prev.createdAt || 0)) {
+          progressMap.set(k, {
+            score: Number(v.score) || 0,
+            correct: Number(v.correct) || 0,
+            total: Number(v.total) || 0,
+            createdAt: Number(v.createdAt) || 0,
+          });
+        }
+      }
+    }
+    saveProgressToLocal(uid);
+  }
+}
+
+/**
  * Lấy trạng thái Đã làm / Chưa làm và phân loại màu sắc theo điểm số:
  * - Chưa làm: `{ done: false, level: 'none', text: 'Chưa làm' }`
  * - Dưới 5đ (< 5): `{ done: true, level: 'low', score, text: 'Đã làm · Xđ' }` (Màu đỏ)
  * - Từ 5đ đến dưới 8đ (5 <= score < 8): `{ done: true, level: 'mid', score, text: 'Đã làm · Xđ' }` (Màu xanh dương)
  * - Từ 8đ đến 10đ (score >= 8): `{ done: true, level: 'good', score, text: 'Đã làm · Xđ' }` (Màu xanh lá)
- * @param {{subjectId?: string|null, source?: string|null, categoryId?: string|null, chapterId?: string|null, lessonId?: string|null}} opts
+ * @param {{subjectId?: string|null, topicId?: string|null, levelId?: string|null}} opts
  */
 export function getAttemptStatus(opts = {}) {
   const key = buildProgressKey(opts);
@@ -251,18 +274,36 @@ export function getAttemptStatus(opts = {}) {
 }
 
 /**
- * Tải toàn bộ lịch sử làm bài của user để đồng bộ trạng thái Đã làm / Chưa làm.
- * @param {number} [maxCount=150]
+ * Đồng bộ trạng thái bài đã làm ở quy mô 10.000 người dùng:
+ * - Nếu đã có `progressSummary` từ `users/{uid}` hoặc cache localStorage -> chỉ đọc tối đa 5 bài gần nhất.
+ * - Chỉ khi tài khoản cũ chưa từng có `progressSummary` mới đọc 30 bài gần nhất 1 lần duy nhất để khởi tạo `progressSummary`.
+ * @param {Object|null} [remoteSummary]
  */
-export async function syncUserProgress(maxCount = 150) {
+export async function syncUserProgress(remoteSummary = null) {
   const uid = auth.currentUser?.uid;
   if (!uid) {
     progressMap.clear();
     return;
   }
-  loadProgressFromLocal(uid);
-  await fetchRecentHistory(maxCount);
+  hydrateProgressFromSummary(remoteSummary);
+
+  // Nếu tài khoản đã có dữ liệu trong progressSummary (hoặc local cache), không cần quét 150 docs nữa!
+  if (remoteSummary && Object.keys(remoteSummary).length > 0) {
+    return;
+  }
+  if (progressMap.size > 0) {
+    return;
+  }
+
+  // Fallback một lần duy nhất cho tài khoản cũ chưa có progressSummary: đọc tối đa 25 bài gần nhất và lưu lại summary
+  await fetchRecentHistory(25);
   saveProgressToLocal(uid);
+  if (progressMap.size > 0 && isOnline()) {
+    try {
+      const summaryObj = Object.fromEntries(progressMap.entries());
+      await setDoc(doc(db, COLLECTIONS.USERS, uid), { progressSummary: summaryObj }, { merge: true });
+    } catch { /* ignore */ }
+  }
 }
 
 /**

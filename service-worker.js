@@ -10,15 +10,23 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v2.8.5';
+const CACHE_VERSION = 'thkc-quiz-v4.2.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
-/** Danh sách tài nguyên cốt lõi cần lưu sẵn ngay khi cài đặt Service Worker. */
+/**
+ * Danh sách tài nguyên App Shell cốt lõi cần lưu sẵn ngay khi cài đặt Service Worker.
+ * Chỉ precache App Shell + danh mục nhẹ (`taxonomy.json`, `catalog.json` ~10KB).
+ * Các pack câu hỏi (`data/bank/{môn}/{CHUYÊN ĐỀ}-{MỨC}.json`, ~20–90KB, URL gắn `?v=hash`)
+ * được Lazy-Cache bất biến vào `STATIC_CACHE` khi học sinh mở chuyên đề đó:
+ * mở lại là tức thì và dùng được offline; pack đổi nội dung thì hash đổi nên tự tải bản mới.
+ */
 const PRECACHE_ASSETS = [
   './',
   './index.html',
   './geogebra.html',
+  './teacher_studio.html',
+  './system_handbook.html',
   './manifest.json',
 
   // CSS
@@ -40,6 +48,11 @@ const PRECACHE_ASSETS = [
   './js/services/history.service.js',
   './js/services/offline.service.js',
   './js/services/data.service.js',
+  './js/services/ai-diagnostic.service.js',
+  './js/services/knowledge-graph.service.js',
+  './js/services/classroom.service.js',
+  './js/services/exam-ingest.service.js',
+  './js/services/question-harvester.service.js',
 
   // JS Quiz
   './js/quiz/shuffle.js',
@@ -53,22 +66,14 @@ const PRECACHE_ASSETS = [
   './js/ui/accordion.js',
   './js/ui/settings-modal.js',
   './js/ui/geogebra-modal.js',
+  './js/ui/ai-lms-dashboard.js',
 
-  // Data JSON (7 môn)
-  './data/subjects.json',
-  './data/toan-truong.json',
-  './data/toan-ngoai.json',
-  './data/vatly-truong.json',
-  './data/vatly-ngoai.json',
-  './data/tinhoc-truong.json',
-  './data/tinhoc-ngoai.json',
-  './data/hoahoc-truong.json',
-  './data/sinhhoc-truong.json',
-  './data/gdqp-truong.json',
-  './data/tienganh-truong.json',
+  // Data JSON danh mục nhẹ & Trọng số Mạng Nơ-ron AI
+  './data/taxonomy.json',
+  './data/catalog.json',
+  './data/ai-neural-weights.json',
 
-  // Hình ảnh & Icons
-  './images/sample.jpg',
+  // Icons PWA
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -92,6 +97,7 @@ const CACHEABLE_CDN_HOSTS = new Set([
 const BYPASS_HOSTS = [
   'api.ipify.org',
   'googleapis.com',
+  'generativelanguage.googleapis.com',
   'identitytoolkit.googleapis.com',
   'securetoken.googleapis.com',
   'firestore.googleapis.com',
@@ -142,7 +148,7 @@ self.addEventListener('activate', (event) => {
 });
 
 /* --------------------------------------------------------------------------
-   Fetch: Chiến lược Cache-First
+   Fetch: Chiến lược Cache-First & Stale-While-Revalidate cho Data JSON
    -------------------------------------------------------------------------- */
 self.addEventListener('fetch', (event) => {
   const { request } = event;
@@ -153,7 +159,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-  // Bỏ qua các API động (Firestore, Auth, ipify)
+  // Bỏ qua các API động (Firestore, Auth, Gemini AI, ipify)
   if (BYPASS_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`))) {
     return;
   }
@@ -169,7 +175,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Các file dữ liệu JSON (data/*.json): Network-First kèm cập nhật cache để luôn hiển thị môn/đề mới ngay lập tức
+  // Pack câu hỏi (data/bank/**): URL có `?v=hash` nên bất biến -> Cache-First
+  if (isSameOrigin && url.pathname.includes('/data/bank/') && url.pathname.endsWith('.json')) {
+    event.respondWith(bankPackCacheFirst(request));
+    return;
+  }
+
+  // Danh mục & catalog (data/*.json): Network-First, rớt mạng thì dùng bản đã lưu
   if (isSameOrigin && url.pathname.includes('/data/') && url.pathname.endsWith('.json')) {
     event.respondWith(networkFirstData(request));
     return;
@@ -180,28 +192,35 @@ self.addEventListener('fetch', (event) => {
 });
 
 /**
- * Chiến lược Network-First cho dữ liệu JSON (data/*.json):
- * Ưu tiên lấy dữ liệu mới nhất từ server và lưu đè vào cache; nếu Offline thì lấy từ cache.
+ * Pack câu hỏi: khớp chính xác URL (kèm `?v=hash`). Chưa có -> tải mạng rồi lưu vào `STATIC_CACHE`.
+ * @param {Request} request
+ * @returns {Promise<Response>}
+ */
+async function bankPackCacheFirst(request) {
+  const cache = await caches.open(STATIC_CACHE);
+  const cached = await cache.match(request, { ignoreSearch: false });
+  if (cached) return cached;
+  const response = await fetch(request);
+  if (response && response.ok) cache.put(request, response.clone());
+  return response;
+}
+
+/**
+ * Danh mục / catalog: ưu tiên bản mới nhất từ mạng; offline thì dùng bản đã lưu.
  * @param {Request} request
  * @returns {Promise<Response>}
  */
 async function networkFirstData(request) {
+  const cache = await caches.open(STATIC_CACHE);
   try {
-    const freshReq = new Request(request.url, { cache: 'no-cache' });
-    const response = await fetch(freshReq);
-    if (response && response.ok) {
-      const cache = await caches.open(STATIC_CACHE);
-      cache.put(request, response.clone());
-      return response;
-    }
-  } catch {
-    // Offline -> fallback xuống cache bên dưới
+    const response = await fetch(request);
+    if (response && response.ok) cache.put(request, response.clone());
+    return response;
+  } catch (err) {
+    const cached = await cache.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+    throw err;
   }
-  const cached =
-    (await caches.match(request, { ignoreSearch: false })) ||
-    (await caches.match(request, { ignoreSearch: true }));
-  if (cached) return cached;
-  return fetch(request);
 }
 
 /**

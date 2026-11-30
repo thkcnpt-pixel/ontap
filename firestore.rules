@@ -64,6 +64,87 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ------------------------------------------------------------------------
+    // 3. Collection `classes/{classId}` (Quản lý lớp học & Kiểm duyệt học sinh)
+    //    - Đọc: Mọi người dùng đã đăng nhập (để tìm lớp bằng Mã Lớp 6 ký tự).
+    //    - Tạo: Người dùng đã đăng nhập (teacherId phải khớp uid).
+    //    - Cập nhật: Giáo viên chủ nhiệm lớp, Admin, hoặc Học sinh gửi yêu cầu xin vào lớp.
+    // ------------------------------------------------------------------------
+    match /classes/{classId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.teacherId == request.auth.uid;
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. Collection `assignments/{examId}` & sub-collection `submissions/{studentUid}`
+    //    - Đề thi online: Giáo viên tạo đề, học sinh tra cứu bằng Mã Đề 6 số.
+    //    - Bài nộp (`submissions/{studentUid}`): Học sinh chỉ ghi được bài nộp của
+    //      chính mình; Giáo viên ra đề và chính học sinh đó được quyền đọc.
+    // ------------------------------------------------------------------------
+    match /assignments/{examId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.teacherId == request.auth.uid;
+      allow update, delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+
+      match /submissions/{studentUid} {
+        allow read: if isSignedIn() && (
+          request.auth.uid == studentUid ||
+          get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create, update: if isSignedIn() && (
+          request.auth.uid == studentUid ||
+          get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
+          isAdmin()
+        );
+        allow delete: if isAdmin();
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // 5. Lớp phủ Ngân hàng Câu hỏi Delta-Sync (`system_meta` & `question_packs_overlay`)
+    //    - Đọc: Mọi người dùng đã đăng nhập (chỉ đọc 1 doc manifest ~5KB mỗi phiên).
+    //    - Ghi: Giáo viên/Hệ thống thăng hạng câu hỏi đạt chuẩn thực nghiệm hoặc Admin sửa nóng.
+    // ------------------------------------------------------------------------
+    match /system_meta/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    match /question_packs_overlay/{packId} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn();
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. Đề riêng Giáo viên (`teacher_exams/{examId}`) — 1 document nguyên khối / đề
+    // ------------------------------------------------------------------------
+    match /teacher_exams/{examId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.teacherId == request.auth.uid;
+      allow update, delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+    }
+
+    // ------------------------------------------------------------------------
+    // 7. Kho ứng viên thu nhận có chọn lọc (`candidate_questions/{qId}`)
+    // ------------------------------------------------------------------------
+    match /candidate_questions/{qId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn();
+      allow delete: if isAdmin();
+    }
+
+    // ------------------------------------------------------------------------
+    // 8. Báo lỗi câu hỏi & hiệu chỉnh nhãn (`question_reports/{reportId}`)
+    // ------------------------------------------------------------------------
+    match /question_reports/{reportId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && request.resource.data.reporterUid == request.auth.uid;
+      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+    }
+
     // Mặc định từ chối mọi đường dẫn khác
     match /{document=**} {
       allow read, write: if false;

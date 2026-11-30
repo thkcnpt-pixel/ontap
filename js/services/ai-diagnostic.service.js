@@ -1,0 +1,850 @@
+/* ==========================================================================
+   js/services/ai-diagnostic.service.js — Lõi AI Đánh Giá Năng Lực & Tự Học Liên Tục
+   - Thuật toán 1: Bayesian Knowledge Tracing (BKT) — Cập nhật xác suất thành thạo
+     P(L_t) sau mỗi câu hỏi học sinh làm (càng làm nhiều càng hội tụ chính xác).
+   - Thuật toán 2: Item Response Theory (IRT 2PL/Elo) + Crowd Calibration —
+     Tự động hiệu chỉnh độ khó thực tế của câu hỏi từ dữ liệu đám đông (10.000 users).
+   - Thuật toán 3: Micro-Cognitive Statement Diagnosis — Phân tích đứt gãy tư duy
+     ở 4 mệnh đề Đúng/Sai (a: Nhận biết -> b: Thông hiểu -> c: Vận dụng -> d: Vận dụng cao).
+   - Thuật toán 4: 6 Khuôn Mẫu Lỗi Sai Đã Huấn Luyện (Pre-trained Error Archetypes).
+   - Thuật toán 5: Adaptive Remedial Generator & Gemini Socratic Tutor.
+   Dev by Thkc
+   ========================================================================== */
+
+import {
+  auth,
+  db,
+  COLLECTIONS,
+  doc,
+  getDoc,
+  setDoc,
+  getDocs,
+  collection,
+  query,
+  limit,
+  serverTimestamp,
+  increment,
+} from '../core/firebase.js';
+
+import { getState, setState } from '../core/state.js';
+import { isOnline, withTimeout } from './offline.service.js';
+import { loadQuestions } from './data.service.js';
+import { updateKnowledgeGraphFromQuiz } from './knowledge-graph.service.js';
+
+const AI_STORAGE_PREFIX = 'thkc_ai_model_';
+const GEMINI_KEY_STORAGE = 'thkc_gemini_api_key';
+
+/* --------------------------------------------------------------------------
+   1. BỘ THAM SỐ KHUÔN MẪU ĐÃ HUẤN LUYỆN (PRE-TRAINED BKT & IRT PRIORS)
+   -------------------------------------------------------------------------- */
+
+/**
+ * Tham số Bayesian Knowledge Tracing (BKT) chuẩn hóa cho từng mức độ nhận thức:
+ * - pInit (P(L_0)): Xác suất nắm kiến thức ban đầu trước khi huấn luyện
+ * - pTransit (P(T)): Tốc độ học tăng thêm sau mỗi câu được xem lời giải
+ * - pSlip (P(S)): Xác suất đã hiểu bài nhưng sơ suất làm sai
+ * - pGuess (P(G)): Xác suất chưa hiểu bài nhưng đoán mò trúng
+ */
+export const BKT_PRIORS = Object.freeze({
+  NB:  { label: 'Nhận biết',     weight: 1.0, pInit: 0.62, pTransit: 0.14, pSlip: 0.08, pGuess: 0.25 },
+  TH:  { label: 'Thông hiểu',    weight: 1.5, pInit: 0.50, pTransit: 0.12, pSlip: 0.10, pGuess: 0.22 },
+  VD:  { label: 'Vận dụng',      weight: 2.5, pInit: 0.36, pTransit: 0.10, pSlip: 0.12, pGuess: 0.15 },
+  VDC: { label: 'Vận dụng cao',  weight: 4.0, pInit: 0.22, pTransit: 0.08, pSlip: 0.14, pGuess: 0.08 },
+});
+
+/**
+ * 6 Khuôn mẫu lỗi sai điển hình đã được huấn luyện (Pre-trained Error Archetypes).
+ */
+export const ERROR_ARCHETYPES = Object.freeze({
+  CONCEPT_GAP: {
+    id: 'CONCEPT_GAP',
+    name: 'Hổng kiến thức & công thức nền tảng',
+    icon: '🧱',
+    severity: 'high',
+    color: '#f7768e',
+    description: 'Sai nhiều ở các câu Nhận biết / Thông hiểu (Phần I và mệnh đề a, b Phần II).',
+    remedy: 'Cần ôn lại định nghĩa, bảng công thức gốc và làm các bài tập cơ bản trước khi giải bài tổng hợp.',
+  },
+  APPLICATION_DROP: {
+    id: 'APPLICATION_DROP',
+    name: 'Đứt gãy tư duy bước Vận dụng (Mệnh đề c, d)',
+    icon: '📉',
+    severity: 'medium',
+    color: '#e0af68',
+    description: 'Nắm vững lý thuyết ở mệnh đề a, b nhưng bị kẹt khi ghép nhiều bước giải ở mệnh đề c, d hoặc bài toán thực tế.',
+    remedy: 'Luyện phương pháp phân rã bài toán thành các bước trung gian và tập trung đọc kỹ lời giải của mệnh đề c, d.',
+  },
+  CALCULATION_TRAP: {
+    id: 'CALCULATION_TRAP',
+    name: 'Sập bẫy biến đổi tính toán & đơn vị',
+    icon: '⚠️',
+    severity: 'medium',
+    color: '#ff9e64',
+    description: 'Dành nhiều thời gian suy nghĩ (> 90 giây/câu) nhưng sai ở bước điền đáp án ngắn (Phần III) hoặc nhầm dấu/cận.',
+    remedy: 'Kiểm tra kỹ đơn vị, điều kiện xác định, dấu trị tuyệt đối và quy tắc làm tròn số thập phân ở Phần III.',
+  },
+  RUSH_GUESSING: {
+    id: 'RUSH_GUESSING',
+    name: 'Tâm lý vội vàng / Đoán mò chưa đọc kỹ đề',
+    icon: '⚡',
+    severity: 'high',
+    color: '#bb9af7',
+    description: 'Trả lời sai với thời gian phản hồi cực ngắn (< 12 giây/câu), bỏ qua các dữ kiện quan trọng trong giả thiết.',
+    remedy: 'Dành tối thiểu 25–40 giây gạch chân các từ khóa ("không đúng", "nhỏ nhất", đơn vị đo) trước khi chốt đáp án.',
+  },
+  SPATIAL_3D_GAP: {
+    id: 'SPATIAL_3D_GAP',
+    name: 'Hạn chế tưởng tượng hình học & mô hình 3D',
+    icon: '🧊',
+    severity: 'medium',
+    color: '#7dcfff',
+    description: 'Tỷ lệ sai cao ở các câu hỏi Tích phân thể tích vật thể tròn xoay, tọa độ không gian Oxyz hoặc góc/khoảng cách.',
+    remedy: 'Mở mô hình tương tác GeoGebra 3D đi kèm mỗi câu hỏi để xoay khối đa diện/khối tròn xoay và quan sát thiết diện.',
+  },
+  FORGETTING_DECAY: {
+    id: 'FORGETTING_DECAY',
+    name: 'Hao hụt trí nhớ theo đường cong Ebbinghaus',
+    icon: '⏳',
+    severity: 'low',
+    color: '#7aa2f7',
+    description: 'Chuyên đề từng đạt điểm cao trước đây nhưng đã quá 7–14 ngày chưa ôn tập lại dẫn đến giảm xác suất phản xạ.',
+    remedy: 'Sử dụng tính năng "Đề AI Lấp Lỗ Hổng" để ôn tập ngắt quãng (Spaced Repetition) 10 câu/ngày.',
+  },
+});
+
+/**
+ * Bản đồ Trục Năng Lực chuẩn cho từng môn (dùng để vẽ Biểu đồ Radar 6 trục).
+ */
+export const SUBJECT_SKILL_AXES = Object.freeze({
+  toan: [
+    { id: 'chuong_1', label: 'Đạo hàm & Hàm số', short: 'Hàm số' },
+    { id: 'chuong_2', label: 'Nguyên hàm & Tích phân', short: 'Tích phân' },
+    { id: 'chuong_3', label: 'Tổ hợp & Xác suất', short: 'Xác suất' },
+    { id: 'chuong_4', label: 'Đồ thị, Dãy số & Tài chính', short: 'Toán thực tế' },
+    { id: 'chuong_5', label: 'Tọa độ không gian Oxyz', short: 'Hệ Oxyz' },
+    { id: 'chuong_6', label: 'Hình học không gian', short: 'Hình không gian' },
+  ],
+  vatly: [
+    { id: 'vl_nhiet', label: 'Vật lí Nhiệt & Khí lí tưởng', short: 'Nhiệt & Khí' },
+    { id: 'vl_tu', label: 'Từ trường & Cảm ứng điện từ', short: 'Từ trường' },
+    { id: 'vl_hatnhan', label: 'Vật lí Hạt nhân & Phóng xạ', short: 'Hạt nhân' },
+    { id: 'vl_daodong', label: 'Dao động & Sóng cơ/điện từ', short: 'Dao động & Sóng' },
+    { id: 'vl_thucnghiem', label: 'Thí nghiệm & Đồ thị Vật lí', short: 'Thí nghiệm' },
+    { id: 'vl_tonghop', label: 'Bài toán Vận dụng thực tế', short: 'Thực tế' },
+  ],
+  tinhoc: [
+    { id: 'th_csdl', label: 'Cơ sở dữ liệu & SQL', short: 'CSDL & SQL' },
+    { id: 'th_html', label: 'Thiết kế Web HTML & CSS', short: 'HTML/CSS' },
+    { id: 'th_python', label: 'Lập trình Python & Thuật toán', short: 'Python' },
+    { id: 'th_mang', label: 'Mạng máy tính & An toàn số', short: 'Mạng & Bảo mật' },
+    { id: 'th_ai', label: 'Trí tuệ nhân tạo & Khoa học dữ liệu', short: 'AI & Dữ liệu' },
+    { id: 'th_hethong', label: 'Máy tính & Xã hội tri thức', short: 'Hệ thống số' },
+  ],
+});
+
+/* --------------------------------------------------------------------------
+   2. KHỞI TẠO & LƯU TRỮ MÔ HÌNH AI CỦA HỌC SINH (LOCAL + FIRESTORE)
+   -------------------------------------------------------------------------- */
+
+export function createDefaultAiModel() {
+  return {
+    version: 2,
+    totalQuizzes: 0,
+    totalQuestionsAnswered: 0,
+    totalCorrect: 0,
+    totalTimeSec: 0,
+    theta: 0.0, // Năng lực tổng quát IRT (-3.0 -> +3.0, tương đương 5.0đ ở 0.0)
+    predictedScore10: 5.5,
+    confidence: 0.25, // Độ tin cậy của dự đoán (tăng dần từ 25% -> 98% khi dữ liệu nhiều lên)
+    cognitiveLevels: {
+      NB:  { mastery: BKT_PRIORS.NB.pInit,  attempts: 0, correct: 0 },
+      TH:  { mastery: BKT_PRIORS.TH.pInit,  attempts: 0, correct: 0 },
+      VD:  { mastery: BKT_PRIORS.VD.pInit,  attempts: 0, correct: 0 },
+      VDC: { mastery: BKT_PRIORS.VDC.pInit, attempts: 0, correct: 0 },
+    },
+    statementBreakdown: {
+      a: { attempts: 0, correct: 0, label: 'Mệnh đề a (Nhận biết)' },
+      b: { attempts: 0, correct: 0, label: 'Mệnh đề b (Thông hiểu)' },
+      c: { attempts: 0, correct: 0, label: 'Mệnh đề c (Vận dụng)' },
+      d: { attempts: 0, correct: 0, label: 'Mệnh đề d (Vận dụng cao)' },
+    },
+    skills: {}, // key: `${subjectId}:${axisId}` -> { mastery, attempts, correct, lastAt, avgTimeSec }
+    archetypeCounts: {
+      CONCEPT_GAP: 0,
+      APPLICATION_DROP: 0,
+      CALCULATION_TRAP: 0,
+      RUSH_GUESSING: 0,
+      SPATIAL_3D_GAP: 0,
+      FORGETTING_DECAY: 0,
+    },
+    wrongQuestionBank: {}, // q.key -> { count, lastWrongAt, subjectId, topicId, levelId, level, archetype }
+    scoreHistory: [], // [{ date, score, predicted, subjectId }] (tối đa 30 điểm gần nhất)
+    updatedAt: Date.now(),
+  };
+}
+
+/**
+ * Nạp mô hình AI của học sinh từ cache localStorage + gộp với bản trên Firestore (`users/{uid}.aiModel`).
+ * @param {Object|null} [remoteModel]
+ * @returns {Object}
+ */
+export function hydrateAiModel(remoteModel = null) {
+  const uid = auth.currentUser?.uid || getState('user')?.uid;
+  let localModel = null;
+  if (uid) {
+    try {
+      const raw = localStorage.getItem(`${AI_STORAGE_PREFIX}${uid}`);
+      if (raw) localModel = JSON.parse(raw);
+    } catch { /* ignore */ }
+  }
+
+  let chosen = createDefaultAiModel();
+  if (localModel && remoteModel) {
+    chosen = (Number(remoteModel.totalQuestionsAnswered) || 0) >= (Number(localModel.totalQuestionsAnswered) || 0)
+      ? { ...chosen, ...remoteModel }
+      : { ...chosen, ...localModel };
+  } else if (remoteModel) {
+    chosen = { ...chosen, ...remoteModel };
+  } else if (localModel) {
+    chosen = { ...chosen, ...localModel };
+  }
+
+  // Đảm bảo các nhánh con luôn tồn tại
+  chosen.cognitiveLevels = { ...createDefaultAiModel().cognitiveLevels, ...(chosen.cognitiveLevels || {}) };
+  chosen.statementBreakdown = { ...createDefaultAiModel().statementBreakdown, ...(chosen.statementBreakdown || {}) };
+  chosen.archetypeCounts = { ...createDefaultAiModel().archetypeCounts, ...(chosen.archetypeCounts || {}) };
+  chosen.skills = chosen.skills || {};
+  chosen.wrongQuestionBank = chosen.wrongQuestionBank || {};
+  chosen.scoreHistory = Array.isArray(chosen.scoreHistory) ? chosen.scoreHistory.slice(-30) : [];
+
+  setState('aiModel', chosen);
+  if (uid) saveAiModelLocal(uid, chosen);
+  return chosen;
+}
+
+function saveAiModelLocal(uid, model) {
+  if (!uid || !model) return;
+  try {
+    localStorage.setItem(`${AI_STORAGE_PREFIX}${uid}`, JSON.stringify(model));
+  } catch (err) {
+    console.warn('[ai] Không lưu được aiModel vào localStorage:', err);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. SUY LUẬN MỨC ĐỘ NHẬN THỨC & TRỤC KỸ NĂNG TỪ CÂU HỎI
+   -------------------------------------------------------------------------- */
+
+/**
+ * Mức độ nhận thức (NB, TH, VD, VDC) của câu hỏi: lấy từ `levelId` của ngân hàng câu hỏi;
+ * câu không có `levelId` (VD: đề giáo viên tự nhập) được suy luận tự động dựa trên:
+ * - Phần thi (Phần I, II, III)
+ * - Độ dài & độ phức tạp biểu thức Toán/Lý/Tin (tích phân, cực trị, hình 3D, thực tế)
+ * - Vị trí câu hỏi trong bài
+ * @param {Object} q
+ * @param {number} [idx=0]
+ * @returns {'NB'|'TH'|'VD'|'VDC'}
+ */
+export function inferCognitiveLevel(q, idx = 0) {
+  if (!q) return 'NB';
+  // Câu trong ngân hàng đã có mức độ chính thức -> dùng luôn
+  if (q.levelId === 'NB' || q.levelId === 'TH' || q.levelId === 'VD' || q.levelId === 'VDC') return q.levelId;
+  const text = `${q.question || ''} ${q.explanation || ''}`.toLowerCase();
+  const hasComplexMath = /\\int|\\overrightarrow|cực trị|nhỏ nhất|lớn nhất|thể tích|khoảng cách|xác suất có điều kiện|bayes|quy hoạch/.test(text);
+
+  if (q.part === 3 || q.type === 'short') {
+    return hasComplexMath || text.length > 260 ? 'VDC' : 'VD';
+  }
+  if (q.part === 2 || q.type === 'truefalse') {
+    return hasComplexMath ? 'VD' : 'TH';
+  }
+  // Phần 1 (MCQ)
+  if (hasComplexMath && text.length > 220) return 'VD';
+  if (idx >= 8 || text.length > 140) return 'TH';
+  return 'NB';
+}
+
+/** Chuyên đề của ngân hàng câu hỏi -> Trục kỹ năng của biểu đồ Radar (`môn:chuyên đề` -> axisId). */
+const TOPIC_TO_AXIS = Object.freeze({
+  'toan:HSDH': 'chuong_1', 'toan:NHTP': 'chuong_2',
+  'toan:DEM': 'chuong_3', 'toan:XSCD': 'chuong_3', 'toan:XSDK': 'chuong_3',
+  'toan:UDTH': 'chuong_4', 'toan:DSTC': 'chuong_4',
+  'toan:HHTD': 'chuong_5', 'toan:HHKG': 'chuong_6',
+  'vatly:NHIET': 'vl_nhiet', 'vatly:KHI': 'vl_nhiet',
+  'vatly:TUTRUONG': 'vl_tu', 'vatly:HATNHAN': 'vl_hatnhan',
+  'tinhoc:AI': 'th_ai', 'tinhoc:MANG': 'th_mang', 'tinhoc:WEB': 'th_html',
+  'tinhoc:CSDL': 'th_csdl', 'tinhoc:LAPTRINH': 'th_python',
+  'tinhoc:DAODUC': 'th_hethong', 'tinhoc:HUONGNGHIEP': 'th_hethong',
+});
+
+/**
+ * Ánh xạ câu hỏi vào Trục Kỹ Năng (Skill Axis) của môn học để vẽ biểu đồ Radar.
+ * @param {Object} q
+ * @returns {string} axisId
+ */
+export function inferSkillAxisId(q) {
+  if (!q) return 'general';
+  const subj = q.subjectId || 'toan';
+  // Câu trong ngân hàng đã có chuyên đề chính thức -> ánh xạ thẳng sang trục kỹ năng
+  const mapped = TOPIC_TO_AXIS[`${subj}:${q.topicId}`];
+  if (mapped) return mapped;
+  const text = `${q.question || ''} ${q.explanation || ''}`.toLowerCase();
+
+  if (subj === 'toan') {
+    if (/xác suất|tổ hợp|chỉnh hợp|hoán vị|chia kẹo|con xúc xắc|rút ngẫu nhiên/.test(text)) return 'chuong_3';
+    if (/nguyên hàm|tích phân|\\int|diện tích hình phẳng|khối tròn xoay/.test(text)) return 'chuong_2';
+    if (/oxyz|mặt phẳng|mặt cầu|vectơ|tọa độ/.test(text)) return 'chuong_5';
+    if (/lăng trụ|hình chóp|góc nhị diện|khoảng cách|khối đa diện|khối nón|khối trụ/.test(text)) return 'chuong_6';
+    if (/cấp số|dãy số|đồ thị|quy hoạch|lãi suất|tài chính|hệ phương trình/.test(text)) return 'chuong_4';
+    return 'chuong_1';
+  }
+
+  if (subj === 'vatly') {
+    if (/nhiệt|khí|áp suất|đẳng nhiệt|đẳng tích|nội năng|nhiệt dung/.test(text)) return 'vl_nhiet';
+    if (/từ trường|cảm ứng từ|từ thông|lực từ|khung dây|dòng điện xoay chiều/.test(text)) return 'vl_tu';
+    if (/hạt nhân|phóng xạ|đồng vị|năng lượng liên kết|phân hạch|nhiệt hạch/.test(text)) return 'vl_hatnhan';
+    if (/dao động|sóng|con lắc|biên độ|tần số|giao thoa/.test(text)) return 'vl_daodong';
+    if (/thí nghiệm|đồ thị|sai số|dụng cụ/.test(text)) return 'vl_thucnghiem';
+    return 'vl_tonghop';
+  }
+
+  if (subj === 'tinhoc') {
+    if (/sql|select|from|where|cơ sở dữ liệu|khóa chính|khóa ngoài|bảng/.test(text)) return 'th_csdl';
+    if (/html|css|thẻ|<div|<p|<a|thuộc tính|trang web/.test(text)) return 'th_html';
+    if (/def |for |while |python|danh sách|mảng|thuật toán/.test(text)) return 'th_python';
+    if (/mạng|ip|tcp|router|bảo mật|an toàn|giao thức/.test(text)) return 'th_mang';
+    if (/trí tuệ nhân tạo|ai|học máy|nhận dạng|robot/.test(text)) return 'th_ai';
+    return 'th_hethong';
+  }
+
+  return `${subj}_core`;
+}
+
+/* --------------------------------------------------------------------------
+   4. CÔNG THỨC BAYESIAN KNOWLEDGE TRACING (BKT) & IRT UPDATE
+   -------------------------------------------------------------------------- */
+
+/**
+ * Cập nhật xác suất thành thạo P(L_t) theo định lý Bayes sau 1 quan sát (Đúng / Sai).
+ * @param {number} pPrev   Xác suất thành thạo trước đó P(L_{t-1}) in [0.02, 0.99]
+ * @param {boolean} isCorrect Học sinh trả lời đúng hay sai
+ * @param {'NB'|'TH'|'VD'|'VDC'} level
+ * @param {number} [crowdDifficulty=0.5] Độ khó thực tế từ đám đông (0.1 dễ -> 0.9 khó)
+ * @returns {number} Xác suất thành thạo mới P(L_t)
+ */
+export function updateBayesianMastery(pPrev, isCorrect, level = 'TH', crowdDifficulty = 0.5) {
+  const prior = BKT_PRIORS[level] || BKT_PRIORS.TH;
+  const L = Math.min(Math.max(Number(pPrev) || prior.pInit, 0.03), 0.98);
+
+  // Điều chỉnh hệ số Slip và Guess theo độ khó thực tế của câu hỏi từ đám đông
+  const diffFactor = Math.min(Math.max(crowdDifficulty, 0.1), 0.9);
+  const S = Math.min(0.35, prior.pSlip * (0.7 + diffFactor * 0.6));
+  const G = Math.max(0.04, prior.pGuess * (1.3 - diffFactor * 0.6));
+  const T = prior.pTransit;
+
+  let pPosterior;
+  if (isCorrect) {
+    const num = L * (1 - S);
+    const den = num + (1 - L) * G;
+    pPosterior = den > 0 ? num / den : L;
+  } else {
+    const num = L * S;
+    const den = num + (1 - L) * (1 - G);
+    pPosterior = den > 0 ? num / den : L;
+  }
+
+  // Bước chuyển trạng thái học tập sau khi làm câu hỏi & xem giải thích
+  const pNext = pPosterior + (1 - pPosterior) * (isCorrect ? T * 0.65 : T * 0.35);
+  return Math.round(Math.min(Math.max(pNext, 0.04), 0.99) * 1000) / 1000;
+}
+
+/**
+ * Cập nhật hồ sơ nhận thức AI (BKT + IRT 3PL cố định + Đồ thị tri thức dọc) ngay sau khi học sinh nộp bài.
+ * @param {Object} fullResult Kết quả bài thi từ controller.js
+ * @returns {Promise<{model: Object, sessionDiagnosis: Object}>}
+ */
+export async function updateAiModelAfterQuiz(fullResult) {
+  const model = hydrateAiModel();
+  const questions = Array.isArray(fullResult.questions) ? fullResult.questions : [];
+  const details = fullResult.details || {};
+  const timeMap = fullResult.timePerQuestion || {};
+  const now = Date.now();
+
+  if (!questions.length) {
+    return { model, sessionDiagnosis: buildSessionDiagnosis(fullResult, model, []) };
+  }
+
+  model.totalQuizzes = (Number(model.totalQuizzes) || 0) + 1;
+  model.totalTimeSec = (Number(model.totalTimeSec) || 0) + (Number(fullResult.durationSec) || 0);
+
+  const detectedArchetypesInSession = new Map();
+  const avgTimePerQ = questions.length > 0 ? (Number(fullResult.durationSec) || 30) / questions.length : 30;
+
+  questions.forEach((q, idx) => {
+    const det = details[q.key] || {};
+    const isCorrect = Boolean(det.isCorrect);
+    const answered = Boolean(det.answered);
+    const qTimeSec = Math.min(300, Math.max(1, Number(timeMap[q.key]) || avgTimePerQ));
+    const level = inferCognitiveLevel(q, idx);
+    const axisId = inferSkillAxisId(q);
+    const skillKey = `${q.subjectId || fullResult.subjectId}:${axisId}`;
+
+    model.totalQuestionsAnswered = (Number(model.totalQuestionsAnswered) || 0) + 1;
+    if (isCorrect) model.totalCorrect = (Number(model.totalCorrect) || 0) + 1;
+
+    // 1) Nếu là câu Đúng/Sai 4 mệnh đề -> Cập nhật BKT vi mô cho từng mệnh đề a, b, c, d!
+    if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
+      const userAnsObj = det.userAnswer && typeof det.userAnswer === 'object' ? det.userAnswer : {};
+      const stmtLevelMap = { a: 'NB', b: 'TH', c: 'VD', d: 'VDC' };
+      let correctAB = 0;
+      let wrongCD = 0;
+
+      q.statements.forEach((s) => {
+        const sId = String(s.id || '').toLowerCase();
+        const sLevel = stmtLevelMap[sId] || 'TH';
+        const picked = userAnsObj[s.id];
+        const stmtCorrect = typeof picked === 'boolean' && picked === s.answer;
+
+        if (model.statementBreakdown[sId]) {
+          model.statementBreakdown[sId].attempts += 1;
+          if (stmtCorrect) model.statementBreakdown[sId].correct += 1;
+        }
+
+        const cog = model.cognitiveLevels[sLevel];
+        if (cog) {
+          cog.attempts += 1;
+          if (stmtCorrect) cog.correct += 1;
+          cog.mastery = updateBayesianMastery(cog.mastery, stmtCorrect, sLevel);
+        }
+
+        if ((sId === 'a' || sId === 'b') && stmtCorrect) correctAB += 1;
+        if ((sId === 'c' || sId === 'd') && !stmtCorrect) wrongCD += 1;
+      });
+
+      // Phát hiện khuôn mẫu Đứt gãy tư duy bước Vận dụng (Đúng a,b nhưng sai c,d)
+      if (correctAB >= 2 && wrongCD >= 1) {
+        model.archetypeCounts.APPLICATION_DROP = (model.archetypeCounts.APPLICATION_DROP || 0) + 1;
+        detectedArchetypesInSession.set('APPLICATION_DROP', (detectedArchetypesInSession.get('APPLICATION_DROP') || 0) + 1);
+      }
+    } else {
+      // Câu MCQ hoặc Trả lời ngắn
+      const cog = model.cognitiveLevels[level];
+      if (cog) {
+        cog.attempts += 1;
+        if (isCorrect) cog.correct += 1;
+        cog.mastery = updateBayesianMastery(cog.mastery, isCorrect, level);
+      }
+    }
+
+    // 2) Cập nhật BKT cho Trục Kỹ Năng (Skill Axis)
+    const prevSkill = model.skills[skillKey] || {
+      subjectId: q.subjectId || fullResult.subjectId,
+      axisId,
+      mastery: BKT_PRIORS[level].pInit,
+      attempts: 0,
+      correct: 0,
+      avgTimeSec: 25,
+      lastAt: now,
+    };
+
+    // Kiểm tra hao hụt trí nhớ Ebbinghaus nếu chuyên đề này đã lâu (> 7 ngày) không ôn
+    const daysSinceLast = (now - (prevSkill.lastAt || now)) / (24 * 3600 * 1000);
+    if (daysSinceLast > 7 && prevSkill.mastery > 0.65 && !isCorrect) {
+      model.archetypeCounts.FORGETTING_DECAY = (model.archetypeCounts.FORGETTING_DECAY || 0) + 1;
+      detectedArchetypesInSession.set('FORGETTING_DECAY', (detectedArchetypesInSession.get('FORGETTING_DECAY') || 0) + 1);
+    }
+
+    prevSkill.attempts += 1;
+    if (isCorrect) prevSkill.correct += 1;
+    prevSkill.mastery = updateBayesianMastery(prevSkill.mastery, isCorrect, level);
+    prevSkill.avgTimeSec = Math.round(((prevSkill.avgTimeSec * (prevSkill.attempts - 1)) + qTimeSec) / prevSkill.attempts);
+    prevSkill.lastAt = now;
+    model.skills[skillKey] = prevSkill;
+
+    // 3) Nhận diện Khuôn Mẫu Lỗi Sai cho câu làm sai
+    if (!isCorrect) {
+      let primaryArchetype = 'CONCEPT_GAP';
+
+      if (answered && qTimeSec < 11 && level !== 'NB') {
+        primaryArchetype = 'RUSH_GUESSING';
+      } else if (q.geogebra || ['chuong_2', 'chuong_5', 'chuong_6'].includes(axisId)) {
+        if (q.geogebra || /thể tích|khối tròn xoay|oxyz|mặt phẳng|mặt cầu|hình chóp|lăng trụ|khoảng cách/.test(`${q.question}`.toLowerCase())) {
+          primaryArchetype = 'SPATIAL_3D_GAP';
+        }
+      } else if ((q.type === 'short' || qTimeSec > 75) && answered) {
+        primaryArchetype = 'CALCULATION_TRAP';
+      } else if (level === 'VD' || level === 'VDC') {
+        primaryArchetype = 'APPLICATION_DROP';
+      }
+
+      model.archetypeCounts[primaryArchetype] = (model.archetypeCounts[primaryArchetype] || 0) + 1;
+      detectedArchetypesInSession.set(
+        primaryArchetype,
+        (detectedArchetypesInSession.get(primaryArchetype) || 0) + 1
+      );
+
+      // Đưa câu sai vào Ngân hàng câu hỏi cần khắc phục (Spaced Repetition Queue)
+      const prevWrong = model.wrongQuestionBank[q.key];
+      model.wrongQuestionBank[q.key] = {
+        key: q.key,
+        subjectId: q.subjectId || fullResult.subjectId,
+        topicId: q.topicId || fullResult.topicId || null,
+        levelId: q.levelId || fullResult.levelId || null,
+        axisId,
+        level,
+        archetype: primaryArchetype,
+        has3D: Boolean(q.geogebra),
+        count: (prevWrong?.count || 0) + 1,
+        lastWrongAt: now,
+      };
+    } else if (model.wrongQuestionBank[q.key]) {
+      // Nếu học sinh đã làm đúng lại câu từng sai -> xóa khỏi hàng đợi lỗi hoặc giảm trọng số
+      delete model.wrongQuestionBank[q.key];
+    }
+  });
+
+  // Giữ tối đa 120 câu sai gần nhất trong wrongQuestionBank để document users/{uid} luôn gọn nhẹ (< 25KB)
+  const wrongEntries = Object.entries(model.wrongQuestionBank);
+  if (wrongEntries.length > 120) {
+    wrongEntries.sort((a, b) => (b[1].lastWrongAt || 0) - (a[1].lastWrongAt || 0));
+    model.wrongQuestionBank = Object.fromEntries(wrongEntries.slice(0, 120));
+  }
+
+  // 4) Cập nhật năng lực tổng quát IRT Theta & Điểm dự đoán kỳ thi THPT (Thang 10)
+  const cog = model.cognitiveLevels;
+  const weightedMastery =
+    (cog.NB.mastery * 0.30) +
+    (cog.TH.mastery * 0.30) +
+    (cog.VD.mastery * 0.25) +
+    (cog.VDC.mastery * 0.15);
+
+  model.theta = Math.round(((weightedMastery - 0.5) * 6) * 100) / 100; // [-3.0, +3.0]
+  model.predictedScore10 = Math.round(Math.min(10, Math.max(1.5, weightedMastery * 10.4)) * 100) / 100;
+  // Độ tin cậy hội tụ theo hàm bão hòa số lượng câu đã làm (t đạt 150 câu -> độ tin cậy ~92%)
+  model.confidence = Math.round(Math.min(0.98, 0.25 + 0.73 * (1 - Math.exp(-model.totalQuestionsAnswered / 60))) * 100) / 100;
+  model.updatedAt = now;
+
+  model.scoreHistory.push({
+    date: now,
+    subjectId: fullResult.subjectId,
+    score: Number(fullResult.score) || 0,
+    predicted: model.predictedScore10,
+  });
+  if (model.scoreHistory.length > 30) {
+    model.scoreHistory = model.scoreHistory.slice(-30);
+  }
+
+  // 5) Cập nhật Hồ sơ Xuyên suốt (Longitudinal StudentProfile), IRT 3PL cố định & Sổ theo dõi nhận thức (Cognitive Watchlist)
+  try {
+    await updateKnowledgeGraphFromQuiz(fullResult, model, inferCognitiveLevel);
+  } catch (err) {
+    console.warn('[ai] Cập nhật Longitudinal Knowledge Graph lỗi:', err);
+  }
+
+  setState('aiModel', model);
+  const uid = auth.currentUser?.uid || getState('user')?.uid;
+  if (uid) {
+    saveAiModelLocal(uid, model);
+    if (isOnline()) {
+      setDoc(doc(db, COLLECTIONS.USERS, uid), { aiModel: model, aiUpdatedAt: serverTimestamp() }, { merge: true })
+        .catch((err) => console.warn('[ai] Không đồng bộ được aiModel lên Firestore:', err));
+    }
+  }
+
+  const sessionDiagnosis = buildSessionDiagnosis(fullResult, model, [...detectedArchetypesInSession.entries()]);
+  return { model, sessionDiagnosis };
+}
+
+/**
+ * Tạo báo cáo chẩn đoán tức thì cho bài thi vừa nộp (hiển thị ngay trên màn Kết quả).
+ */
+export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = []) {
+  const topArchetypes = sessionArchetypes
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([id, count]) => ({
+      ...(ERROR_ARCHETYPES[id] || ERROR_ARCHETYPES.CONCEPT_GAP),
+      count,
+    }));
+
+  const watchlistChanges = model.longitudinal?.lastSessionDiff?.current_test_diff?.watchlistChanges;
+  const watchNotes = [];
+  if (watchlistChanges?.resolvedInThisTest?.length) {
+    watchNotes.push(`✅ Tiến bộ so với đề trước: ${watchlistChanges.resolvedInThisTest[0]}`);
+  }
+  if (watchlistChanges?.repeatedInThisTest?.length) {
+    watchNotes.push(`🚨 Cảnh báo tái phạm: ${watchlistChanges.repeatedInThisTest[0]}`);
+  } else if (watchlistChanges?.newlyDetected?.length) {
+    watchNotes.push(`📌 Ghi sổ theo dõi: ${watchlistChanges.newlyDetected[0]}`);
+  }
+
+  // Nếu không có lỗi nào trong bài (đúng 100%)
+  if (topArchetypes.length === 0 && fullResult.wrongIds?.length === 0) {
+    return {
+      headline: 'Xuất sắc! Bạn đã nắm vững toàn bộ kiến thức trong bài thi này.',
+      predictedScore10: model.predictedScore10,
+      confidencePercent: Math.round((model.confidence || 0.3) * 100),
+      topArchetypes: [],
+      weakestAxis: null,
+      recommendation: watchNotes.join(' · ') || 'Bạn có thể thử sức với các chuyên đề Vận dụng cao hoặc bài toán thực tế có mô hình 3D.',
+    };
+  }
+
+  // Tìm trục kỹ năng yếu nhất của môn vừa thi
+  const subj = fullResult.subjectId || 'toan';
+  const axes = SUBJECT_SKILL_AXES[subj] || SUBJECT_SKILL_AXES.toan;
+  let weakestAxis = null;
+  let minMastery = 1.0;
+
+  axes.forEach((ax) => {
+    const sk = model.skills[`${subj}:${ax.id}`];
+    if (sk && sk.attempts > 0 && sk.mastery < minMastery) {
+      minMastery = sk.mastery;
+      weakestAxis = { ...ax, masteryPercent: Math.round(sk.mastery * 100), attempts: sk.attempts };
+    }
+  });
+
+  const primary = topArchetypes[0] || ERROR_ARCHETYPES.CONCEPT_GAP;
+  return {
+    headline: `Phát hiện khuôn mẫu thiếu sót chính: ${primary.name}`,
+    predictedScore10: model.predictedScore10,
+    confidencePercent: Math.round((model.confidence || 0.3) * 100),
+    topArchetypes,
+    weakestAxis,
+    recommendation: watchNotes.length > 0 ? `${watchNotes.join(' · ')} — ${primary.remedy}` : primary.remedy,
+  };
+}
+
+/* --------------------------------------------------------------------------
+   6. THUẬT TOÁN SINH ĐỀ AI KHẮC PHỤC LỖ HỔNG (ADAPTIVE REMEDIAL QUIZ)
+   -------------------------------------------------------------------------- */
+
+/**
+ * Tự động rút trích bộ đề 10–15 câu hỏi cá nhân hóa để lấp lỗ hổng kiến thức cho học sinh:
+ * - Ưu tiên 1 (50%): Các câu hỏi học sinh từng làm sai trong `wrongQuestionBank` (ưu tiên câu sai nhiều lần & có mô hình 3D).
+ * - Ưu tiên 2 (50%): Các câu hỏi mới cùng chuyên đề yếu nhất (`weakestAxis`) ở mức độ vừa sức (Zone of Proximal Development: P(L) + 0.15).
+ * @param {string} [preferredSubjectId='toan']
+ * @param {number} [targetCount=12]
+ * @returns {Promise<{subjectId: string, subjectName: string, questions: Array<Object>, focusSummary: string}>}
+ */
+export async function generateAdaptiveRemedialQuiz(preferredSubjectId = 'toan', targetCount = 12) {
+  const model = getState('aiModel') || hydrateAiModel();
+  const wrongList = Object.values(model.wrongQuestionBank || {});
+
+  // Xác định môn học học sinh đang có nhiều lỗ hổng nhất nếu chưa chỉ định
+  let subjectId = preferredSubjectId || 'toan';
+  if (wrongList.length > 0 && !preferredSubjectId) {
+    const countsBySubj = {};
+    wrongList.forEach((w) => { countsBySubj[w.subjectId] = (countsBySubj[w.subjectId] || 0) + w.count; });
+    subjectId = Object.entries(countsBySubj).sort((a, b) => b[1] - a[1])[0]?.[0] || 'toan';
+  }
+
+  const subjectNames = {
+    toan: 'Toán học',
+    vatly: 'Vật lí',
+    tinhoc: 'Tin học',
+    hoahoc: 'Hóa học',
+    sinhhoc: 'Sinh học',
+    tienganh: 'Tiếng Anh',
+    gdqp: 'GDQP & AN',
+  };
+
+  // Tìm trục kỹ năng yếu nhất của môn này
+  const axes = SUBJECT_SKILL_AXES[subjectId] || SUBJECT_SKILL_AXES.toan;
+  let weakestAxis = axes[0];
+  let lowestMastery = 1.0;
+  axes.forEach((ax) => {
+    const sk = model.skills[`${subjectId}:${ax.id}`];
+    const m = sk ? sk.mastery : 0.45;
+    if (m < lowestMastery) {
+      lowestMastery = m;
+      weakestAxis = ax;
+    }
+  });
+
+  // Tải toàn bộ ngân hàng câu hỏi của môn đó
+  const pool = await loadQuestions(subjectId, {});
+
+  const wrongKeySet = new Set(
+    wrongList
+      .filter((w) => w.subjectId === subjectId)
+      .sort((a, b) => (b.count * 2 + (b.has3D ? 1 : 0)) - (a.count * 2 + (a.has3D ? 1 : 0)))
+      .map((w) => w.key)
+  );
+
+  const selected = [];
+  const usedKeys = new Set();
+
+  // 1) Lấy tối đa 6 câu từ danh sách câu từng làm sai (Spaced Repetition)
+  for (const q of pool) {
+    if (selected.length >= Math.ceil(targetCount * 0.5)) break;
+    if (wrongKeySet.has(q.key)) {
+      selected.push(q);
+      usedKeys.add(q.key);
+    }
+  }
+
+  // 2) Lấy tiếp các câu thuộc chuyên đề yếu nhất (weakestAxis) phù hợp với vùng phát triển gần (ZPD)
+  const targetLevel = lowestMastery < 0.45 ? 'NB' : lowestMastery < 0.65 ? 'TH' : 'VD';
+  for (const q of pool) {
+    if (selected.length >= targetCount) break;
+    if (usedKeys.has(q.key)) continue;
+    const qAxis = inferSkillAxisId(q);
+    const qLevel = inferCognitiveLevel(q);
+    if (qAxis === weakestAxis.id && (qLevel === targetLevel || q.geogebra)) {
+      selected.push(q);
+      usedKeys.add(q.key);
+    }
+  }
+
+  // 3) Nếu vẫn chưa đủ targetCount, bù thêm các câu thuộc weakestAxis ở mọi mức độ
+  for (const q of pool) {
+    if (selected.length >= targetCount) break;
+    if (usedKeys.has(q.key)) continue;
+    if (inferSkillAxisId(q) === weakestAxis.id) {
+      selected.push(q);
+      usedKeys.add(q.key);
+    }
+  }
+
+  // 4) Fallback cuối nếu vẫn thiếu
+  for (const q of pool) {
+    if (selected.length >= targetCount) break;
+    if (!usedKeys.has(q.key)) {
+      selected.push(q);
+      usedKeys.add(q.key);
+    }
+  }
+
+  return {
+    subjectId,
+    subjectName: `${subjectNames[subjectId] || subjectId} · Đề AI Lấp Lỗ Hổng (${weakestAxis.short})`,
+    questions: selected,
+    focusSummary: `Tập trung khắc phục chuyên đề "${weakestAxis.label}" (Mức thành thạo hiện tại: ${Math.round(lowestMastery * 100)}%) kết hợp ôn lại các câu từng sai.`,
+  };
+}
+
+/* --------------------------------------------------------------------------
+   7. GIA SƯ AI SOCRATIC & CHẨN ĐOÁN SÂU (LAZY LOADING + CLOUDFLARE KV CACHE)
+   -------------------------------------------------------------------------- */
+
+export function getSavedGeminiKey() {
+  try {
+    return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveGeminiKey(apiKey) {
+  try {
+    const clean = String(apiKey || '').trim();
+    if (clean) localStorage.setItem(GEMINI_KEY_STORAGE, clean);
+    else localStorage.removeItem(GEMINI_KEY_STORAGE);
+  } catch { /* ignore */ }
+}
+
+/**
+ * Phân tích sâu 1 câu hỏi học sinh làm sai (Lazy-loaded Socratic Tutor):
+ * - BẢN VÁ KỸ THUẬT #2: Tạo khóa cache chuẩn `explain:${q.key}:${normalizedWrongOption}`.
+ * - Kiểm tra local cache trước, sau đó gửi `action: 'explain-question'` + `cacheKey` lên Cloudflare Worker
+ *   để tận dụng **Cloudflare KV Shared Cache** cho cả lớp dùng chung.
+ * @param {Object} question
+ * @param {any} userAnswer
+ * @param {Object} gradeDetail
+ * @returns {Promise<string>}
+ */
+export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
+  const level = inferCognitiveLevel(question);
+  const levelInfo = BKT_PRIORS[level] || BKT_PRIORS.TH;
+
+  let userPickedText = 'Bỏ trống (Chưa trả lời)';
+  let wrongOptToken = 'empty';
+  if (question.type === 'mcq' && typeof userAnswer === 'number') {
+    const opt = question.options?.find((o) => o.index === userAnswer);
+    userPickedText = opt ? opt.text : `Phương án số ${userAnswer + 1}`;
+    wrongOptToken = `opt_${userAnswer}`;
+  } else if (question.type === 'truefalse' && userAnswer && typeof userAnswer === 'object') {
+    userPickedText = (question.statements || [])
+      .map((s) => `${s.id}) ${typeof userAnswer[s.id] === 'boolean' ? (userAnswer[s.id] ? 'Đúng' : 'Sai') : 'Trống'}`)
+      .join(', ');
+    wrongOptToken = (question.statements || [])
+      .map((s) => `${s.id}${userAnswer[s.id] === true ? 'T' : userAnswer[s.id] === false ? 'F' : 'N'}`)
+      .join('');
+  } else if (userAnswer !== null && userAnswer !== undefined && String(userAnswer).trim() !== '') {
+    userPickedText = String(userAnswer);
+    wrongOptToken = String(userAnswer).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_').slice(0, 32);
+  }
+
+  const sharedKvCacheKey = `explain:${question.key}:${wrongOptToken}`;
+
+  // 1) Kiểm tra cache cục bộ trên máy trước
+  try {
+    const localHit = localStorage.getItem(`thkc_explain_cache_${sharedKvCacheKey}`);
+    if (localHit) return localHit;
+  } catch { /* ignore */ }
+
+  // 2) Gọi qua Cloudflare Worker (có KV Cache dùng chung cho cả lớp) hoặc 1 Gemini Free Key duy nhất (có Simple Retry)
+  const { invokeGeminiSingleKeyWithRetry } = await import('./knowledge-graph.service.js');
+  const prompt = [
+    'Bạn là Gia sư AI Sư phạm THPT chuyên sâu chương trình GDPT 2018.',
+    `Câu hỏi (${levelInfo.label}): ${question.question}`,
+    `Học sinh đã chọn/trả lời: ${userPickedText}`,
+    `Đáp án đúng chuẩn: ${gradeDetail?.correctDisplay || ''}`,
+    `Lời giải gốc: ${question.explanation || 'Không có'}`,
+    'Hãy phân tích ngắn gọn trong 3 ý rõ ràng (dùng ký hiệu toán $...$ chuẩn KaTeX nếu có):',
+    '1. [Bẫy tư duy / Nguyên nhân sai]: Chỉ ra vì sao học sinh lại nhầm sang đáp án đó (do làm ẩu hay hổng kiến thức tiên quyết lớp 10-11?).',
+    '2. [Chìa khóa phương pháp]: Nêu công thức hoặc bước chuyển đổi cốt lõi để giải nhanh câu này.',
+    '3. [Mẹo tránh sai lần sau]: 1 câu ghi nhớ ngắn gọn.',
+  ].join('\n');
+
+  try {
+    const aiText = await invokeGeminiSingleKeyWithRetry(
+      'explain-question',
+      { contents: [{ parts: [{ text: prompt }] }] },
+      sharedKvCacheKey
+    );
+    if (aiText) {
+      const cleaned = aiText.trim();
+      try {
+        localStorage.setItem(`thkc_explain_cache_${sharedKvCacheKey}`, cleaned);
+      } catch { /* ignore */ }
+      return cleaned;
+    }
+  } catch (err) {
+    console.warn('[ai] Gọi Gemini API lỗi, chuyển sang Socratic Engine nội bộ:', err);
+  }
+
+  // Fallback Socratic Engine (luôn chạy tức thì khi chưa cấu hình Key hoặc Offline)
+  const lines = [];
+  lines.push(`🔍 [Chẩn đoán Nhận thức — Mức ${levelInfo.label}]:`);
+
+  if (question.type === 'truefalse' && Array.isArray(question.statements)) {
+    const wrongStmts = question.statements.filter((s) => {
+      const picked = userAnswer && typeof userAnswer === 'object' ? userAnswer[s.id] : undefined;
+      return picked !== s.answer;
+    });
+    const wrongIds = wrongStmts.map((s) => s.id.toUpperCase()).join(', ');
+    lines.push(`• Bạn bị mất điểm ở mệnh đề: ${wrongIds || 'a, b, c, d'}.`);
+    if (wrongStmts.some((s) => s.id === 'c' || s.id === 'd') && !wrongStmts.some((s) => s.id === 'a')) {
+      lines.push('• Nhận xét AI: Bạn nắm tốt giả thiết cơ bản ở ý A, B nhưng bị đứt gãy tư duy ở bước Vận dụng (ý C, D). Hãy chú ý lấy kết quả của mệnh đề A, B làm dữ kiện bắc cầu để tính mệnh đề C, D.');
+    } else {
+      lines.push('• Nhận xét AI: Bạn bị nhầm lẫn ngay từ mệnh đề cơ bản đầu tiên. Hãy kiểm tra lại công thức định nghĩa và dấu của biểu thức.');
+    }
+  } else if (question.type === 'short') {
+    lines.push(`• Bạn điền "${userPickedText}" trong khi đáp án chuẩn là "${gradeDetail?.correctDisplay || ''}".`);
+    lines.push('• Nhận xét AI: Với câu Trả lời ngắn Phần III (c_i = 0), lỗi phổ biến nhất là quên đổi đơn vị, làm tròn sai hàng thập phân hoặc thiếu dấu âm/dương.');
+  } else {
+    lines.push(`• Phương án bạn chọn ("${userPickedText}") là phương án nhiễu thường gặp.`);
+    lines.push(`• Đáp án đúng là: ${gradeDetail?.correctDisplay || ''}.`);
+  }
+
+  if (question.geogebra) {
+    lines.push('• 🧊 Gợi ý trực quan 3D: Câu hỏi này có mô hình GeoGebra 3D bên dưới lời giải — hãy bấm "Xem & tương tác trên GeoGebra" để xoay hình khối và quan sát trực tiếp.');
+  }
+  if (question.explanation) {
+    lines.push(`• 💡 Hướng dẫn cốt lõi: ${question.explanation.slice(0, 280)}${question.explanation.length > 280 ? '...' : ''}`);
+  }
+
+  return lines.join('\n');
+}

@@ -8,15 +8,9 @@
      + Khi có phiên đăng nhập -> tải song song cài đặt (`users/{uid}`),
        đẩy hàng đợi offline (`localStorage` -> Firestore), lên lịch `autoClean`
        (> 365 ngày) và dựng Trang chủ theo luồng **Wizard 3 bước**:
-       * Màn 1 (`1`): Chọn môn (6 môn: Toán, Lý, Tin, Hóa, Sinh, GDQP).
-         - Ngoại lệ 1 (Sinh, Hóa, GDQP): chỉ có "Đề trường" -> auto-skip Màn 2, nhảy thẳng tới Màn 3.
-         - Toán, Lý, Tin: chuyển sang Màn 2.
-       * Màn 2 (`2`): Chọn nguồn đề ("Đề trường" hoặc "Đề ngoài").
-         - Ngoại lệ 2 (Lý, Tin hoặc Toán > Đề trường): chuyển thẳng sang Màn 3.
-         - Phân nhánh sâu (**Toán > Đề ngoài**): BẮT BUỘC chuyển sang Màn hình trung gian (`2b`).
-       * Màn trung gian (`2b` — Toán > Đề ngoài):
-         - Luôn hiển thị 2 danh mục **"Tổng hợp"** và **"Xác suất"** (kể cả khi chưa load được câu hỏi).
-         - Bấm vào danh mục xổ ra các bài nhỏ (Bài 1, Bài 2...). Chọn bài nhỏ xong mới qua Màn 3.
+       * Màn 1 (`1`): Chọn môn (môn nào có câu hỏi trong ngân hàng: Toán, Lý, Tin, Anh).
+       * Màn 2 (`2`): Chọn Chuyên đề -> Mức độ (Nhận biết / Thông hiểu / Vận dụng / Vận dụng cao)
+         hoặc "Ôn toàn môn". Số câu lấy từ `data/catalog.json` nên hiện ngay, không phải tải câu hỏi.
        * Màn 3 (`3`): Chọn phần ôn (Phần 1, 2, 3) + Tùy chỉnh thời gian/cách cuộn + Nút "Bắt đầu làm bài".
    Dev by Thkc
    ========================================================================== */
@@ -27,8 +21,6 @@ import {
   patchState,
   subscribe,
   resetSession,
-  SOURCES,
-  SOURCE_LABELS,
 } from './core/state.js';
 
 import {
@@ -56,16 +48,12 @@ import {
 import {
   loadSubjects,
   loadQuestions,
-  countQuestions,
+  loadTopics,
   getQuestionBreakdown,
   getSubjectById,
-  requiresCategoryStep,
-  loadNestedCategories,
-  DEFAULT_TOAN_NGOAI_CATEGORIES,
-  DEFAULT_TINHOC_NGOAI_CATEGORIES,
-  DEFAULT_VATLY_NGOAI_CATEGORIES,
-  DEFAULT_TIENGANH_TRUONG_CATEGORIES,
+  syncBankOverlayManifest,
 } from './services/data.service.js';
+import { hydrateAiModel } from './services/ai-diagnostic.service.js';
 
 import {
   initQuizController,
@@ -81,6 +69,14 @@ import { initSwipeGesture } from './ui/swipe.js';
 import { initAccordion } from './ui/accordion.js';
 import { initSettingsModal, syncStep3InlineSettingsUI } from './ui/settings-modal.js';
 import { initGeoGebraModal } from './ui/geogebra-modal.js';
+import {
+  initAiLmsDashboard,
+  syncRoleModeUI,
+  refreshHomeAiSummaryBar,
+  refreshStudentClassroomWidget,
+  renderStudentAiDashboard,
+  renderTeacherLmsScreen,
+} from './ui/ai-lms-dashboard.js';
 
 /** Đánh dấu người dùng vừa bấm nút Đăng nhập (để chỉ ghi Audit Log đúng thời điểm này) */
 let explicitLoginPending = false;
@@ -104,6 +100,8 @@ function bootstrap() {
   onScreen('home', {
     enter: () => {
       refreshHomeHistory();
+      refreshHomeAiSummaryBar();
+      refreshStudentClassroomWidget();
       const subjects = getState('subjects');
       if (subjects && subjects.length) renderSubjectCards(subjects);
       const step = getState('selection').wizardStep || 1;
@@ -116,6 +114,14 @@ function bootstrap() {
     leave: () => cleanupQuizScreen(),
   });
 
+  onScreen('ai', {
+    enter: () => renderStudentAiDashboard(),
+  });
+
+  onScreen('teacher', {
+    enter: () => renderTeacherLmsScreen(),
+  });
+
   // 2) Khởi tạo các module UI & Offline
   initOfflineSync();
   initSmartHeader();
@@ -123,6 +129,7 @@ function bootstrap() {
   initGeoGebraModal();
   initSettingsModal({ toast: showToast });
   initQuizController({ confirm: showConfirm, toast: showToast });
+  initAiLmsDashboard({ toast: showToast });
   initSwipeGesture(document.getElementById('quiz-container'), {
     onSwipeLeft: () => nextQuestion(),
     onSwipeRight: () => prevQuestion(),
@@ -131,9 +138,6 @@ function bootstrap() {
   bindAuthEvents();
   bindHomeWizardEvents();
   bindNetworkIndicators();
-
-  // Dựng sẵn giao diện mặc định cho Bước 2b (Tổng hợp / Xác suất) ngay khi khởi tạo
-  renderCategoryAccordionList(DEFAULT_TOAN_NGOAI_CATEGORIES);
 
   // 3) Tải sẵn danh sách môn học (từ cache SW hoặc mạng)
   loadSubjects()
@@ -196,9 +200,11 @@ async function handleAuthStateChange(fbUser) {
   }
   touchLastLogin(user);
 
-  // Tải cài đặt của user + cập nhật số bài chờ đồng bộ
+  // Tải hồ sơ user (1 Read duy nhất lấy cả Settings + Role + ProgressSummary + AI Model)
   refreshPendingCount();
-  await loadUserProfile(user);
+  const profileData = await loadUserProfile(user);
+  hydrateAiModel(profileData?.aiModel || null);
+  syncRoleModeUI();
   syncStep3InlineSettingsUI();
 
   // Đảm bảo danh sách môn đã được dựng trên Trang chủ
@@ -220,15 +226,15 @@ async function handleAuthStateChange(fbUser) {
   }
   hideLoader(loader);
 
-  // Chạy ngầm: đồng bộ trạng thái bài đã làm, đẩy hàng đợi offline & dọn lịch sử > 365 ngày
-  syncUserProgress().then(() => {
+  // Chạy ngầm: đồng bộ trạng thái bài đã làm từ progressSummary, đồng bộ 1-read Overlay Manifest, đẩy hàng đợi offline & dọn lịch sử > 365 ngày
+  syncBankOverlayManifest(false).then(() => loadSubjects().then((s) => renderSubjectCards(s))).catch(() => {});
+  syncUserProgress(profileData?.progressSummary || null).then(() => {
     const subjects = getState('subjects');
     if (subjects && subjects.length) renderSubjectCards(subjects);
     if (currentScreen() === 'home') {
       const step = getState('selection').wizardStep || 1;
       const subj = getSubjectById(getState('selection').subjectId);
-      if (step === 2 && subj) populateStep2Sources(subj);
-      else if (step === '2b' && subj) populateStep2bCategories(subj);
+      if (step === 2 && subj) populateStep2Topics(subj);
       else if (step === 3 && subj) populateStep3Config(subj);
     }
   });
@@ -316,103 +322,39 @@ function bindAuthEvents() {
 }
 
 /* ==========================================================================
-   TRANG CHỦ: LUỒNG WIZARD (1 -> 2 -> 2b -> 3) & CHỌN PHẦN ÔN
+   TRANG CHỦ: LUỒNG WIZARD (1 -> 2 -> 3) & CHỌN PHẦN ÔN
    ========================================================================== */
 
 function bindHomeWizardEvents() {
-  // Nút Quay lại ở Màn hình 2 -> lùi về Màn hình 1
+  // Nút Quay lại ở Màn hình 2 -> lùi về Màn hình 1 (chọn môn)
   document.getElementById('btn-back-step-2')?.addEventListener('click', () => {
     goToWizardStep(1);
   });
 
-  // Nút Quay lại ở Màn hình 2b -> lùi về Màn hình 2 (nếu có nhiều nguồn) hoặc Màn hình 1 (nếu chỉ có 1 nguồn)
-  document.getElementById('btn-back-step-2b')?.addEventListener('click', () => {
-    const { subjectId } = getState('selection');
-    const subj = getSubjectById(subjectId);
-    const hasMultipleSources = subj && Array.isArray(subj.sources) && subj.sources.length > 1;
-    goToWizardStep(hasMultipleSources ? 2 : 1);
-  });
-
-  // Nút Quay lại ở Màn hình 3:
-  // - Nếu đang ở Toán > Đề ngoài -> lùi về Màn hình 2b (Chọn chuyên đề Tổng hợp / Xác suất).
-  // - Nếu môn có 2 nguồn (Lý, Tin, hoặc Toán > Đề trường) -> lùi về Màn hình 2.
-  // - Nếu môn chỉ có 1 nguồn (Sinh, Hóa, GDQP đã auto-skip Màn 2) -> lùi thẳng về Màn hình 1.
+  // Nút Quay lại ở Màn hình 3 -> lùi về Màn hình 2 (chọn chuyên đề & mức độ)
   document.getElementById('btn-back-step-3')?.addEventListener('click', () => {
-    const { subjectId, source } = getState('selection');
-    if (requiresCategoryStep(subjectId, source)) {
-      goToWizardStep('2b');
-      return;
-    }
-    const subj = getSubjectById(subjectId);
-    const hasMultipleSources = subj && Array.isArray(subj.sources) && subj.sources.length > 1;
-    goToWizardStep(hasMultipleSources ? 2 : 1);
+    goToWizardStep(2);
   });
 
-  // Màn hình 2: Bấm vào 1 nút nguồn đề ("Đề trường" hoặc "Đề ngoài")
-  document.querySelectorAll('[data-source-btn]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const src = /** @type {HTMLElement} */ (btn).dataset.sourceBtn;
-      const validSource = src === SOURCES.NGOAI ? SOURCES.NGOAI : SOURCES.TRUONG;
-      const { subjectId } = getState('selection');
-
-      patchState('selection', {
-        source: validSource,
-        categoryId: null,
-        categoryName: null,
-        chapterId: null,
-        chapterName: null,
-        lessonId: null,
-        lessonName: null,
-      });
-
-      // Nếu chọn Toán > Đề ngoài -> BẮT BUỘC chuyển sang Màn hình trung gian 2b (Tổng hợp / Xác suất)
-      if (requiresCategoryStep(subjectId, validSource)) {
-        goToWizardStep('2b');
-      } else {
-        goToWizardStep(3);
-      }
-    });
-  });
-
-  // Màn hình 2b: Sự kiện đóng/mở danh mục Chuyên đề, Chương & chọn Bài nhỏ (delegation trên #category-accordion-list)
+  // Màn hình 2: đóng/mở chuyên đề & chọn mức độ (delegation trên #category-accordion-list)
   const catListEl = document.getElementById('category-accordion-list');
   catListEl?.addEventListener('click', (e) => {
     const target = /** @type {HTMLElement|null} */ (e.target);
     if (!target) return;
 
-    // 1) Bấm vào nút Bài nhỏ (VD: Bài 01, Bài 02) -> lưu lựa chọn và qua Màn hình 3
-    const lessonBtn = target.closest('.lesson-btn');
-    if (lessonBtn) {
-      const catId = lessonBtn.getAttribute('data-category-id');
-      const catName = lessonBtn.getAttribute('data-category-name');
-      const chId = lessonBtn.getAttribute('data-chapter-id') || null;
-      const chName = lessonBtn.getAttribute('data-chapter-name') || null;
-      const lesId = lessonBtn.getAttribute('data-lesson-id');
-      const lesName = lessonBtn.getAttribute('data-lesson-name');
-
-      patchState('selection', {
-        categoryId: catId,
-        categoryName: catName,
-        chapterId: chId,
-        chapterName: chName,
-        lessonId: lesId,
-        lessonName: lesName,
-      });
+    // 1) Bấm nút mức độ (hoặc "Tất cả") -> lưu lựa chọn và qua Màn hình 3
+    const scopeBtn = target.closest('.lesson-btn');
+    if (scopeBtn) {
+      const topicId = scopeBtn.getAttribute('data-topic-id') || null;
+      const topicName = scopeBtn.getAttribute('data-topic-name') || null;
+      const levelId = scopeBtn.getAttribute('data-level-id') || null;
+      const levelName = scopeBtn.getAttribute('data-level-name') || null;
+      patchState('selection', { topicId, topicName, levelId, levelName });
       goToWizardStep(3);
       return;
     }
 
-    // 2) Bấm vào thanh tiêu đề Chương (VD: Chương 6) -> xổ danh sách bài nhỏ trong chương đó
-    const chapterHeaderBtn = target.closest('.chapter-item__header');
-    if (chapterHeaderBtn) {
-      const chEl = chapterHeaderBtn.closest('.chapter-item');
-      if (!chEl) return;
-      const isOpen = chEl.classList.toggle('is-open');
-      chapterHeaderBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-      return;
-    }
-
-    // 3) Bấm vào thanh tiêu đề Chuyên đề ("Tổng hợp" / "Xác suất") -> xổ danh sách Chương hoặc Bài nhỏ
+    // 2) Bấm tiêu đề chuyên đề -> xổ / thu danh sách mức độ
     const headerBtn = target.closest('.category-item__header');
     if (headerBtn) {
       const itemEl = headerBtn.closest('.category-item');
@@ -442,7 +384,7 @@ function bindHomeWizardEvents() {
   // Nút CTA "Bắt đầu làm bài ngay" ở cuối Màn hình 3
   const startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-start'));
   startBtn?.addEventListener('click', async () => {
-    const { subjectId, source, categoryId, chapterId, lessonId, lessonName, parts } = getState('selection');
+    const { subjectId, topicId, topicName, levelId, levelName, parts } = getState('selection');
     const subject = getSubjectById(subjectId);
     if (!subject) {
       showToast('Vui lòng chọn một môn học.', 'warning');
@@ -457,27 +399,18 @@ function bindHomeWizardEvents() {
 
     startBtn.disabled = true;
     try {
-      const questions = await loadQuestions(subjectId, source, {
-        parts,
-        categoryId,
-        chapterId,
-        lessonId,
-      });
+      const questions = await loadQuestions(subjectId, { parts, topicId, levelId });
       if (!questions.length) {
         showToast('Không có câu hỏi nào khớp với phần ôn bạn đã chọn.', 'warning');
         return;
       }
-      const displaySubjectName = lessonName
-        ? `${subject.name} · ${lessonName}`
-        : subject.name;
+      const displaySubjectName = [subject.name, topicName, levelName].filter(Boolean).join(' · ');
 
       await startQuiz({
         subjectId: subject.id,
         subjectName: displaySubjectName,
-        source,
-        categoryId,
-        chapterId,
-        lessonId,
+        topicId,
+        levelId,
         questions,
         isRetry: false,
       });
@@ -511,8 +444,8 @@ function syncSelectedPartsFromDOM() {
 }
 
 /**
- * Render danh sách 6 môn học ở Màn hình 1 của Wizard.
- * @param {Array<{id: string, name: string, icon: string, sources: string[]}>} subjects
+ * Render danh sách môn học ở Màn hình 1 của Wizard.
+ * @param {Array<{id: string, name: string, icon: string, total: number}>} subjects
  */
 function renderSubjectCards(subjects) {
   const wrap = document.getElementById('subject-list');
@@ -531,17 +464,7 @@ function renderSubjectCards(subjects) {
     card.dataset.subjectId = subj.id;
     iconEl.textContent = subj.icon;
     nameEl.textContent = subj.name;
-    if (metaEl) {
-      metaEl.textContent = subj.sources.length > 1 ? 'Đề trường · Đề ngoài' : 'Chỉ có Đề trường';
-    }
-
-    // Với các môn chỉ có 1 đề phẳng duy nhất (Hóa, Sinh, GDQP -> Đề trường), hiển thị ngay trạng thái Đã làm / Chưa làm trên thẻ môn
-    if (subj.sources.length === 1 && !requiresCategoryStep(subj.id, SOURCES.TRUONG)) {
-      const status = getAttemptStatus({ subjectId: subj.id, source: SOURCES.TRUONG });
-      const statusBadge = document.createElement('span');
-      applyStatusBadge(statusBadge, status);
-      card.appendChild(statusBadge);
-    }
+    if (metaEl) metaEl.textContent = `${subj.total.toLocaleString('vi-VN')} câu hỏi`;
 
     card.addEventListener('click', () => {
       handleSubjectPick(subj);
@@ -554,84 +477,50 @@ function renderSubjectCards(subjects) {
 }
 
 /**
- * Xử lý khi học sinh bấm chọn 1 môn ở Màn hình 1:
- * - Ngoại lệ 1 (Sinh, Hóa, GDQP): chỉ có "Đề trường" -> auto-skip Màn 2, nhảy thẳng tới Màn 3.
- * - Tiếng Anh: chỉ có "Đề trường" nhưng có nhiều bài/đề con -> auto-skip Màn 2, chuyển sang Màn 2b.
- * - Toán, Lý, Tin: có "Đề trường" và "Đề ngoài" -> chuyển sang Màn 2.
- * @param {{id: string, name: string, icon: string, sources: string[]}} subj
+ * Học sinh bấm chọn 1 môn ở Màn hình 1 -> sang Màn hình 2 (chuyên đề & mức độ).
+ * @param {{id: string, name: string, icon: string}} subj
  */
 function handleSubjectPick(subj) {
   document.querySelectorAll('.subject-card').forEach((el) => {
     el.classList.toggle('is-selected', /** @type {HTMLElement} */ (el).dataset.subjectId === subj.id);
   });
 
-  const hasMultipleSources = Array.isArray(subj.sources) && subj.sources.length > 1;
-  if (hasMultipleSources) {
-    patchState('selection', {
-      subjectId: subj.id,
-      categoryId: null,
-      categoryName: null,
-      chapterId: null,
-      chapterName: null,
-      lessonId: null,
-      lessonName: null,
-    });
-    goToWizardStep(2);
-  } else {
-    patchState('selection', {
-      subjectId: subj.id,
-      source: SOURCES.TRUONG,
-      categoryId: null,
-      categoryName: null,
-      chapterId: null,
-      chapterName: null,
-      lessonId: null,
-      lessonName: null,
-    });
-    if (requiresCategoryStep(subj.id, SOURCES.TRUONG)) {
-      goToWizardStep('2b');
-    } else {
-      goToWizardStep(3);
-    }
-  }
+  patchState('selection', {
+    subjectId: subj.id,
+    topicId: null,
+    topicName: null,
+    levelId: null,
+    levelName: null,
+  });
+  goToWizardStep(2);
 }
 
 /**
- * Chuyển đổi mượt mà giữa các màn hình con trong Wizard Trang chủ (`1`, `2`, `'2b'`, `3`).
- * @param {1|2|'2b'|3} step
+ * Chuyển đổi giữa các màn hình con trong Wizard Trang chủ (`1`, `2`, `3`).
+ * @param {1|2|3} step
  */
 export function goToWizardStep(step) {
   const selection = getState('selection');
   const subject = getSubjectById(selection.subjectId);
 
   // Nếu chưa chọn môn mà đòi vào bước sau -> đưa về bước 1
-  const targetStep = !subject && step !== 1 ? 1 : step;
+  const targetStep = Number(!subject && step !== 1 ? 1 : step) || 1;
   patchState('selection', { wizardStep: targetStep });
 
-  // Ẩn/hiện các khung wizard-pane (1, 2, 2b, 3)
-  const panes = [
-    { id: 'wizard-step-1', key: 1 },
-    { id: 'wizard-step-2', key: 2 },
-    { id: 'wizard-step-2b', key: '2b' },
-    { id: 'wizard-step-3', key: 3 },
-  ];
-  panes.forEach(({ id, key }) => {
-    const el = document.getElementById(id);
-    if (el) el.hidden = String(key) !== String(targetStep);
+  [1, 2, 3].forEach((key) => {
+    const el = document.getElementById(`wizard-step-${key}`);
+    if (el) el.hidden = key !== targetStep;
   });
 
-  // Cập nhật thanh chỉ báo tiến trình Wizard (Bước 2b vẫn sáng ở chỉ báo số 2)
-  const numericStep = targetStep === '2b' ? 2 : Number(targetStep);
+  // Cập nhật thanh chỉ báo tiến trình Wizard
   document.querySelectorAll('[data-step-indicator]').forEach((el) => {
     const s = Number(/** @type {HTMLElement} */ (el).dataset.stepIndicator);
-    el.classList.toggle('is-active', s === numericStep);
-    el.classList.toggle('is-done', s < numericStep);
+    el.classList.toggle('is-active', s === targetStep);
+    el.classList.toggle('is-done', s < targetStep);
   });
 
   if (targetStep === 2 && subject) {
-    populateStep2Sources(subject);
-  } else if (targetStep === '2b' && subject) {
-    populateStep2bCategories(subject);
+    populateStep2Topics(subject);
   } else if (targetStep === 3 && subject) {
     populateStep3Config(subject);
   }
@@ -640,183 +529,97 @@ export function goToWizardStep(step) {
 }
 
 /**
- * Cập nhật giao diện Màn hình 2 (Chọn nguồn đề: chỉ Đề trường / Đề ngoài).
- * @param {{id: string, name: string, icon: string, sources: string[]}} subject
+ * Màn hình 2: dựng danh sách Chuyên đề -> Mức độ từ catalog (không tải câu hỏi).
+ * @param {{id: string, name: string, icon: string, total: number}} subject
  */
-async function populateStep2Sources(subject) {
+async function populateStep2Topics(subject) {
   const badgeEl = document.getElementById('step2-subject-badge');
   if (badgeEl) badgeEl.textContent = `${subject.icon} ${subject.name}`;
 
-  document.querySelectorAll('[data-source-btn]').forEach((btn) => {
-    const src = /** @type {HTMLElement} */ (btn).dataset.sourceBtn;
-    /** @type {HTMLElement} */ (btn).hidden = !subject.sources.includes(src);
-  });
-
-  // Cập nhật nhãn trạng thái Đã làm / Chưa làm cho Đề trường và Đề ngoài
-  const truongStatusEl = document.getElementById('source-status-truong');
-  const ngoaiStatusEl = document.getElementById('source-status-ngoai');
-  if (truongStatusEl) {
-    applyStatusBadge(truongStatusEl, getAttemptStatus({ subjectId: subject.id, source: SOURCES.TRUONG }));
-    truongStatusEl.hidden = false;
-  }
-  if (ngoaiStatusEl) {
-    if (requiresCategoryStep(subject.id, SOURCES.NGOAI)) {
-      // Toán & Tin học Đề ngoài có nhiều bài/trường bên trong -> hiển thị trạng thái chi tiết ở Màn 2b
-      ngoaiStatusEl.hidden = true;
-    } else {
-      applyStatusBadge(ngoaiStatusEl, getAttemptStatus({ subjectId: subject.id, source: SOURCES.NGOAI }));
-      ngoaiStatusEl.hidden = false;
-    }
-  }
-
-  const truongInfo = document.getElementById('source-count-truong');
-  const ngoaiInfo = document.getElementById('source-count-ngoai');
-
-  const [cTruong, cNgoai] = await Promise.all([
-    countQuestions(subject.id, SOURCES.TRUONG),
-    subject.sources.includes(SOURCES.NGOAI)
-      ? countQuestions(subject.id, SOURCES.NGOAI)
-      : Promise.resolve(null),
-  ]);
-
-  if (truongInfo) {
-    truongInfo.textContent = cTruong !== null
-      ? `Đề cương chính khóa · Hiện có ${cTruong} câu`
-      : 'Đề cương & ngân hàng câu hỏi chính khóa';
-  }
-  if (ngoaiInfo) {
-    if (subject.id === 'toan') {
-      ngoaiInfo.textContent = cNgoai !== null
-        ? `Chuyên đề Tổng hợp & Xác suất · Hiện có ${cNgoai} câu`
-        : 'Chuyên đề Tổng hợp & Xác suất (Chọn bài nhỏ)';
-    } else if (subject.id === 'tinhoc') {
-      ngoaiInfo.textContent = cNgoai !== null
-        ? `Phân loại theo từng trường THPT · Hiện có ${cNgoai} câu`
-        : 'Đề thi thử phân loại theo từng trường THPT';
-    } else {
-      ngoaiInfo.textContent = cNgoai !== null
-        ? (cNgoai > 0 ? `Đề mở rộng · Hiện có ${cNgoai} câu` : 'Đề mở rộng · Chưa có câu hỏi (0 câu)')
-        : 'Đề sưu tầm & luyện tập mở rộng';
-    }
-  }
+  const topics = await loadTopics(subject.id);
+  renderTopicAccordion(subject, topics);
 }
 
 /**
- * Cập nhật giao diện Màn hình trung gian 2b (Toán / Tin học > Đề ngoài: Chuyên đề / Trường -> Chương -> Bài nhỏ).
- * Luôn hiển thị ngay lập tức bộ khung mặc định trước, sau đó mới cập nhật dữ liệu thực tế từ JSON.
- * @param {{id: string, name: string, icon: string, sources: string[]}} subject
+ * Nút chọn phạm vi (`.lesson-btn`): 1 mức độ của chuyên đề, hoặc "Tất cả" kèm nhãn Đã làm / Chưa làm.
+ * @param {{id: string, name: string}} subject
+ * @param {{id: string|null, name: string}} topic   id = null -> toàn môn
+ * @param {{id: string|null, name: string, count: number}} level   id = null -> mọi mức độ
  */
-async function populateStep2bCategories(subject) {
-  const source = getState('selection').source || SOURCES.NGOAI;
-  const badgeEl = document.getElementById('step2b-subject-badge');
-  if (badgeEl) badgeEl.textContent = `${subject.icon} ${subject.name}`;
-
-  const srcBadgeEl = document.getElementById('step2b-source-badge');
-  if (srcBadgeEl) srcBadgeEl.textContent = SOURCE_LABELS[source] || 'Đề ngoài';
-
-  const backBtn = document.getElementById('btn-back-step-2b');
-  if (backBtn) {
-    const hasMultipleSources = Array.isArray(subject.sources) && subject.sources.length > 1;
-    backBtn.textContent = hasMultipleSources ? '← Quay lại chọn nguồn đề' : '← Quay lại chọn môn';
-  }
-
-  const fallbackCats = subject.id === 'tinhoc'
-    ? DEFAULT_TINHOC_NGOAI_CATEGORIES
-    : subject.id === 'vatly'
-      ? DEFAULT_VATLY_NGOAI_CATEGORIES
-      : subject.id === 'tienganh'
-        ? DEFAULT_TIENGANH_TRUONG_CATEGORIES
-        : DEFAULT_TOAN_NGOAI_CATEGORIES;
-
-  // 1) Hiển thị ngay lập tức bộ khung mặc định để UI không bao giờ bị trống/ẩn
-  renderCategoryAccordionList(fallbackCats);
-
-  // 2) Tải dữ liệu lồng nhau từ JSON và cập nhật số lượng câu của từng bài/trường
-  const categories = await loadNestedCategories(subject.id, source);
-  if (categories && categories.length > 0) {
-    renderCategoryAccordionList(categories);
-  }
-}
-
-/**
- * Tạo nút Bài nhỏ / Đề trường (`.lesson-btn`) kèm nhãn trạng thái Đã làm / Chưa làm.
- */
-function createLessonButton(cat, les, ch = null) {
-  const lesBtn = document.createElement('button');
-  lesBtn.type = 'button';
-  lesBtn.className = 'lesson-btn';
-  lesBtn.setAttribute('data-category-id', cat.id);
-  lesBtn.setAttribute('data-category-name', cat.name);
-  if (ch) {
-    lesBtn.setAttribute('data-chapter-id', ch.id);
-    lesBtn.setAttribute('data-chapter-name', ch.name);
-  }
-  lesBtn.setAttribute('data-lesson-id', les.id);
-  const fullLabel = ch
-    ? `${cat.name} · ${ch.name} · ${les.name}`
-    : `${cat.name} · ${les.name}`;
-  lesBtn.setAttribute('data-lesson-name', fullLabel);
+function createScopeButton(subject, topic, level) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'lesson-btn';
+  btn.setAttribute('data-topic-id', topic.id || '');
+  btn.setAttribute('data-topic-name', topic.id ? topic.name : '');
+  btn.setAttribute('data-level-id', level.id || '');
+  btn.setAttribute('data-level-name', level.id ? level.name : '');
 
   const nameSpan = document.createElement('span');
   nameSpan.className = 'lesson-btn__name';
-  nameSpan.textContent = les.name;
+  nameSpan.textContent = level.name;
 
   const metaSpan = document.createElement('span');
   metaSpan.className = 'lesson-btn__meta';
 
-  // Nhãn trạng thái làm bài (Chưa làm / Đã làm · Xđ với màu đỏ <5, xanh dương 5-8, xanh lá 8-10)
-  const currentSubjectId = getState('selection').subjectId || (cat.id === 'de_truong_thpt' ? 'tinhoc' : 'toan');
-  const currentSource = getState('selection').source || SOURCES.NGOAI;
-  const status = getAttemptStatus({
-    subjectId: currentSubjectId,
-    source: currentSource,
-    categoryId: cat.id,
-    chapterId: ch?.id || null,
-    lessonId: les.id,
-  });
+  // Nhãn trạng thái làm bài (đỏ < 5, xanh dương 5–8, xanh lá ≥ 8)
   const statusSpan = document.createElement('span');
-  applyStatusBadge(statusSpan, status);
+  applyStatusBadge(statusSpan, getAttemptStatus({
+    subjectId: subject.id,
+    topicId: topic.id,
+    levelId: level.id,
+  }));
 
-  const qCount = Array.isArray(les.questions) ? les.questions.length : 0;
   const badge = document.createElement('span');
   badge.className = 'badge badge--info';
-  badge.textContent = `${qCount} câu`;
+  badge.textContent = `${level.count} câu`;
 
   const arrow = document.createElement('span');
   arrow.className = 'muted';
   arrow.textContent = '›';
 
-  metaSpan.appendChild(statusSpan);
-  metaSpan.appendChild(badge);
-  metaSpan.appendChild(arrow);
-
-  lesBtn.appendChild(nameSpan);
-  lesBtn.appendChild(metaSpan);
-  return lesBtn;
+  metaSpan.append(statusSpan, badge, arrow);
+  btn.append(nameSpan, metaSpan);
+  return btn;
 }
 
 /**
- * Dựng danh sách các Chuyên đề (Tổng hợp -> các Chương -> các Bài nhỏ; Xác suất -> các Bài nhỏ) bên trong `#category-accordion-list`.
- * Chỉ hiển thị các Chương đã có bài học (theo yêu cầu người dùng).
- * @param {Array<{id: string, name: string, icon?: string, description?: string, chapters?: Array<{id: string, name: string, lessons?: Array<{id: string, name: string, questions?: any[]}>}>, lessons?: Array<{id: string, name: string, questions?: any[]}>}>} categories
+ * Dựng accordion Chuyên đề -> nút Mức độ bên trong `#category-accordion-list`.
+ * @param {{id: string, name: string}} subject
+ * @param {Array<import('./services/data.service.js').TopicInfo>} topics
  */
-function renderCategoryAccordionList(categories) {
+function renderTopicAccordion(subject, topics) {
   const listEl = document.getElementById('category-accordion-list');
   if (!listEl) return;
 
-  const safeCategories = Array.isArray(categories) && categories.length > 0
-    ? categories
-    : DEFAULT_TOAN_NGOAI_CATEGORIES;
-
   listEl.innerHTML = '';
+  if (!topics.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted small';
+    empty.textContent = 'Môn này chưa có câu hỏi.';
+    listEl.appendChild(empty);
+    return;
+  }
+
   const frag = document.createDocumentFragment();
 
-  safeCategories.forEach((cat, idx) => {
-    const item = document.createElement('div');
-    // Mở sẵn danh mục đầu tiên để học sinh thấy ngay các Chương / Bài bên trong
+  // Lối tắt: ôn toàn môn (trộn mọi chuyên đề & mức độ)
+  const allTotal = topics.reduce((sum, t) => sum + t.total, 0);
+  const allWrap = document.createElement('div');
+  allWrap.className = 'category-item__lessons';
+  allWrap.style.marginBottom = '10px';
+  allWrap.appendChild(createScopeButton(
+    subject,
+    { id: null, name: '' },
+    { id: null, name: 'Ôn toàn môn · trộn mọi chuyên đề', count: allTotal }
+  ));
+  frag.appendChild(allWrap);
+
+  topics.forEach((topic, idx) => {
     const isOpen = idx === 0;
+    const item = document.createElement('div');
     item.className = `category-item${isOpen ? ' is-open' : ''}`;
-    item.dataset.categoryId = cat.id;
+    item.dataset.topicId = topic.id;
 
     const headerBtn = document.createElement('button');
     headerBtn.type = 'button';
@@ -826,114 +629,33 @@ function renderCategoryAccordionList(categories) {
     const iconSpan = document.createElement('span');
     iconSpan.className = 'category-item__icon';
     iconSpan.setAttribute('aria-hidden', 'true');
-    iconSpan.textContent = cat.icon || (cat.id === 'xacsuat' ? '🎲' : '📚');
+    iconSpan.textContent = topic.icon;
 
     const infoSpan = document.createElement('span');
     infoSpan.className = 'category-item__info';
-
     const titleStrong = document.createElement('strong');
     titleStrong.className = 'category-item__title';
-    titleStrong.textContent = cat.name;
-
+    titleStrong.textContent = topic.name;
     const descSmall = document.createElement('small');
     descSmall.className = 'category-item__desc muted';
-
-    const validChapters = Array.isArray(cat.chapters)
-      ? cat.chapters.filter((ch) => Array.isArray(ch.lessons) && ch.lessons.length > 0)
-      : [];
-
-    if (validChapters.length > 0) {
-      const totalLes = validChapters.reduce((sum, ch) => sum + ch.lessons.length, 0);
-      descSmall.textContent = cat.description
-        ? `${cat.description} (${validChapters.length} chương · ${totalLes} bài)`
-        : `Gồm ${validChapters.length} chương · ${totalLes} bài luyện tập`;
-    } else {
-      const lessonCount = Array.isArray(cat.lessons) ? cat.lessons.length : 0;
-      descSmall.textContent = cat.description
-        ? `${cat.description} (${lessonCount} bài)`
-        : `Gồm ${lessonCount} bài luyện tập`;
-    }
-
-    infoSpan.appendChild(titleStrong);
-    infoSpan.appendChild(descSmall);
+    descSmall.textContent = `${topic.total} câu hỏi${topic.desc ? ` · ${topic.desc}` : ''}`;
+    infoSpan.append(titleStrong, descSmall);
 
     const chevronSpan = document.createElement('span');
     chevronSpan.className = 'category-item__chevron';
     chevronSpan.setAttribute('aria-hidden', 'true');
     chevronSpan.textContent = '▾';
 
-    headerBtn.appendChild(iconSpan);
-    headerBtn.appendChild(infoSpan);
-    headerBtn.appendChild(chevronSpan);
+    headerBtn.append(iconSpan, infoSpan, chevronSpan);
 
-    const lessonsWrap = document.createElement('div');
-    lessonsWrap.className = 'category-item__lessons';
+    const levelsWrap = document.createElement('div');
+    levelsWrap.className = 'category-item__lessons';
+    levelsWrap.appendChild(createScopeButton(subject, topic, { id: null, name: 'Tất cả mức độ', count: topic.total }));
+    topic.levels.forEach((lv) => {
+      levelsWrap.appendChild(createScopeButton(subject, topic, lv));
+    });
 
-    if (validChapters.length > 0) {
-      validChapters.forEach((ch, chIdx) => {
-        const chItem = document.createElement('div');
-        const chOpen = chIdx === 0;
-        chItem.className = `chapter-item${chOpen ? ' is-open' : ''}`;
-        chItem.dataset.chapterId = ch.id;
-
-        const chHeader = document.createElement('button');
-        chHeader.type = 'button';
-        chHeader.className = 'chapter-item__header';
-        chHeader.setAttribute('aria-expanded', chOpen ? 'true' : 'false');
-
-        const chIcon = document.createElement('span');
-        chIcon.className = 'chapter-item__icon';
-        chIcon.setAttribute('aria-hidden', 'true');
-        chIcon.textContent = '📖';
-
-        const chInfo = document.createElement('span');
-        chInfo.className = 'chapter-item__info';
-
-        const chTitle = document.createElement('strong');
-        chTitle.className = 'chapter-item__title';
-        chTitle.textContent = ch.name;
-
-        const chDesc = document.createElement('small');
-        chDesc.className = 'chapter-item__desc muted';
-        const chLessonCount = ch.lessons.length;
-        const chQuestionCount = ch.lessons.reduce(
-          (sum, l) => sum + (Array.isArray(l.questions) ? l.questions.length : 0),
-          0
-        );
-        chDesc.textContent = `${chLessonCount} bài · ${chQuestionCount} câu hỏi`;
-
-        chInfo.appendChild(chTitle);
-        chInfo.appendChild(chDesc);
-
-        const chChevron = document.createElement('span');
-        chChevron.className = 'chapter-item__chevron';
-        chChevron.setAttribute('aria-hidden', 'true');
-        chChevron.textContent = '▾';
-
-        chHeader.appendChild(chIcon);
-        chHeader.appendChild(chInfo);
-        chHeader.appendChild(chChevron);
-
-        const chLessonsWrap = document.createElement('div');
-        chLessonsWrap.className = 'chapter-item__lessons';
-
-        ch.lessons.forEach((les) => {
-          chLessonsWrap.appendChild(createLessonButton(cat, les, ch));
-        });
-
-        chItem.appendChild(chHeader);
-        chItem.appendChild(chLessonsWrap);
-        lessonsWrap.appendChild(chItem);
-      });
-    } else {
-      const lessons = Array.isArray(cat.lessons) ? cat.lessons : [];
-      lessons.forEach((les) => {
-        lessonsWrap.appendChild(createLessonButton(cat, les, null));
-      });
-    }
-
-    item.appendChild(headerBtn);
-    item.appendChild(lessonsWrap);
+    item.append(headerBtn, levelsWrap);
     frag.appendChild(item);
   });
 
@@ -942,48 +664,27 @@ function renderCategoryAccordionList(categories) {
 
 /**
  * Cập nhật giao diện Màn hình 3 (Chọn phần ôn + Tùy chỉnh + Nút Bắt đầu làm bài).
- * @param {{id: string, name: string, icon: string, sources: string[]}} subject
+ * @param {{id: string, name: string, icon: string, total: number}} subject
  */
 async function populateStep3Config(subject) {
-  const { source, categoryId, chapterId, lessonId, lessonName } = getState('selection');
+  const { topicId, topicName, levelId, levelName } = getState('selection');
   const subjBadge = document.getElementById('step3-subject-badge');
-  const srcBadge = document.getElementById('step3-source-badge');
-  const lesBadge = document.getElementById('step3-lesson-badge');
+  const scopeBadge = document.getElementById('step3-scope-badge');
   const statusBadge = document.getElementById('step3-status-badge');
   const backBtn = document.getElementById('btn-back-step-3');
 
   if (subjBadge) subjBadge.textContent = `${subject.icon} ${subject.name}`;
-  if (srcBadge) srcBadge.textContent = SOURCE_LABELS[source] || 'Đề trường';
-
-  if (lesBadge) {
-    if (lessonName) {
-      lesBadge.textContent = lessonName;
-      lesBadge.hidden = false;
-    } else {
-      lesBadge.hidden = true;
-    }
+  if (scopeBadge) {
+    scopeBadge.textContent = [topicName || 'Toàn môn', levelName].filter(Boolean).join(' · ');
+    scopeBadge.hidden = false;
   }
 
   if (statusBadge) {
-    const status = getAttemptStatus({
-      subjectId: subject.id,
-      source,
-      categoryId,
-      chapterId,
-      lessonId,
-    });
+    const status = getAttemptStatus({ subjectId: subject.id, topicId, levelId });
     applyStatusBadge(statusBadge, status);
   }
 
-  if (backBtn) {
-    if (requiresCategoryStep(subject.id, source)) {
-      backBtn.textContent = '← Quay lại chọn bài';
-    } else if (subject.sources.length > 1) {
-      backBtn.textContent = '← Quay lại chọn nguồn đề';
-    } else {
-      backBtn.textContent = '← Quay lại chọn môn';
-    }
-  }
+  if (backBtn) backBtn.textContent = '← Quay lại chọn chuyên đề';
 
   // Mặc định thu gọn khung Tùy chỉnh làm bài để tiết kiệm diện tích
   const settingsBody = document.getElementById('step3-settings-body');
@@ -1005,7 +706,7 @@ async function populateStep3Config(subject) {
 async function updateStep3BreakdownAndPreview() {
   const infoEl = document.getElementById('question-count-info');
   const startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-start'));
-  const { subjectId, source, categoryId, chapterId, lessonId, lessonName, parts } = getState('selection');
+  const { subjectId, topicId, topicName, levelId, levelName, parts } = getState('selection');
   const subject = getSubjectById(subjectId);
 
   if (!subject) {
@@ -1014,8 +715,8 @@ async function updateStep3BreakdownAndPreview() {
     return;
   }
 
-  const breakdown = await getQuestionBreakdown(subjectId, source, { categoryId, chapterId, lessonId });
-  const srcLabel = lessonName || SOURCE_LABELS[source] || 'Đề trường';
+  const breakdown = await getQuestionBreakdown(subjectId, { topicId, levelId });
+  const srcLabel = [topicName || 'Toàn môn', levelName].filter(Boolean).join(' · ');
 
   if (!breakdown) {
     if (infoEl) infoEl.textContent = `Không đọc được dữ liệu ${subject.name} (${srcLabel}).`;
@@ -1031,7 +732,7 @@ async function updateStep3BreakdownAndPreview() {
 
   if (breakdown.total === 0) {
     if (infoEl) {
-      infoEl.textContent = `${subject.name} · ${srcLabel}: Nguồn đề này hiện chưa có câu hỏi nào (0 câu). Bạn có thể quay lại chọn nguồn đề khác.`;
+      infoEl.textContent = `${subject.name} · ${srcLabel}: Phạm vi này hiện chưa có câu hỏi nào (0 câu). Bạn có thể quay lại chọn chuyên đề khác.`;
     }
     if (startBtn) startBtn.disabled = true;
     return;
@@ -1081,8 +782,7 @@ async function refreshHomeHistory() {
     const dateEl = li.querySelector('.history-item__date');
     const scoreEl = li.querySelector('.history-item__score');
 
-    const srcLabel = SOURCE_LABELS[rec.source] || '';
-    subjEl.textContent = `${rec.subjectName || rec.subjectId}${srcLabel ? ` · ${srcLabel}` : ''}`;
+    subjEl.textContent = rec.subjectName || rec.subjectId;
     dateEl.textContent = formatDateTime(rec.createdAt);
     scoreEl.textContent = `${rec.score} đ (${rec.correct}/${rec.total})`;
 

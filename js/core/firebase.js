@@ -21,6 +21,7 @@ import {
   getDoc,
   setDoc,
   addDoc,
+  updateDoc,
   deleteDoc,
   collection,
   query,
@@ -31,6 +32,9 @@ import {
   writeBatch,
   serverTimestamp,
   Timestamp,
+  increment,
+  arrayUnion,
+  arrayRemove,
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 
 /* ---------- Cấu hình dự án ---------- */
@@ -51,8 +55,17 @@ export const ADMIN_EMAIL = 'thkcnpt@gmail.com';
 /** Tên các collection — tránh gõ sai chuỗi ở nhiều nơi. */
 export const COLLECTIONS = Object.freeze({
   USERS: 'users',
-  HISTORY: 'history',        // sub-collection: users/{uid}/history/{id}
+  HISTORY: 'history',               // sub-collection: users/{uid}/history/{id}
   LOGIN_LOGS: 'login_logs',
+  CLASSES: 'classes',               // classes/{classId}
+  MEMBERS: 'members',               // sub-collection: classes/{classId}/members/{studentUid}
+  ASSIGNMENTS: 'assignments',       // assignments/{examId}
+  SUBMISSIONS: 'submissions',       // sub-collection: assignments/{examId}/submissions/{studentUid}
+  SYSTEM_META: 'system_meta',       // system_meta/catalog_manifest — 1-read Delta-Sync manifest
+  PACKS_OVERLAY: 'question_packs_overlay', // question_packs_overlay/{packId} — Hot-Overlay packs
+  TEACHER_EXAMS: 'teacher_exams',   // teacher_exams/{examId} — Đề riêng giáo viên nguyên khối
+  CANDIDATE_QUESTIONS: 'candidate_questions', // candidate_questions/{qId} — Kho ứng viên chờ kiểm định
+  QUESTION_REPORTS: 'question_reports', // question_reports/{reportId} — Báo lỗi câu hỏi / nhãn
 });
 
 /* ---------- Khởi tạo ---------- */
@@ -87,6 +100,7 @@ export {
   getDoc,
   setDoc,
   addDoc,
+  updateDoc,
   deleteDoc,
   collection,
   query,
@@ -97,4 +111,7 @@ export {
   writeBatch,
   serverTimestamp,
   Timestamp,
+  increment,
+  arrayUnion,
+  arrayRemove,
 };

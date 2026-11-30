@@ -1,0 +1,1308 @@
+/* ==========================================================================
+   js/services/knowledge-graph.service.js — Longitudinal Cognitive Diagnosis Engine
+   Thiết kế theo 4 nguyên tắc cốt lõi + 4 bản vá kỹ thuật chuẩn Đo lường ĐGNL:
+   1. Hạ tầng tối giản (Quy mô Lớp/Trường):
+      - 1 Google Gemini Free API Key duy nhất + Simple Retry (đợi 3-6s nếu chạm 15 RPM).
+      - 100% Lazy Loading: Lúc nộp bài chỉ tính IRT 3PL + EMA + Watchlist cục bộ (0 gọi API).
+      - Tách rõ Cache: `/explain-question` dùng chung Cloudflare KV (`explain:qKey:wrongOpt`),
+        còn `/analyze-progress` lưu riêng theo `attemptId` trong hồ sơ của từng học sinh.
+   2. Hồ sơ Xuyên suốt (`Longitudinal StudentProfile`) & IRT 3PL Tham số cố định:
+      - Không tự hiệu chuẩn đám đông, không trừ tay 80% gây phạt kép.
+      - Gán sẵn (a_i, b_i, c_i) chuẩn: MCQ (c_i = 0.25), Từng mệnh đề Đúng/Sai a,b,c,d (c_i = 0.45),
+        Trả lời ngắn (c_i = 0.00).
+      - Time-Decay an toàn: CHỈ suy giảm theta về 0 khi `theta > 0`; nếu `theta <= 0` thì giữ nguyên
+        `theta` (tránh học sinh mất gốc bỏ lâu lại được tăng điểm), chỉ giảm `retentionFactor`.
+      - Luôn clamp `theta` trong `[-3.0, +3.0]` và chặn `P_i >= 1e-6` tránh lỗi chia 0 khi `c_i = 0`.
+   3. Sổ theo dõi nhận thức (`Cognitive Watchlist`) nối giữa các bài thi:
+      - Lưu `CARELESS_SLIP`, `LUCKY_GUESS` và lỗ hổng tiên quyết lớp 10–11 (`PREREQ_GAP`).
+      - Tự động đối chiếu ở bài sau: ghi nhận Tiến bộ (`RESOLVED`) hoặc Cảnh báo lặp lại (`ESCALATED`).
+   4. Payload Gemini Tối ưu (`previous_summary` + `current_test_diff`):
+      - Nếu `testsCompletedBefore === 0` -> gắn `isFirstTest: true` để nhận xét nền tảng ban đầu.
+      - Trần thời gian mỗi câu `MAX_QUESTION_TIME_SEC = 300` (5 phút) để tránh treo tab làm lệch `pacing`.
+   Dev by Thkc
+   ========================================================================== */
+
+import { auth } from '../core/firebase.js';
+import { getState } from '../core/state.js';
+import { isOnline } from './offline.service.js';
+
+const NEURAL_WEIGHTS_URL = 'data/ai-neural-weights.json';
+const USER_WEIGHTS_PREFIX = 'thkc_mlp_weights_';
+const PROXY_URL_STORAGE = 'thkc_ai_proxy_url';
+const GEMINI_KEY_STORAGE = 'thkc_gemini_api_key';
+const ATTEMPT_REPORT_CACHE_PREFIX = 'thkc_attempt_ai_report_';
+const LOCAL_EXPLAIN_CACHE_PREFIX = 'thkc_explain_cache_';
+
+/** Trần thời gian tối đa tính cho 1 câu hỏi (300 giây = 5 phút) để chống mở tab bỏ đó làm lệch Pacing */
+export const MAX_QUESTION_TIME_SEC = 300;
+
+/** Hệ số suy giảm trí nhớ mỗi ngày không ôn tập (lambda = 0.015 / ngày) */
+const DECAY_LAMBDA_PER_DAY = 0.015;
+
+/* --------------------------------------------------------------------------
+   1. BẢNG THAM SỐ IRT 3PL CỐ ĐỊNH CHUẨN (a_i, b_i, c_i)
+   -------------------------------------------------------------------------- */
+
+/**
+ * Tham số IRT 3PL cố định theo định dạng câu hỏi & mức độ nhận thức:
+ * - MCQ (4 lựa chọn): c = 0.25
+ * - Từng mệnh đề Đúng/Sai riêng lẻ (a, b, c, d): c = 0.45 (chống cộng quá nhiều điểm khi đoán bừa 1 ý)
+ * - Trả lời ngắn (Điền số / từ khóa): c = 0.00 (không thể khoanh lụi)
+ */
+export const FIXED_IRT_3PL_PARAMS = Object.freeze({
+  mcq: {
+    NB:  { a: 1.0, b: -1.2, c: 0.25, expectedSec: 30 },
+    TH:  { a: 1.2, b: -0.3, c: 0.25, expectedSec: 50 },
+    VD:  { a: 1.5, b:  0.8, c: 0.25, expectedSec: 90 },
+    VDC: { a: 1.8, b:  1.8, c: 0.25, expectedSec: 150 },
+  },
+  truefalse_statement: {
+    a: { level: 'NB',  a: 1.1, b: -1.0, c: 0.45, expectedSec: 25 },
+    b: { level: 'TH',  a: 1.3, b: -0.2, c: 0.45, expectedSec: 35 },
+    c: { level: 'VD',  a: 1.5, b:  0.7, c: 0.45, expectedSec: 55 },
+    d: { level: 'VDC', a: 1.7, b:  1.6, c: 0.45, expectedSec: 80 },
+  },
+  short: {
+    NB:  { a: 1.3, b: -0.5, c: 0.00, expectedSec: 45 },
+    TH:  { a: 1.4, b:  0.2, c: 0.00, expectedSec: 70 },
+    VD:  { a: 1.6, b:  1.0, c: 0.00, expectedSec: 120 },
+    VDC: { a: 2.0, b:  2.0, c: 0.00, expectedSec: 180 },
+  },
+});
+
+/* --------------------------------------------------------------------------
+   2. ĐỒ THỊ TRI THỨC ĐA TẦNG TOÀN DIỆN LỚP 10-11-12 & KIẾN THỨC TIÊN QUYẾT
+   -------------------------------------------------------------------------- */
+
+export const KNOWLEDGE_GRAPH = Object.freeze({
+  toan: {
+    id: 'toan',
+    name: 'Toán học THPT & Đánh giá Năng lực (Lớp 10 – 11 – 12)',
+    domains: [
+      {
+        id: 'toan_daiso',
+        name: '1. Đại Số, Phương Trình, Chuỗi Số & Tài Chính (10–11–12)',
+        icon: '🔢',
+        chapters: [
+          {
+            id: 'ds_nentang_10_11',
+            name: 'Đại số nền tảng, Lượng giác & Mũ - Logarit (10–11)',
+            topics: [
+              {
+                id: 'hs_bac123',
+                name: 'Mô hình hàm bậc nhất, bậc hai, bậc ba & phân thức',
+                lessonIds: ['bai_01', 'bai_02', 'bai_03'],
+                featureIdx: 0,
+                prereqId: 'alg_10_quadratic',
+                prereqName: 'Tam thức bậc hai, Định lý Vi-ét & Dấu nhị thức (Lớp 10)',
+              },
+              {
+                id: 'hs_luonggiac_mu',
+                name: 'Hàm số & Phương trình Lượng giác, Mũ và Logarit',
+                lessonIds: ['bai_04', 'bai_05'],
+                featureIdx: 0,
+                prereqId: 'alg_11_trig_log',
+                prereqName: 'Công thức biến đổi lượng giác & Phép tính lũy thừa - logarit (Lớp 11)',
+              },
+            ],
+          },
+          {
+            id: 'taichinh_dothi',
+            name: 'Quy hoạch tuyến tính, Dãy số & Toán tài chính',
+            topics: [
+              {
+                id: 'tc_quyhoach_he',
+                name: 'Hệ phương trình, Hệ bất phương trình & Quy hoạch tuyến tính',
+                lessonIds: ['bai_01', 'bai_02'],
+                featureIdx: 4,
+                prereqId: 'alg_10_linear_sys',
+                prereqName: 'Biểu diễn miền nghiệm bất phương trình bậc nhất hai ẩn (Lớp 10)',
+              },
+              {
+                id: 'tc_dothi_dayso',
+                name: 'Cấp số cộng, Cấp số nhân, Giới hạn & Toán tài chính lãi suất',
+                lessonIds: ['bai_04', 'bai_05'],
+                featureIdx: 4,
+                prereqId: 'alg_11_sequence',
+                prereqName: 'Số hạng tổng quát & Tổng n số hạng đầu của CSC - CSN (Lớp 11)',
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'toan_giaitich',
+        name: '2. Giải Tích Hàm Số & Vi Tích Phân (11–12)',
+        icon: '📈',
+        chapters: [
+          {
+            id: 'ham_so',
+            name: 'Ứng dụng Đạo hàm & Khảo sát Đồ thị Hàm số',
+            topics: [
+              {
+                id: 'hs_cohoc_tonghop',
+                name: 'Ý nghĩa cơ học của Đạo hàm v(t), a(t) & Cực trị thực tế',
+                lessonIds: ['bai_07', 'bai_08'],
+                featureIdx: 0,
+                prereqId: 'calc_11_derivative',
+                prereqName: 'Quy tắc tính đạo hàm hàm hợp & Tiếp tuyến đồ thị (Lớp 11)',
+              },
+            ],
+          },
+          {
+            id: 'tich_phan',
+            name: 'Nguyên hàm, Tích phân & Ứng dụng Thực tiễn',
+            topics: [
+              {
+                id: 'tp_chuyendong',
+                name: 'Tích phân chuyển động, Tốc độ biến thiên & Vi phân thực tế',
+                lessonIds: ['bai_01', 'bai_02', 'bai_03', 'bai_04'],
+                featureIdx: 1,
+                prereqId: 'calc_11_kinematics',
+                prereqName: 'Liên hệ đạo hàm - nguyên hàm giữa Quãng đường s(t), Vận tốc v(t), Gia tốc a(t)',
+              },
+              {
+                id: 'tp_dientich',
+                name: 'Tích phân Diện tích hình thang cong & Đồ thị cắt nhau',
+                lessonIds: ['bai_05', 'bai_06', 'bai_10'],
+                featureIdx: 2,
+                prereqId: 'calc_12_abs_integral',
+                prereqName: 'Phương trình hoành độ giao điểm & Khử dấu giá trị tuyệt đối |f(x) - g(x)|',
+              },
+              {
+                id: 'tp_thetich',
+                name: 'Tích phân Thể tích khối tròn xoay & Thiết diện vật thể 3D',
+                lessonIds: ['bai_07', 'bai_08', 'bai_09'],
+                featureIdx: 3,
+                prereqId: 'geom_11_cross_section',
+                prereqName: 'Công thức diện tích thiết diện S(x) & Phép quay quanh trục Ox',
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'toan_hinh',
+        name: '3. Hình Học Phẳng (Conic), Không Gian & Tọa Độ Oxyz (10–11–12)',
+        icon: '🧊',
+        chapters: [
+          {
+            id: 'hinh_conic_10',
+            name: 'Đường Conic & Hệ thức lượng phẳng (10–12)',
+            topics: [
+              {
+                id: 'hkg_conic',
+                name: 'Mô hình Đường tròn, Elip, Hypebol & Parabol thực tế',
+                lessonIds: ['bai_06'],
+                featureIdx: 6,
+                prereqId: 'geom_10_conic',
+                prereqName: 'Phương trình chính tắc và tiêu cự của Elip, Hypebol, Parabol (Lớp 10)',
+              },
+            ],
+          },
+          {
+            id: 'hinh_khong_gian',
+            name: 'Hình học không gian thuần túy (11–12)',
+            topics: [
+              {
+                id: 'hkg_goc_kc',
+                name: 'Góc đường - mặt, Góc nhị diện & Khoảng cách chéo nhau',
+                lessonIds: ['bai_01', 'bai_02', 'bai_03', 'bai_04'],
+                featureIdx: 6,
+                prereqId: 'geom_11_perpendicular',
+                prereqName: 'Chứng minh đường vuông góc mặt, Định lý 3 đường vuông góc & Hệ thức lượng tam giác vuông (Lớp 10–11)',
+              },
+              {
+                id: 'hkg_thetich',
+                name: 'Thể tích khối đa diện (Chóp, Lăng trụ) & Khối Nón - Trụ - Cầu',
+                lessonIds: ['bai_05', 'bai_06'],
+                featureIdx: 6,
+                prereqId: 'geom_11_altitude',
+                prereqName: 'Xác định chân đường cao hình chóp & Tâm mặt cầu ngoại tiếp (Lớp 11)',
+              },
+            ],
+          },
+          {
+            id: 'oxyz',
+            name: 'Phương pháp tọa độ trong không gian Oxyz (12)',
+            topics: [
+              {
+                id: 'oxyz_vecto',
+                name: 'Vectơ trong không gian, Tích vô hướng - có hướng & Ứng dụng',
+                lessonIds: ['bai_01', 'bai_02', 'bai_03'],
+                featureIdx: 5,
+                prereqId: 'geom_10_vector',
+                prereqName: 'Các phép toán vectơ, Quy tắc hình hộp & Tích vô hướng (Lớp 10)',
+              },
+              {
+                id: 'oxyz_pt',
+                name: 'Phương trình Mặt cầu, Mặt phẳng & Đường thẳng trong Oxyz',
+                lessonIds: ['bai_04', 'bai_05', 'bai_06', 'bai_07'],
+                featureIdx: 5,
+                prereqId: 'geom_12_normal_vec',
+                prereqName: 'Xác định cặp vectơ chỉ phương và tích có hướng tìm vectơ pháp tuyến',
+              },
+              {
+                id: 'oxyz_cuctri',
+                name: 'Bài toán Cực trị hình học không gian Oxyz (VDC)',
+                lessonIds: ['bai_08', 'bai_09', 'bai_10'],
+                featureIdx: 5,
+                prereqId: 'alg_10_inequality',
+                prereqName: 'Bất đẳng thức tam giác, Bất đẳng thức Cauchy/Bunyakovsky & Hình chiếu điểm',
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'toan_thongke',
+        name: '4. Thống Kê Số Liệu, Tổ Hợp & Xác Suất (10–11–12 & ĐGNL)',
+        icon: '🎲',
+        chapters: [
+          {
+            id: 'to_hop_dem',
+            name: 'Đại số Tổ hợp, Quy tắc đếm & Chia kẹo Euler (10–11–12)',
+            topics: [
+              {
+                id: 'xs_dem_tuduy',
+                name: 'Quy tắc đếm tư duy, Xếp chỗ & Hoán vị vòng tròn',
+                lessonIds: ['bai_01', 'bai_02', 'bai_03', 'bai_04', 'bai_05'],
+                featureIdx: 7,
+                prereqId: 'prob_10_combinatorics',
+                prereqName: 'Phân biệt Quy tắc cộng - nhân, Hoán vị P_n, Chỉnh hợp A_n^k và Tổ hợp C_n^k (Lớp 10)',
+              },
+              {
+                id: 'xs_euler_bernoulli',
+                name: 'Bài toán Chia kẹo Euler & Công thức lặp Bernoulli',
+                lessonIds: ['bai_06'],
+                featureIdx: 7,
+                prereqId: 'prob_10_binomial',
+                prereqName: 'Nhị thức Newton & Nguyên lý bù trừ trong bài toán đếm (Lớp 10)',
+              },
+            ],
+          },
+          {
+            id: 'xac_suat_bayes',
+            name: 'Xác suất cổ điển, Xác suất có điều kiện & Bayes (11–12)',
+            topics: [
+              {
+                id: 'xs_trochoi_congnhan',
+                name: 'Biến cố hợp - giao, Quy tắc cộng - nhân & Xác suất trò chơi',
+                lessonIds: ['bai_03', 'bai_04', 'bai_05'],
+                featureIdx: 8,
+                prereqId: 'prob_11_independent',
+                prereqName: 'Biến cố xung khắc, Biến cố độc lập & Biến cố đối (Lớp 11)',
+              },
+              {
+                id: 'xs_bayes',
+                name: 'Xác suất có điều kiện, Sơ đồ cây & Công thức Bayes thực tế',
+                lessonIds: ['bai_07', 'bai_08'],
+                featureIdx: 8,
+                prereqId: 'prob_12_total_prob',
+                prereqName: 'Công thức xác suất toàn phần P(B) = P(A)P(B|A) + P(Ā)P(B|Ā)',
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'toan_logic_dgnl',
+        name: '5. Tư Duy Logic, Lý Thuyết Đồ Thị & Mô Hình Hóa ĐGNL',
+        icon: '🕸️',
+        chapters: [
+          {
+            id: 'ly_thuyet_do_thi',
+            name: 'Lý thuyết Đồ thị & Tối ưu hóa mạng lưới',
+            topics: [
+              {
+                id: 'lg_dothi_euler',
+                name: 'Đường đi Euler, Hamilton & Bài toán đường đi ngắn nhất',
+                lessonIds: ['bai_03'],
+                featureIdx: 4,
+                prereqId: 'logic_10_graph',
+                prereqName: 'Bậc của đỉnh trong đồ thị, Chu trình & Cây khung tối tiểu (Chuyên đề Toán 11–12)',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+});
+
+/** Tra cứu nhanh thông tin Topic (bao gồm `prereqName`) theo `topicId` */
+const TOPIC_LOOKUP = new Map();
+KNOWLEDGE_GRAPH.toan.domains.forEach((dom) => {
+  dom.chapters.forEach((ch) => {
+    ch.topics.forEach((tp) => {
+      TOPIC_LOOKUP.set(tp.id, {
+        ...tp,
+        chapterId: ch.id,
+        chapterName: ch.name,
+        domainId: dom.id,
+        domainName: dom.name,
+      });
+    });
+  });
+});
+
+export function getTopicMetadata(topicId) {
+  return TOPIC_LOOKUP.get(topicId) || null;
+}
+
+/* --------------------------------------------------------------------------
+   3. CÔNG THỨC TOÁN HỌC IRT 3PL CỐ ĐỊNH, TIME-DECAY AN TOÀN & CHỈ SỐ PHẨM CHẤT
+   -------------------------------------------------------------------------- */
+
+/**
+ * Clamp giá trị năng lực theta luôn nằm trong khoảng chuẩn `[-3.0, +3.0]`.
+ * @param {number} val
+ * @returns {number}
+ */
+export function clampTheta(val) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return 0.0;
+  return Math.round(Math.min(3.0, Math.max(-3.0, num)) * 1000) / 1000;
+}
+
+/**
+ * BẢN VÁ KỸ THUẬT #1 — Time-Decay An Toàn:
+ * - CHỈ suy giảm `theta` về 0 khi `theta > 0`.
+ * - Nếu `theta <= 0` thì GIỮ NGUYÊN `theta` (tuyệt đối không nhân `exp(-lambda*days)` để tránh
+ *   việc học sinh đang âm điểm bỏ lâu không học lại được kéo điểm tăng về 0!).
+ * - Luôn giảm `retentionFactor` theo thời gian để hệ thống biết độ tươi mới của kiến thức.
+ * @param {number} theta
+ * @param {number} lastPracticedAt Epoch ms
+ * @param {number} [nowMs]
+ * @returns {{decayedTheta: number, retentionFactor: number, daysElapsed: number}}
+ */
+export function applySafeTimeDecay(theta, lastPracticedAt, nowMs = Date.now()) {
+  const cleanTheta = clampTheta(theta);
+  if (!lastPracticedAt || lastPracticedAt <= 0) {
+    return { decayedTheta: cleanTheta, retentionFactor: 1.0, daysElapsed: 0 };
+  }
+  const daysElapsed = Math.max(0, (nowMs - Number(lastPracticedAt)) / (24 * 3600 * 1000));
+  const retentionFactor = Math.round(Math.exp(-DECAY_LAMBDA_PER_DAY * daysElapsed) * 1000) / 1000;
+
+  // Chỉ suy giảm theta về 0 khi theta > 0; giữ nguyên nếu theta <= 0
+  const decayedTheta = cleanTheta > 0
+    ? clampTheta(cleanTheta * retentionFactor)
+    : cleanTheta;
+
+  return { decayedTheta, retentionFactor, daysElapsed: Math.round(daysElapsed * 10) / 10 };
+}
+
+/**
+ * Tính xác suất trả lời đúng P_i(theta) theo mô hình IRT 3PL chuẩn:
+ * P_i(theta) = c_i + (1 - c_i) / (1 + exp(-a_i * (theta - b_i)))
+ * Luôn chặn `P_i >= 1e-6` và `P_i <= 1 - 1e-6` để tránh lỗi chia 0 khi `c_i = 0` (Phần III).
+ * @param {number} theta
+ * @param {{a: number, b: number, c: number}} params
+ * @returns {number}
+ */
+export function computeIrt3plProbability(theta, { a = 1.2, b = 0.0, c = 0.25 } = {}) {
+  const cleanTheta = clampTheta(theta);
+  const cleanC = Math.min(0.5, Math.max(0.0, Number(c) || 0));
+  const z = Math.max(-15, Math.min(15, Number(a || 1.2) * (cleanTheta - Number(b || 0))));
+  const logistic = 1 / (1 + Math.exp(-z));
+  const rawP = cleanC + (1 - cleanC) * logistic;
+  return Math.min(1 - 1e-6, Math.max(1e-6, rawP));
+}
+
+/**
+ * Cập nhật cộng dồn `theta` theo đạo hàm hợp lý IRT 3PL (Không phạt kép 80%):
+ * dTheta = eta * a_i * ((P_i - c_i) / (P_i * (1 - c_i))) * (y_i - P_i)
+ * Trong đó `P_i` đã được chặn `>= 1e-6` nên hoàn toàn an toàn kể cả khi `c_i = 0` ở Phần III.
+ * @param {number} currentTheta
+ * @param {boolean} isCorrect
+ * @param {{a: number, b: number, c: number}} params
+ * @param {number} [attemptsSoFar=0]
+ * @returns {number} newTheta in [-3.0, +3.0]
+ */
+export function updateThetaIrt3pl(currentTheta, isCorrect, params, attemptsSoFar = 0) {
+  const theta = clampTheta(currentTheta);
+  const a = Number(params?.a) || 1.2;
+  const b = Number(params?.b) || 0.0;
+  const c = Math.min(0.5, Math.max(0.0, Number(params?.c) || 0));
+
+  const P = computeIrt3plProbability(theta, { a, b, c });
+  const y = isCorrect ? 1.0 : 0.0;
+
+  // Tỉ số thông tin khả năng không phải đoán mò: (P - c) / (P * (1 - c))
+  const effectiveNum = Math.max(0, P - c);
+  const effectiveDen = Math.max(1e-6, P * (1 - c));
+  const infoWeight = effectiveNum / effectiveDen;
+
+  // Bước nhảy học tập giảm dần nhẹ khi số câu đã làm tăng để hội tụ ổn định
+  const eta = 0.36 / (1 + 0.04 * Math.min(50, Math.max(0, Number(attemptsSoFar) || 0)));
+  const delta = eta * a * infoWeight * (y - P);
+
+  return clampTheta(theta + delta);
+}
+
+/**
+ * Quy đổi `theta in [-3.0, +3.0]` sang thang điểm 10 hoặc phần trăm thành thạo `[5%, 98%]`.
+ */
+export function thetaToMasteryPercent(theta) {
+  const p = 1 / (1 + Math.exp(-0.95 * clampTheta(theta)));
+  return Math.round(Math.min(98, Math.max(5, p * 100)));
+}
+
+export function thetaToScore10(theta) {
+  const p = 1 / (1 + Math.exp(-0.85 * clampTheta(theta)));
+  return Math.round(Math.min(10, Math.max(1.2, p * 10.2)) * 100) / 100;
+}
+
+/* --------------------------------------------------------------------------
+   4. ÁNH XẠ CÂU HỎI VÀO ĐỒ THỊ TRI THỨC 5 MIỀN
+   -------------------------------------------------------------------------- */
+
+/** Chỉ số đặc trưng (đầu vào mạng nơ-ron) tương ứng với từng vi chủ đề của đồ thị tri thức. */
+const SKILL_FEATURE_IDX = Object.freeze({
+  hs_bac123: 0, hs_luonggiac_mu: 0, hs_cohoc_tonghop: 0,
+  tp_chuyendong: 1, tp_dientich: 2, tp_thetich: 3,
+  tc_quyhoach_he: 4, tc_dothi_dayso: 4, lg_dothi_euler: 4,
+  oxyz_vecto: 5, oxyz_pt: 5, oxyz_cuctri: 5,
+  hkg_conic: 6, hkg_goc_kc: 6, hkg_thetich: 6,
+  xs_dem_tuduy: 7, xs_euler_bernoulli: 7,
+  xs_trochoi_congnhan: 8, xs_bayes: 8,
+});
+
+/**
+ * Ánh xạ câu hỏi vào đồ thị tri thức theo nhãn vi chủ đề `skill` đã gắn sẵn trong ngân hàng câu hỏi
+ * (câu không có nhãn — VD đề giáo viên tự nhập — rơi về nút nền tảng mặc định).
+ * @param {Object|null} q
+ */
+export function mapQuestionToGraphTopic(q) {
+  const meta = q && q.skill ? TOPIC_LOOKUP.get(q.skill) : null;
+  if (!meta) return { domainId: 'toan_daiso', chapterId: 'ds_nentang_10_11', topicId: 'hs_bac123', featureIdx: 0 };
+  return {
+    domainId: meta.domainId,
+    chapterId: meta.chapterId,
+    topicId: meta.id,
+    featureIdx: SKILL_FEATURE_IDX[meta.id] ?? 0,
+  };
+}
+
+/* --------------------------------------------------------------------------
+   5. LONGITUDINAL STUDENT PROFILE & COGNITIVE WATCHLIST (NỐI GIỮA CÁC ĐỀ)
+   -------------------------------------------------------------------------- */
+
+export function ensureLongitudinalProfile(aiModel) {
+  aiModel.longitudinal = aiModel.longitudinal || {
+    testsCompleted: 0,
+    avgScore10: 0,
+    axesEma: {
+      accuracy: 0.60,
+      carefulness: 0.75,
+      consistency: 0.75,
+      pacing: 0.75,
+      resilience: 0.45,
+    },
+    prevAxesEma: {
+      accuracy: 0.60,
+      carefulness: 0.75,
+      consistency: 0.75,
+      pacing: 0.75,
+      resilience: 0.45,
+    },
+    knowledgeNodes: {}, // topicId -> { theta, attempts, correct, pointsSum, confidence, lastPracticedAt, retentionFactor }
+    watchlist: {
+      slips: {},         // topicId -> { topicId, topicName, count, streakClean, status: 'ACTIVE'|'ESCALATED'|'RESOLVED', lastSeenAt }
+      luckyGuesses: {},  // topicId -> { topicId, topicName, count, status: 'VERIFY_NEEDED'|'VERIFIED'|'EXPOSED_GAP', lastSeenAt }
+      prerequisites: {}, // topicId -> { topicId, topicName, prereqName, count, status: 'ACTIVE'|'ESCALATED'|'RESOLVED', theta }
+    },
+    lastSessionDiff: null,
+  };
+  return aiModel.longitudinal;
+}
+
+/**
+ * Cập nhật toàn bộ Hồ sơ Dài hạn (`Longitudinal StudentProfile`), 5 Trục Phẩm Chất ĐGNL
+ * và đối chiếu **Sổ Theo Dõi Nhận Thức (`Cognitive Watchlist`)** ngay sau khi nộp bài.
+ * Chạy 100% cục bộ trong < 10ms, KHÔNG gọi Gemini API (Lazy Loading).
+ */
+export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLevelFn) {
+  const longProfile = ensureLongitudinalProfile(aiModel);
+  const topicStats = aiModel.graphTopicStats || {};
+  const opStats = aiModel.graphOpStats || {
+    modeling: { attempts: 0, correct: 0 },
+    calculation: { attempts: 0, correct: 0 },
+    spatial: { attempts: 0, correct: 0 },
+  };
+
+  const questions = Array.isArray(fullResult.questions) ? fullResult.questions : [];
+  const details = fullResult.details || {};
+  const timeMap = fullResult.timePerQuestion || {};
+  const now = Date.now();
+  const testsCompletedBefore = Number(longProfile.testsCompleted) || 0;
+
+  // Lưu lại snapshot 5 trục cũ trước khi cập nhật bài mới
+  const prevAxesSnapshot = { ...(longProfile.axesEma || {}) };
+  longProfile.prevAxesEma = prevAxesSnapshot;
+
+  // Lưu snapshot trạng thái Watchlist cũ để tạo `previous_summary`
+  const previousWatchlistSummary = {
+    testsCompletedBefore,
+    isFirstTest: testsCompletedBefore === 0,
+    fiveAxesEMA: {
+      accuracy: Math.round((prevAxesSnapshot.accuracy || 0.6) * 100),
+      carefulness: Math.round((prevAxesSnapshot.carefulness || 0.75) * 100),
+      consistency: Math.round((prevAxesSnapshot.consistency || 0.75) * 100),
+      pacing: Math.round((prevAxesSnapshot.pacing || 0.75) * 100),
+      resilience: Math.round((prevAxesSnapshot.resilience || 0.45) * 100),
+    },
+    recurringSlips: Object.values(longProfile.watchlist.slips || {})
+      .filter((s) => s.status !== 'RESOLVED')
+      .map((s) => `${s.topicName} (lặp lại ${s.count} đề)`),
+    unverifiedLuckyGuesses: Object.values(longProfile.watchlist.luckyGuesses || {})
+      .filter((g) => g.status === 'VERIFY_NEEDED')
+      .map((g) => g.topicName),
+    unresolvedPrerequisites: Object.values(longProfile.watchlist.prerequisites || {})
+      .filter((p) => p.status !== 'RESOLVED')
+      .map((p) => `${p.prereqName} -> ảnh hưởng ${p.topicName}`),
+  };
+
+  // 1) Áp dụng Safe Time-Decay cho tất cả các nhánh đã học trước khi chấm bài mới
+  Object.values(longProfile.knowledgeNodes).forEach((node) => {
+    const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
+    node.theta = decayed.decayedTheta;
+    node.retentionFactor = decayed.retentionFactor;
+  });
+
+  // Biến thống kê trong bài hiện tại để tính 5 trục phẩm chất & đối chiếu Watchlist
+  let easyAttempted = 0;
+  let easySlips = 0;
+  let hardAttempted = 0;
+  let hardCorrect = 0;
+  let pacingGoodCount = 0;
+  let consistencyPenalty = 0;
+
+  const sessionTopicTouch = new Map(); // topicId -> { easyWrong: 0, easyRight: 0, hardRightFast: 0, hardRightSolid: 0, total: 0, right: 0 }
+  const fallbackAvgSec = questions.length > 0
+    ? Math.min(MAX_QUESTION_TIME_SEC, Math.max(5, (Number(fullResult.durationSec) || 30) / questions.length))
+    : 30;
+
+  questions.forEach((q, idx) => {
+    const det = details[q.key];
+    if (!det) return;
+
+    const mapped = mapQuestionToGraphTopic(q);
+    const topicMeta = getTopicMetadata(mapped.topicId) || { id: mapped.topicId, name: mapped.topicId, prereqName: 'Kiến thức nền tảng THPT' };
+    const level = typeof inferLevelFn === 'function' ? inferLevelFn(q, idx) : 'TH';
+
+    // BẢN VÁ KỸ THUẬT #4: Đặt trần thời gian tối đa 300s cho mỗi câu hỏi để chống treo tab
+    const rawSpentSec = Number(timeMap[q.key]) || fallbackAvgSec;
+    const spentSec = Math.min(MAX_QUESTION_TIME_SEC, Math.max(1, rawSpentSec));
+
+    const node = longProfile.knowledgeNodes[mapped.topicId] || {
+      topicId: mapped.topicId,
+      theta: 0.0,
+      attempts: 0,
+      correct: 0,
+      pointsSum: 0,
+      confidence: 0.15,
+      lastPracticedAt: now,
+      retentionFactor: 1.0,
+    };
+
+    const touch = sessionTopicTouch.get(mapped.topicId) || {
+      topicId: mapped.topicId,
+      topicMeta,
+      easyWrong: 0,
+      easyRight: 0,
+      hardRightFastMcq: 0,
+      hardRightSolid: 0,
+      total: 0,
+      right: 0,
+    };
+    touch.total += 1;
+    if (det.isCorrect) touch.right += 1;
+
+    // 2) Cập nhật IRT 3PL theo đúng định dạng câu hỏi
+    if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
+      // BẢN VÁ KỸ THUẬT #3: Mỗi mệnh đề Đúng/Sai a, b, c, d có c_i = 0.45
+      const userAnsObj = det.userAnswer && typeof det.userAnswer === 'object' ? det.userAnswer : {};
+      q.statements.forEach((s) => {
+        const sId = String(s.id || 'a').toLowerCase();
+        const sParams = FIXED_IRT_3PL_PARAMS.truefalse_statement[sId] || FIXED_IRT_3PL_PARAMS.truefalse_statement.b;
+        const picked = userAnsObj[s.id];
+        const stmtCorrect = typeof picked === 'boolean' && picked === s.answer;
+
+        node.theta = updateThetaIrt3pl(node.theta, stmtCorrect, sParams, node.attempts);
+        node.attempts += 1;
+        if (stmtCorrect) node.correct += 1;
+
+        if (sId === 'a' || sId === 'b') {
+          easyAttempted += 1;
+          if (!stmtCorrect && node.theta >= 0.25) {
+            easySlips += 1;
+            touch.easyWrong += 1;
+          } else if (stmtCorrect) {
+            touch.easyRight += 1;
+          }
+        } else {
+          hardAttempted += 1;
+          if (stmtCorrect) hardCorrect += 1;
+        }
+      });
+      node.pointsSum += Number(det.points) || 0;
+    } else {
+      const formatGroup = q.type === 'short' || q.part === 3 ? FIXED_IRT_3PL_PARAMS.short : FIXED_IRT_3PL_PARAMS.mcq;
+      const qParams = formatGroup[level] || formatGroup.TH;
+      const isCorrect = Boolean(det.isCorrect);
+      const prevTheta = node.theta;
+
+      node.theta = updateThetaIrt3pl(prevTheta, isCorrect, qParams, node.attempts);
+      node.attempts += 1;
+      if (isCorrect) node.correct += 1;
+      node.pointsSum += Number(det.points) || 0;
+
+      // Kiểm tra Pacing hợp lý (trong khoảng 0.35x -> 2.2x thời gian chuẩn, đã trần 300s)
+      if (spentSec >= qParams.expectedSec * 0.35 && spentSec <= Math.min(MAX_QUESTION_TIME_SEC, qParams.expectedSec * 2.2)) {
+        pacingGoodCount += 1;
+      }
+
+      // Phân loại Careless Slip vs Lucky Guess
+      if (level === 'NB' || level === 'TH') {
+        easyAttempted += 1;
+        if (!isCorrect) {
+          if (prevTheta >= 0.25 || spentSec < 12) {
+            easySlips += 1;
+            touch.easyWrong += 1;
+            consistencyPenalty += 0.15;
+          }
+        } else {
+          touch.easyRight += 1;
+        }
+      } else {
+        // Câu khó (VD / VDC)
+        hardAttempted += 1;
+        if (isCorrect) {
+          hardCorrect += 1;
+          const isFastMcq = qParams.c >= 0.2 && spentSec < qParams.expectedSec * 0.35;
+          if (isFastMcq && (prevTheta < -0.1 || touch.easyWrong > 0)) {
+            touch.hardRightFastMcq += 1;
+            consistencyPenalty += 0.2;
+          } else {
+            touch.hardRightSolid += 1;
+          }
+        }
+      }
+    }
+
+    node.confidence = Math.round(Math.min(0.98, 1 - Math.exp(-node.attempts / 12)) * 100) / 100;
+    node.lastPracticedAt = now;
+    node.retentionFactor = 1.0;
+    longProfile.knowledgeNodes[mapped.topicId] = node;
+    sessionTopicTouch.set(mapped.topicId, touch);
+
+    // Giữ tương thích với graphTopicStats
+    const prevSt = topicStats[mapped.topicId] || { attempts: 0, correct: 0, pointsSum: 0 };
+    prevSt.attempts += 1;
+    if (det.isCorrect) prevSt.correct += 1;
+    prevSt.pointsSum += Number(det.points) || 0;
+    topicStats[mapped.topicId] = prevSt;
+
+    // Cập nhật Cấp 4: Thao tác tư duy
+    const text = `${q.question || ''}`.toLowerCase();
+    if (q.geogebra || mapped.domainId === 'toan_hinh' || mapped.topicId === 'tp_thetich') {
+      opStats.spatial.attempts += 1;
+      if (det.isCorrect) opStats.spatial.correct += 1;
+    }
+    if (text.length > 180 || mapped.topicId === 'tp_chuyendong' || mapped.topicId === 'xs_bayes') {
+      opStats.modeling.attempts += 1;
+      if (det.isCorrect) opStats.modeling.correct += 1;
+    }
+    if (q.part === 3 || q.type === 'short' || (q.type === 'truefalse' && det.correctCount >= 2)) {
+      opStats.calculation.attempts += 1;
+      if (det.isCorrect) opStats.calculation.correct += 1;
+    }
+  });
+
+  aiModel.graphTopicStats = topicStats;
+  aiModel.graphOpStats = opStats;
+
+  // 3) Đối chiếu & Cập nhật Sổ Theo Dõi Nhận Thức (Cognitive Watchlist)
+  const watchlistChanges = {
+    resolvedInThisTest: [],
+    repeatedInThisTest: [],
+    newlyDetected: [],
+  };
+
+  sessionTopicTouch.forEach((touch, topicId) => {
+    const node = longProfile.knowledgeNodes[topicId];
+    const tName = touch.topicMeta.name;
+    const prereqName = touch.topicMeta.prereqName;
+
+    // 3a) Đối chiếu CARELESS_SLIP (Biết làm nhưng ẩu)
+    const existingSlip = longProfile.watchlist.slips[topicId];
+    const hasSlipThisTime = touch.easyWrong > 0 && (node.theta >= 0.2 || touch.hardRightSolid > 0);
+
+    if (hasSlipThisTime) {
+      if (existingSlip) {
+        existingSlip.count += 1;
+        existingSlip.streakClean = 0;
+        existingSlip.status = existingSlip.count >= 2 ? 'ESCALATED' : 'ACTIVE';
+        existingSlip.lastSeenAt = now;
+        watchlistChanges.repeatedInThisTest.push(`Tái phạm lỗi làm ẩu ở "${tName}" (lặp lại ${existingSlip.count} đề)`);
+      } else {
+        longProfile.watchlist.slips[topicId] = {
+          topicId,
+          topicName: tName,
+          count: 1,
+          streakClean: 0,
+          status: 'ACTIVE',
+          lastSeenAt: now,
+        };
+        watchlistChanges.newlyDetected.push(`Phát hiện lỗi làm ẩu câu cơ bản ở "${tName}" dù năng lực nhánh này khá tốt`);
+      }
+    } else if (existingSlip && existingSlip.status !== 'RESOLVED' && touch.easyRight >= 1 && touch.easyWrong === 0) {
+      existingSlip.streakClean = (existingSlip.streakClean || 0) + 1;
+      existingSlip.status = 'RESOLVED';
+      existingSlip.resolvedAt = now;
+      watchlistChanges.resolvedInThisTest.push(`Đã khắc phục thành công lỗi làm ẩu ở "${tName}"`);
+    }
+
+    // 3b) Đối chiếu LUCKY_GUESS (Nghi vấn khoanh lụi trúng câu khó)
+    const existingGuess = longProfile.watchlist.luckyGuesses[topicId];
+    if (existingGuess && existingGuess.status === 'VERIFY_NEEDED') {
+      if (touch.hardRightSolid >= 1 || (touch.right === touch.total && touch.total >= 2)) {
+        existingGuess.status = 'VERIFIED';
+        watchlistChanges.resolvedInThisTest.push(`Đã kiểm chứng thực lực ở "${tName}" (không còn nghi vấn khoanh lụi)`);
+      } else if (touch.right === 0) {
+        existingGuess.status = 'EXPOSED_GAP';
+        watchlistChanges.repeatedInThisTest.push(`Xác nhận câu đúng ở đề trước thuộc "${tName}" là khoanh lụi — đề này đã lộ lỗ hổng`);
+      }
+    } else if (touch.hardRightFastMcq > 0 && (touch.easyWrong > 0 || node.theta < 0.1)) {
+      longProfile.watchlist.luckyGuesses[topicId] = {
+        topicId,
+        topicName: tName,
+        count: (existingGuess?.count || 0) + 1,
+        status: 'VERIFY_NEEDED',
+        lastSeenAt: now,
+      };
+      watchlistChanges.newlyDetected.push(`Nghi vấn khoanh lụi câu khó ở "${tName}" (cần kiểm chứng lại ở đề sau bằng câu điền đáp án ngắn)`);
+    }
+
+    // 3c) Đối chiếu PREREQ_GAP (Lỗ hổng kiến thức tiên quyết lớp 10-11)
+    const existingPrereq = longProfile.watchlist.prerequisites[topicId];
+    if (node.theta <= -0.35 && touch.right < touch.total) {
+      if (existingPrereq) {
+        existingPrereq.count += 1;
+        existingPrereq.status = existingPrereq.count >= 2 ? 'ESCALATED' : 'ACTIVE';
+        existingPrereq.theta = node.theta;
+        watchlistChanges.repeatedInThisTest.push(`Chưa xử lý xong lỗ hổng tiên quyết "${prereqName}" (kéo điểm "${tName}" xuống)`);
+      } else {
+        longProfile.watchlist.prerequisites[topicId] = {
+          topicId,
+          topicName: tName,
+          prereqName,
+          count: 1,
+          status: 'ACTIVE',
+          theta: node.theta,
+          lastSeenAt: now,
+        };
+        watchlistChanges.newlyDetected.push(`Phát hiện lỗ hổng kiến thức tiên quyết: "${prereqName}"`);
+      }
+    } else if (existingPrereq && existingPrereq.status !== 'RESOLVED' && node.theta >= 0.15) {
+      existingPrereq.status = 'RESOLVED';
+      existingPrereq.theta = node.theta;
+      watchlistChanges.resolvedInThisTest.push(`Đã lấp được lỗ hổng tiên quyết "${prereqName}" (nhánh "${tName}" đã vượt ngưỡng an toàn)`);
+    }
+  });
+
+  // 4) Cập nhật EMA cho 5 Trục Phẩm Chất Làm Bài Chuẩn ĐGNL
+  const sessionAccuracy = fullResult.total > 0 ? (fullResult.earnedPoints ?? fullResult.correct) / fullResult.total : 0.5;
+  const sessionCarefulness = easyAttempted > 0 ? Math.max(0.1, 1 - (easySlips / easyAttempted)) : prevAxesSnapshot.carefulness;
+  const sessionConsistency = Math.max(0.15, Math.min(0.98, 1 - consistencyPenalty));
+  const sessionPacing = questions.length > 0 ? Math.max(0.2, Math.min(0.98, pacingGoodCount / questions.length)) : prevAxesSnapshot.pacing;
+  const sessionResilience = hardAttempted > 0 ? Math.max(0.1, hardCorrect / hardAttempted) : prevAxesSnapshot.resilience;
+
+  const alpha = testsCompletedBefore === 0 ? 0.75 : 0.35; // Bài đầu tiên hội tụ nhanh, các bài sau mượt theo EMA
+  const updateEma = (prev, curr) => Math.round(((1 - alpha) * (Number(prev) || 0.6) + alpha * curr) * 1000) / 1000;
+
+  longProfile.axesEma = {
+    accuracy: updateEma(prevAxesSnapshot.accuracy, sessionAccuracy),
+    carefulness: updateEma(prevAxesSnapshot.carefulness, sessionCarefulness),
+    consistency: updateEma(prevAxesSnapshot.consistency, sessionConsistency),
+    pacing: updateEma(prevAxesSnapshot.pacing, sessionPacing),
+    resilience: updateEma(prevAxesSnapshot.resilience, sessionResilience),
+  };
+
+  const currScore10 = Number(fullResult.score) || 0;
+  const prevAvgScore = Number(longProfile.avgScore10) || currScore10;
+  longProfile.testsCompleted = testsCompletedBefore + 1;
+  longProfile.avgScore10 = Math.round((((prevAvgScore * testsCompletedBefore) + currScore10) / longProfile.testsCompleted) * 100) / 100;
+
+  // 5) Đóng gói Payload chuẩn 2 phần (`previous_summary` + `current_test_diff`) để sẵn sàng khi học sinh bấm xem AI
+  const fmtDelta = (currVal, prevVal) => {
+    const diff = Math.round((currVal - prevVal) * 100);
+    return diff >= 0 ? `+${diff}%` : `${diff}%`;
+  };
+  const scoreDiff = Math.round((currScore10 - prevAvgScore) * 100) / 100;
+
+  longProfile.lastSessionDiff = {
+    attemptId: `att_${fullResult.createdAt || now}`,
+    previous_summary: previousWatchlistSummary,
+    current_test_diff: {
+      isFirstTest: testsCompletedBefore === 0,
+      testTitle: fullResult.subjectName || 'Bài kiểm tra',
+      score10: currScore10,
+      scoreDeltaVsAvg: testsCompletedBefore === 0 ? 'Bài đầu tiên (Baseline)' : (scoreDiff >= 0 ? `+${scoreDiff}đ` : `${scoreDiff}đ`),
+      fiveAxesCurrent: {
+        accuracy: Math.round(longProfile.axesEma.accuracy * 100),
+        carefulness: Math.round(longProfile.axesEma.carefulness * 100),
+        consistency: Math.round(longProfile.axesEma.consistency * 100),
+        pacing: Math.round(longProfile.axesEma.pacing * 100),
+        resilience: Math.round(longProfile.axesEma.resilience * 100),
+      },
+      fiveAxesDelta: {
+        accuracy: fmtDelta(longProfile.axesEma.accuracy, prevAxesSnapshot.accuracy),
+        carefulness: fmtDelta(longProfile.axesEma.carefulness, prevAxesSnapshot.carefulness),
+        consistency: fmtDelta(longProfile.axesEma.consistency, prevAxesSnapshot.consistency),
+        pacing: fmtDelta(longProfile.axesEma.pacing, prevAxesSnapshot.pacing),
+        resilience: fmtDelta(longProfile.axesEma.resilience, prevAxesSnapshot.resilience),
+      },
+      watchlistChanges,
+    },
+  };
+}
+
+/* --------------------------------------------------------------------------
+   6. QUẢN LÝ PROXY URL & MẠNG NƠ-RON MLP HỖ TRỢ DỰ ĐOÁN NHÁNH CHƯA THI
+   -------------------------------------------------------------------------- */
+
+let baseWeightsCache = null;
+
+export function getSavedAiProxyUrl() {
+  try {
+    return localStorage.getItem(PROXY_URL_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveAiProxyUrl(url) {
+  try {
+    const clean = String(url || '').trim();
+    if (clean) localStorage.setItem(PROXY_URL_STORAGE, clean);
+    else localStorage.removeItem(PROXY_URL_STORAGE);
+  } catch { /* ignore */ }
+}
+
+function getDirectGeminiKey() {
+  try {
+    return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
+  } catch {
+    return '';
+  }
+}
+
+export async function loadNeuralWeights() {
+  const uid = auth.currentUser?.uid || getState('user')?.uid;
+  if (uid) {
+    try {
+      const raw = localStorage.getItem(`${USER_WEIGHTS_PREFIX}${uid}`);
+      if (raw) return JSON.parse(raw);
+    } catch { /* ignore */ }
+  }
+  if (baseWeightsCache) return structuredClone(baseWeightsCache);
+  try {
+    const res = await fetch(NEURAL_WEIGHTS_URL);
+    if (res.ok) {
+      baseWeightsCache = await res.json();
+      return structuredClone(baseWeightsCache);
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+export function runNeuralForward(x, weights) {
+  if (!weights || !Array.isArray(weights.W1) || !Array.isArray(weights.W2)) return null;
+  const { W1, b1, W2, b2 } = weights;
+  const h = W1.map((row, j) => {
+    let z = b1[j] || 0;
+    for (let i = 0; i < x.length; i += 1) z += (row[i] || 0) * (x[i] ?? 0.5);
+    return Math.tanh(Math.max(-10, Math.min(10, z)));
+  });
+  const out = W2.map((row, k) => {
+    let z = b2[k] || 0;
+    for (let j = 0; j < h.length; j += 1) z += (row[j] || 0) * h[j];
+    const s = 1 / (1 + Math.exp(-Math.max(-15, Math.min(15, z))));
+    return Math.round(s * 1000) / 1000;
+  });
+
+  return {
+    outputVector: out,
+    predictions: {
+      toan_so: out[0],
+      toan_hinh: out[1],
+      toan_thongke: out[2],
+      tp_chuyendong_pred: out[3],
+      oxyz_pred: out[4],
+      thpt_score_10: Math.round(out[5] * 100) / 10,
+    },
+  };
+}
+
+/* --------------------------------------------------------------------------
+   7. DỰNG CÂY TRI THỨC 5 MIỀN KÈM THETA IRT 3PL & TIÊN QUYẾT 10-11-12
+   -------------------------------------------------------------------------- */
+
+export function buildEvaluatedKnowledgeTree(aiModel) {
+  const longProfile = ensureLongitudinalProfile(aiModel);
+  const nodesMap = longProfile.knowledgeNodes || {};
+  const topicStats = aiModel?.graphTopicStats || {};
+  const opStats = aiModel?.graphOpStats || {};
+  const featureSums = new Array(9).fill(0);
+  const featureCounts = new Array(9).fill(0);
+  const now = Date.now();
+
+  const tree = KNOWLEDGE_GRAPH.toan.domains.map((dom) => {
+    let domAttempts = 0;
+    let domWeightedTheta = 0;
+    let domWeightSum = 0;
+
+    const chapters = dom.chapters.map((ch) => {
+      let chAttempts = 0;
+      let chWeightedTheta = 0;
+      let chWeightSum = 0;
+
+      const topics = ch.topics.map((tp) => {
+        const node = nodesMap[tp.id];
+        const legacySt = topicStats[tp.id] || { attempts: 0, correct: 0, pointsSum: 0 };
+        const attempts = node ? node.attempts : legacySt.attempts;
+        const correct = node ? node.correct : legacySt.correct;
+
+        let theta = 0.0;
+        let retentionFactor = 1.0;
+        let masteryPercent = null;
+
+        if (attempts > 0) {
+          if (node) {
+            const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
+            theta = decayed.decayedTheta;
+            retentionFactor = decayed.retentionFactor;
+          } else {
+            const ratio = legacySt.pointsSum / attempts;
+            theta = clampTheta((ratio - 0.5) * 3.2);
+          }
+          masteryPercent = thetaToMasteryPercent(theta);
+
+          const confWeight = Math.max(0.2, Math.min(1.0, attempts / 5));
+          chAttempts += attempts;
+          chWeightedTheta += theta * confWeight;
+          chWeightSum += confWeight;
+
+          if (tp.featureIdx !== undefined) {
+            featureSums[tp.featureIdx] += masteryPercent / 100;
+            featureCounts[tp.featureIdx] += 1;
+          }
+        }
+
+        return {
+          ...tp,
+          attempts,
+          correct,
+          theta,
+          retentionFactor,
+          masteryPercent,
+          status: masteryPercent === null ? 'untested' : masteryPercent >= 72 ? 'strong' : masteryPercent >= 52 ? 'mid' : 'weak',
+        };
+      });
+
+      domAttempts += chAttempts;
+      domWeightedTheta += chWeightedTheta;
+      domWeightSum += chWeightSum;
+
+      const chTheta = chWeightSum > 0 ? clampTheta(chWeightedTheta / chWeightSum) : 0;
+      const chMastery = chWeightSum > 0 ? thetaToMasteryPercent(chTheta) : null;
+
+      return {
+        ...ch,
+        attempts: chAttempts,
+        theta: chTheta,
+        masteryPercent: chMastery,
+        status: chMastery === null ? 'untested' : chMastery >= 72 ? 'strong' : chMastery >= 52 ? 'mid' : 'weak',
+        topics,
+      };
+    });
+
+    const domTheta = domWeightSum > 0 ? clampTheta(domWeightedTheta / domWeightSum) : 0;
+    const domMastery = domWeightSum > 0 ? thetaToMasteryPercent(domTheta) : null;
+
+    return {
+      ...dom,
+      attempts: domAttempts,
+      theta: domTheta,
+      masteryPercent: domMastery,
+      status: domMastery === null ? 'untested' : domMastery >= 72 ? 'strong' : domMastery >= 52 ? 'mid' : 'weak',
+      chapters,
+    };
+  });
+
+  const featureVector = new Array(12).fill(0.5);
+  for (let i = 0; i < 9; i += 1) {
+    if (featureCounts[i] > 0) {
+      featureVector[i] = Math.min(0.98, Math.max(0.05, featureSums[i] / featureCounts[i]));
+    }
+  }
+  const getOpRate = (op) => (op && op.attempts > 0 ? Math.min(0.98, Math.max(0.05, op.correct / op.attempts)) : 0.5);
+  featureVector[9] = getOpRate(opStats.modeling);
+  featureVector[10] = getOpRate(opStats.calculation);
+  featureVector[11] = getOpRate(opStats.spatial);
+
+  return { tree, featureVector, opStats, longProfile };
+}
+
+/* --------------------------------------------------------------------------
+   8. GỌI GEMINI 2.5 FLASH THEO LAZY LOADING + SIMPLE RETRY & TÁCH CACHE
+   -------------------------------------------------------------------------- */
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Gọi Gemini (qua Cloudflare Worker Proxy hoặc 1 Direct Key duy nhất) kèm Simple Retry khi gặp 429.
+ * @param {'explain-question'|'analyze-progress'} action
+ * @param {Object} geminiPayload
+ * @param {string} [cacheKey='']
+ */
+export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cacheKey = '') {
+  const proxyUrl = getSavedAiProxyUrl();
+  const apiKey = getDirectGeminiKey();
+  if (!proxyUrl && !apiKey) return null;
+  if (!isOnline()) return null;
+
+  const endpoint = proxyUrl
+    ? proxyUrl
+    : `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const bodyStr = JSON.stringify(
+    proxyUrl
+      ? { action, cacheKey, model: 'gemini-2.5-flash', payload: geminiPayload }
+      : geminiPayload
+  );
+
+  const delays = [3000, 5500];
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: bodyStr,
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+    }
+
+    if ((res.status === 429 || res.status === 503) && attempt < delays.length) {
+      await sleep(delays[attempt]);
+      continue;
+    }
+    break;
+  }
+  return null;
+}
+
+/**
+ * Đánh giá Tiến trình Dài hạn (Longitudinal Evaluation):
+ * - BẢN VÁ KỸ THUẬT #2: Tuyệt đối KHÔNG lưu `/analyze-progress` vào Cloudflare KV chung.
+ *   Lưu riêng theo `attemptId` vào `localStorage` / hồ sơ cá nhân của học sinh để F5 không gọi lại API.
+ * - BẢN VÁ KỸ THUẬT #4: Nếu `isFirstTest === true` (`testsCompletedBefore === 0`), hướng dẫn Gemini
+ *   nhận xét kiểu "Đánh giá nền tảng ban đầu" thay vì so sánh quá khứ.
+ * - LAZY LOADING: Mặc định `callLlm = false` khi chỉ mở màn hình; chỉ khi người dùng bấm nút
+ *   "🧠 Xem Gia sư AI Nhận xét Tiến trình" (`forceLlm = true`) mới gọi Gemini API.
+ */
+export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } = {}) {
+  const { tree, featureVector, opStats, longProfile } = buildEvaluatedKnowledgeTree(aiModel);
+  const weights = await loadNeuralWeights();
+  const neuralResult = runNeuralForward(featureVector, weights);
+
+  const sessionDiff = longProfile.lastSessionDiff || {
+    attemptId: `att_init_${longProfile.testsCompleted || 0}`,
+    previous_summary: {
+      testsCompletedBefore: Math.max(0, (longProfile.testsCompleted || 0) - 1),
+      isFirstTest: (longProfile.testsCompleted || 0) <= 1,
+      fiveAxesEMA: {
+        accuracy: Math.round((longProfile.axesEma?.accuracy || 0.6) * 100),
+        carefulness: Math.round((longProfile.axesEma?.carefulness || 0.75) * 100),
+        consistency: Math.round((longProfile.axesEma?.consistency || 0.75) * 100),
+        pacing: Math.round((longProfile.axesEma?.pacing || 0.75) * 100),
+        resilience: Math.round((longProfile.axesEma?.resilience || 0.45) * 100),
+      },
+      recurringSlips: Object.values(longProfile.watchlist?.slips || {}).map((s) => s.topicName),
+      unverifiedLuckyGuesses: Object.values(longProfile.watchlist?.luckyGuesses || {}).map((g) => g.topicName),
+      unresolvedPrerequisites: Object.values(longProfile.watchlist?.prerequisites || {}).map((p) => `${p.prereqName} -> ${p.topicName}`),
+    },
+    current_test_diff: {
+      isFirstTest: (longProfile.testsCompleted || 0) <= 1,
+      testTitle: 'Tổng hợp hồ sơ hiện tại',
+      score10: longProfile.avgScore10 || 0,
+      scoreDeltaVsAvg: 'Baseline',
+      watchlistChanges: { resolvedInThisTest: [], repeatedInThisTest: [], newlyDetected: [] },
+    },
+  };
+
+  const uid = auth.currentUser?.uid || getState('user')?.uid || 'anon';
+  const personalAttemptCacheKey = `${ATTEMPT_REPORT_CACHE_PREFIX}${uid}_${sessionDiff.attemptId}`;
+
+  // 1) Kiểm tra cache theo `attemptId` trong hồ sơ cục bộ của chính học sinh đó (F5 không tốn API)
+  let cachedPersonalReport = null;
+  try {
+    const raw = localStorage.getItem(personalAttemptCacheKey);
+    if (raw) cachedPersonalReport = JSON.parse(raw);
+  } catch { /* ignore */ }
+
+  let llmReport = cachedPersonalReport;
+  let engineSource = cachedPersonalReport
+    ? 'Gemini 2.5 Flash (Đã lưu theo AttemptId trong hồ sơ cá nhân)'
+    : 'IRT 3PL + Sổ Theo Dõi Nhận Thức (Bấm nút để gọi Gia sư Gemini)';
+
+  // 2) Lazy Loading: Chỉ gọi Gemini khi học sinh chủ động bấm nút (`forceLlm === true`) và chưa có cache cho attemptId này
+  if (forceLlm && !llmReport) {
+    const isFirst = Boolean(sessionDiff.previous_summary?.isFirstTest || sessionDiff.current_test_diff?.isFirstTest);
+    const compactPayload = {
+      isFirstTest: isFirst,
+      previous_summary: sessionDiff.previous_summary,
+      current_test_diff: sessionDiff.current_test_diff,
+    };
+
+    const systemInstruction = isFirst
+      ? 'Đây là BÀI THI ĐẦU TIÊN của học sinh (isFirstTest: true). Hãy viết nhận xét kiểu "Đánh giá nền tảng ban đầu (Baseline)", tuyệt đối KHÔNG bịa ra việc so sánh với các bài thi quá khứ.'
+      : 'Hãy đóng vai Gia sư đồng hành theo sát tiến trình, đối chiếu `previous_summary` và `current_test_diff` để chỉ rõ sự thay đổi qua thời gian (tiến bộ ở đâu, lỗi ẩu hay lỗ hổng nào giậm chân tại chỗ).';
+
+    const prompt = [
+      'Bạn là Gia sư AI Chẩn đoán Năng lực THPT theo chuẩn IRT 3PL.',
+      systemInstruction,
+      'Trả về đúng JSON hợp lệ theo schema 4 trường sau (không bọc markdown):',
+      '{',
+      '  "cognitivePersona": "Nhận xét tiến bộ / Định hình nền tảng ban đầu và biến thiên 5 trục phẩm chất (Thực lực, Cẩn thận, Nhất quán, Tốc độ, Vượt khó)",',
+      '  "contrastiveReasoning": "Phân tích Sổ theo dõi nhận thức (Watchlist): chỉ rõ lỗi làm ẩu (CARELESS_SLIP), câu nghi khoanh lụi (LUCKY_GUESS) hoặc sự phân hóa giữa các nhánh Toán Số / Hình / Thống kê",',
+      '  "bottleneckOperation": "Chẩn đoán lỗ hổng kiến thức tiên quyết lớp 10-11 (prerequisites) nào đang cản trở nhánh lớp 12",',
+      '  "actionPlan": "Đề xuất đúng 2-3 mục tiêu ôn tập cụ thể, rõ số câu và dạng bài cho lần làm đề tới"',
+      '}',
+      `PAYLOAD: ${JSON.stringify(compactPayload)}`,
+    ].join('\n');
+
+    try {
+      const rawText = await invokeGeminiSingleKeyWithRetry(
+        'analyze-progress',
+        {
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.2, responseMimeType: 'application/json' },
+        },
+        '' // Không truyền cacheKey để Cloudflare Worker không lưu vào KV chung!
+      );
+
+      if (rawText) {
+        llmReport = JSON.parse(rawText.replace(/```json|```/g, '').trim());
+        engineSource = 'Gemini 2.5 Flash (Longitudinal Tutor — 1 Free Key)';
+        try {
+          localStorage.setItem(personalAttemptCacheKey, JSON.stringify(llmReport));
+        } catch { /* ignore */ }
+      }
+    } catch (err) {
+      console.warn('[longitudinal-ai] Gọi Gemini lỗi, hiển thị kết quả từ Watchlist:', err);
+    }
+  }
+
+  const finalReport = llmReport || buildLongitudinalWatchlistReport(tree, longProfile, sessionDiff, neuralResult);
+
+  return {
+    tree,
+    longProfile,
+    sessionDiff,
+    neuralResult,
+    neuralMeta: weights
+      ? {
+          modelName: weights.modelName,
+          architecture: weights.architecture,
+          totalParameters: weights.totalParameters,
+          validationMAE: weights.validationMAE,
+        }
+      : null,
+    report: finalReport,
+    engineSource,
+    hasCachedLlm: Boolean(llmReport),
+    evaluatedAt: Date.now(),
+  };
+}
+
+function buildLongitudinalWatchlistReport(tree, longProfile, sessionDiff, neuralResult) {
+  const testedDomains = tree.filter((d) => d.masteryPercent !== null);
+  const isFirst = (longProfile.testsCompleted || 0) <= 1;
+
+  if ((longProfile.testsCompleted || 0) === 0 || testedDomains.length === 0) {
+    return {
+      cognitivePersona: 'Chưa có bài làm (Đang chờ bài thi đầu tiên để thiết lập Hồ sơ Nền tảng Baseline)',
+      contrastiveReasoning: 'Hệ thống sử dụng mô hình IRT 3PL cố định (MCQ c=0.25, Đúng/Sai từng ý c=0.45, Trả lời ngắn c=0.00) để tự động tách biệt lỗi làm ẩu (Careless Slip) và khoanh lụi câu khó (Lucky Guess).',
+      bottleneckOperation: 'Sổ theo dõi nhận thức (Cognitive Watchlist) sẽ tự động ghi lại các lỗ hổng tiên quyết lớp 10–11 sau khi bạn nộp bài đầu tiên.',
+      actionPlan: 'Hãy hoàn thành 1 bài luyện tập hoặc đề giáo viên giao để khởi tạo 5 trục phẩm chất ĐGNL.',
+    };
+  }
+
+  const diff = sessionDiff?.current_test_diff || {};
+  const changes = diff.watchlistChanges || { resolvedInThisTest: [], repeatedInThisTest: [], newlyDetected: [] };
+  const axes = longProfile.axesEma || {};
+
+  const persona = isFirst
+    ? `[Đánh giá nền tảng ban đầu - Đề số 1] Điểm đạt ${diff.score10 || longProfile.avgScore10}đ. Chỉ số Cẩn thận đạt ${Math.round((axes.carefulness || 0.75) * 100)}%, Nhất quán đạt ${Math.round((axes.consistency || 0.75) * 100)}%, Vượt khó đạt ${Math.round((axes.resilience || 0.45) * 100)}%.`
+    : `[Tiến trình Đề số ${longProfile.testsCompleted} · Biến thiên ${diff.scoreDeltaVsAvg || '+0đ'}] Thực lực: ${Math.round((axes.accuracy || 0.6) * 100)}% (${diff.fiveAxesDelta?.accuracy || '+0%'}) · Cẩn thận: ${Math.round((axes.carefulness || 0.75) * 100)}% (${diff.fiveAxesDelta?.carefulness || '+0%'}) · Tốc độ: ${Math.round((axes.pacing || 0.75) * 100)}% (${diff.fiveAxesDelta?.pacing || '+0%'}).`;
+
+  const watchParts = [];
+  if (changes.resolvedInThisTest?.length) {
+    watchParts.push(`✅ Tiến bộ rõ rệt: ${changes.resolvedInThisTest.join('; ')}.`);
+  }
+  if (changes.repeatedInThisTest?.length) {
+    watchParts.push(`🚨 Lỗi tái diễn qua nhiều đề: ${changes.repeatedInThisTest.join('; ')}.`);
+  }
+  if (changes.newlyDetected?.length) {
+    watchParts.push(`📌 Ghi vào Sổ theo dõi mới: ${changes.newlyDetected.join('; ')}.`);
+  }
+  if (watchParts.length === 0) {
+    const sortedDom = [...testedDomains].sort((a, b) => (b.masteryPercent || 0) - (a.masteryPercent || 0));
+    watchParts.push(`Phong độ ổn định. Nhánh mạnh nhất hiện tại là "${sortedDom[0].name}" (${sortedDom[0].masteryPercent}%).`);
+  }
+
+  const activePrereqs = Object.values(longProfile.watchlist?.prerequisites || {}).filter((p) => p.status !== 'RESOLVED');
+  const bottleneck = activePrereqText(activePrereqs);
+
+  // Đề xuất đúng 2-3 mục tiêu cụ thể cho đề tới
+  const targets = [];
+  const activeSlips = Object.values(longProfile.watchlist?.slips || {}).filter((s) => s.status !== 'RESOLVED');
+  const activeGuesses = Object.values(longProfile.watchlist?.luckyGuesses || {}).filter((g) => g.status === 'VERIFY_NEEDED');
+
+  if (activePrereqs.length > 0) {
+    targets.push(`1) Ôn lại kiến thức gốc "${activePrereqs[0].prereqName}" và làm 6 câu cơ bản thuộc "${activePrereqs[0].topicName}".`);
+  }
+  if (activeSlips.length > 0) {
+    targets.push(`${targets.length + 1}) Rèn tính cẩn thận ở "${activeSlips[0].topicName}": dành tối thiểu 25s kiểm tra điều kiện biên trước khi khoanh.`);
+  }
+  if (activeGuesses.length > 0) {
+    targets.push(`${targets.length + 1}) Kiểm chứng lại "${activeGuesses[0].topicName}" bằng 3 câu Trả lời ngắn Phần III (c_i = 0, không thể khoanh lụi).`);
+  }
+  if (targets.length === 0) {
+    targets.push('1) Duy trì chuỗi làm bài cẩn thận và nâng dần tỷ lệ câu Vận dụng cao (Mệnh đề d & Phần III).');
+  }
+
+  return {
+    cognitivePersona: persona,
+    contrastiveReasoning: watchParts.join(' '),
+    bottleneckOperation: bottleneck,
+    actionPlan: targets.slice(0, 3).join(' '),
+  };
+}
+
+function activePrereqText(activePrereqs) {
+  if (!activePrereqs || activePrereqs.length === 0) {
+    return 'Chưa phát hiện lỗ hổng kiến thức tiên quyết lớp 10–11 nghiêm trọng nào (tất cả các nhánh đã làm đều có θ > -0.35).';
+  }
+  return activePrereqs
+    .slice(0, 2)
+    .map((p) => `Cần bù đắp gốc "${p.prereqName}" để giải quyết triệt để nhánh "${p.topicName}" (θ = ${p.theta})`)
+    .join(' · ');
+}
+
+export { LOCAL_EXPLAIN_CACHE_PREFIX };

@@ -1,0 +1,193 @@
+{
+ "version": 1,
+ "levels": [
+  {
+   "id": "NB",
+   "name": "Nhận biết"
+  },
+  {
+   "id": "TH",
+   "name": "Thông hiểu"
+  },
+  {
+   "id": "VD",
+   "name": "Vận dụng"
+  },
+  {
+   "id": "VDC",
+   "name": "Vận dụng cao"
+  }
+ ],
+ "subjects": [
+  {
+   "id": "toan",
+   "name": "Toán học",
+   "icon": "📐",
+   "code": "TOAN",
+   "topics": [
+    {
+     "id": "HSDH",
+     "name": "Hàm số & ứng dụng đạo hàm",
+     "icon": "📈",
+     "desc": "Khảo sát hàm số, mô hình hàm số, ý nghĩa cơ học của đạo hàm"
+    },
+    {
+     "id": "NHTP",
+     "name": "Nguyên hàm – Tích phân",
+     "icon": "∫",
+     "desc": "Tích phân, diện tích, thể tích, bài toán chuyển động"
+    },
+    {
+     "id": "DEM",
+     "name": "Tổ hợp – Quy tắc đếm",
+     "icon": "🔢",
+     "desc": "Quy tắc đếm, hoán vị, xếp chỗ, chia kẹo Euler"
+    },
+    {
+     "id": "XSCD",
+     "name": "Xác suất cổ điển",
+     "icon": "🎲",
+     "desc": "Xác suất trong bài toán đếm, quy tắc cộng – nhân"
+    },
+    {
+     "id": "XSDK",
+     "name": "Xác suất có điều kiện & Bayes",
+     "icon": "🔀",
+     "desc": "Xác suất có điều kiện, công thức Bayes, Bernoulli"
+    },
+    {
+     "id": "UDTH",
+     "name": "Toán ứng dụng: QHTT, hệ BPT & đồ thị",
+     "icon": "🧩",
+     "desc": "Quy hoạch tuyến tính, hệ bất phương trình, lý thuyết đồ thị"
+    },
+    {
+     "id": "DSTC",
+     "name": "Dãy số – Cấp số – Tài chính",
+     "icon": "💹",
+     "desc": "Dãy số, cấp số cộng/nhân, giới hạn, toán tài chính"
+    },
+    {
+     "id": "HHTD",
+     "name": "Hình học tọa độ (Oxy, Oxyz)",
+     "icon": "🧭",
+     "desc": "Conic, vectơ, mặt cầu, mặt phẳng, đường thẳng trong Oxyz"
+    },
+    {
+     "id": "HHKG",
+     "name": "Hình học không gian",
+     "icon": "🧊",
+     "desc": "Góc, khoảng cách, thể tích khối đa diện – nón – trụ – cầu"
+    }
+   ]
+  },
+  {
+   "id": "vatly",
+   "name": "Vật lý",
+   "icon": "⚡",
+   "code": "VATLY",
+   "topics": [
+    {
+     "id": "NHIET",
+     "name": "Vật lí nhiệt",
+     "icon": "🌡️",
+     "desc": "Nhiệt độ, nội năng, nhiệt dung riêng, chuyển thể"
+    },
+    {
+     "id": "KHI",
+     "name": "Khí lí tưởng",
+     "icon": "🎈",
+     "desc": "Các định luật chất khí, phương trình trạng thái"
+    },
+    {
+     "id": "TUTRUONG",
+     "name": "Từ trường & cảm ứng điện từ",
+     "icon": "🧲",
+     "desc": "Từ trường, lực từ, cảm ứng điện từ, dòng điện xoay chiều"
+    },
+    {
+     "id": "HATNHAN",
+     "name": "Vật lí hạt nhân",
+     "icon": "☢️",
+     "desc": "Cấu trúc hạt nhân, phóng xạ, phân hạch – nhiệt hạch"
+    }
+   ]
+  },
+  {
+   "id": "tinhoc",
+   "name": "Tin học",
+   "icon": "💻",
+   "code": "TINHOC",
+   "topics": [
+    {
+     "id": "AI",
+     "name": "Trí tuệ nhân tạo & Máy tính",
+     "icon": "🤖",
+     "desc": "Khái niệm AI, ứng dụng, học máy, trợ lí ảo"
+    },
+    {
+     "id": "MANG",
+     "name": "Mạng máy tính & Internet",
+     "icon": "🌐",
+     "desc": "Thiết bị mạng, giao thức, địa chỉ IP, an toàn mạng"
+    },
+    {
+     "id": "DAODUC",
+     "name": "Đạo đức, pháp luật & văn hóa số",
+     "icon": "⚖️",
+     "desc": "Ứng xử trên mạng, bản quyền, thông tin giả, an toàn"
+    },
+    {
+     "id": "WEB",
+     "name": "Thiết kế web: HTML & CSS",
+     "icon": "🕸️",
+     "desc": "Thẻ HTML, biểu mẫu, bảng, định dạng CSS"
+    },
+    {
+     "id": "CSDL",
+     "name": "Cơ sở dữ liệu & SQL",
+     "icon": "🗄️",
+     "desc": "Hệ quản trị CSDL, bảng, truy vấn SQL, thống kê dữ liệu"
+    },
+    {
+     "id": "LAPTRINH",
+     "name": "Lập trình & Thuật toán",
+     "icon": "🐍",
+     "desc": "Mã giả, Python/C++, thuật toán tìm kiếm – sắp xếp"
+    },
+    {
+     "id": "HUONGNGHIEP",
+     "name": "Hướng nghiệp & Ngành CNTT",
+     "icon": "🧑‍💻",
+     "desc": "Nghề nghiệp, quy trình phần mềm, ngành đào tạo"
+    }
+   ]
+  },
+  {
+   "id": "tienganh",
+   "name": "Tiếng Anh",
+   "icon": "🇬🇧",
+   "code": "TIENGANH",
+   "topics": [
+    {
+     "id": "NGUPHAP",
+     "name": "Ngữ pháp",
+     "icon": "🧱",
+     "desc": "Thì, so sánh kép, cấu trúc câu"
+    },
+    {
+     "id": "TUVUNG",
+     "name": "Từ vựng",
+     "icon": "📖",
+     "desc": "Chọn từ phù hợp ngữ cảnh"
+    },
+    {
+     "id": "DOCDIEN",
+     "name": "Đọc điền từ",
+     "icon": "📰",
+     "desc": "Điền từ vào đoạn văn"
+    }
+   ]
+  }
+ ]
+}

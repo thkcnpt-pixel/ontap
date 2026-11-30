@@ -111,8 +111,8 @@
 
     <!-- =========================================================
          SCREEN 2: TRANG CHỦ — WIZARD 3 BƯỚC
-         - Bước 1: Chọn môn học (bấm 1 môn tự chuyển sang Bước 2 hoặc nhảy thẳng Bước 3)
-         - Bước 2: Chọn nguồn đề (chỉ "Đề trường" hoặc "Đề ngoài", có nút Quay lại)
+         - Bước 1: Chọn môn học
+         - Bước 2: Chọn chuyên đề → mức độ (Nhận biết / Thông hiểu / Vận dụng / Vận dụng cao)
          - Bước 3: Cấu trúc & Tùy chỉnh + Chọn phần ôn + Nút Bắt đầu làm bài nổi bật
          ========================================================= -->
     <section id="screen-home" class="screen" data-screen="home" hidden>
@@ -120,15 +120,33 @@
         <div class="topbar__info">
           <span class="topbar__greet">Xin chào,</span>
           <strong id="user-email" class="topbar__user">...</strong>
+          <span id="user-role-badge" class="badge badge--info">🎓 Học sinh</span>
         </div>
         <div class="topbar__actions">
           <span id="pending-badge" class="badge badge--warn" title="Bài làm chờ đồng bộ" hidden>0</span>
+          <button type="button" id="btn-switch-role" class="btn btn--ghost btn--sm" title="Chuyển chế độ Học sinh / Giáo viên">⇄ Chế độ Giáo viên</button>
           <button type="button" class="icon-btn" data-action="open-settings" aria-label="Cài đặt">⚙️</button>
           <button type="button" id="btn-logout" class="icon-btn" aria-label="Đăng xuất">⏻</button>
         </div>
       </header>
 
       <main class="container">
+        <!-- Thanh điều khiển nhanh dành cho Chế độ Giáo viên (Hiện khi tài khoản ở chế độ Giáo viên) -->
+        <section id="home-teacher-quickbar" class="panel ai-hero-banner ai-hero-banner--teacher" hidden>
+          <div class="ai-hero-banner__main">
+            <div>
+              <span class="badge badge--warn">👨‍🏫 Không gian Giáo viên &amp; Hội đồng KHKT</span>
+              <h2 class="ai-hero-banner__title">Quản Lý Lớp Học, Kiểm Duyệt Học Sinh &amp; Ra Đề Online</h2>
+              <p class="muted small">Tạo lớp (cấp Mã Lớp 6 ký tự có kiểm duyệt), phát hành đề thi online theo ma trận (cấp Mã Đề 6 số), xem AI phân nhóm năng lực cả lớp hoặc mở Teacher Studio để trộn/in đề A4.</p>
+            </div>
+            <div class="ai-hero-banner__actions">
+              <button type="button" id="btn-open-teacher-screen" class="btn btn--primary">📊 Mở Quản Lý Lớp &amp; Ra Đề Online</button>
+              <a href="teacher_studio.html" class="btn btn--ghost">🖨️ Mở Teacher Studio (Trộn &amp; In Đề PDF/Word)</a>
+              <a href="system_handbook.html" class="btn btn--ghost">📘 Sổ Tay Hệ Thống &amp; Bàn Giao AI</a>
+            </div>
+          </div>
+        </section>
+
         <!-- Thanh chỉ báo tiến trình Wizard 3 bước -->
         <nav class="wizard-steps" aria-label="Các bước chuẩn bị bài thi">
           <div class="wizard-step is-active" data-step-indicator="1">
@@ -138,7 +156,7 @@
           <span class="wizard-step__line" aria-hidden="true"></span>
           <div class="wizard-step" data-step-indicator="2">
             <span class="wizard-step__num">2</span>
-            <span class="wizard-step__label">Nguồn đề</span>
+            <span class="wizard-step__label">Chuyên đề</span>
           </div>
           <span class="wizard-step__line" aria-hidden="true"></span>
           <div class="wizard-step" data-step-indicator="3">
@@ -149,9 +167,73 @@
 
         <!-- ==================== WIZARD BƯỚC 1: CHỌN MÔN HỌC ==================== -->
         <div id="wizard-step-1" class="wizard-pane" data-wizard-step="1">
+
+          <!-- Trung tâm AI Đánh giá năng lực & Tự học liên tục (BKT + IRT) -->
+          <section class="panel ai-hero-banner" aria-labelledby="h-ai-hero">
+            <div class="ai-hero-banner__main">
+              <div>
+                <span class="badge badge--info">🧠 AI Chẩn Đoán Năng Lực (Bayesian Knowledge Tracing &amp; IRT)</span>
+                <h2 id="h-ai-hero" class="ai-hero-banner__title">Hồ Sơ Năng Lực &amp; Dự Đoán Điểm Thi</h2>
+                <p id="home-ai-primary-gap" class="muted small">Hãy làm 1 bài kiểm tra để AI bắt đầu huấn luyện hồ sơ năng lực của bạn.</p>
+              </div>
+              <div class="ai-hero-stats">
+                <div class="ai-mini-stat">
+                  <small>Dự đoán điểm</small>
+                  <strong id="home-ai-predicted-score">5.5 đ</strong>
+                </div>
+                <div class="ai-mini-stat">
+                  <small>Độ hội tụ AI</small>
+                  <strong id="home-ai-confidence">25%</strong>
+                </div>
+                <div class="ai-mini-stat">
+                  <small>Dữ liệu học</small>
+                  <strong id="home-ai-total-q">0 câu</strong>
+                </div>
+              </div>
+            </div>
+            <div class="ai-hero-banner__actions">
+              <button type="button" id="btn-open-ai-screen" class="btn btn--primary btn--sm">📈 Xem Biểu Đồ Radar &amp; Chẩn Đoán Lỗ Hổng AI</button>
+              <button type="button" id="btn-home-quick-remedial" class="btn btn--ghost btn--sm">🎯 Sinh Đề AI Lấp Lỗ Hổng (12 câu)</button>
+            </div>
+          </section>
+
+          <!-- Khu vực Lớp học & Nhập Mã Đề Thi Online (Có kiểm duyệt của Giáo viên) -->
+          <section class="panel" aria-labelledby="h-classroom-student">
+            <div class="panel__head">
+              <h2 id="h-classroom-student" class="panel__title">🏫 Lớp Học &amp; Đề Thi Giáo Viên Giao</h2>
+              <span class="muted small">Có kiểm duyệt của giáo viên</span>
+            </div>
+
+            <div class="lms-dual-grid">
+              <!-- Ô 1: Nhập Mã Đề 6 số để thi ngay -->
+              <form id="form-enter-exam-code" class="lms-box" autocomplete="off">
+                <label for="input-exam-code" class="form__label">⚡ Nhập Mã Đề Thi Online (6 số)</label>
+                <div class="lms-inline-form">
+                  <input id="input-exam-code" type="text" class="input" placeholder="VD: 849201" maxlength="10" />
+                  <button type="submit" id="btn-submit-exam-code" class="btn btn--primary btn--sm">Vào thi</button>
+                </div>
+                <small class="muted xsmall">Nhập mã đề giáo viên phát hành để làm bài trực tuyến có bấm giờ.</small>
+              </form>
+
+              <!-- Ô 2: Nhập Mã Lớp 6 ký tự để xin vào lớp (Chờ GV duyệt) -->
+              <form id="form-join-class" class="lms-box" autocomplete="off">
+                <label for="input-class-code" class="form__label">🔑 Tham Gia Lớp Học (Chờ GV Duyệt)</label>
+                <div class="lms-inline-form">
+                  <input id="input-student-fullname" type="text" class="input" placeholder="Họ và tên thật của bạn..." required />
+                  <input id="input-class-code" type="text" class="input" placeholder="Mã lớp (6 ký tự)" maxlength="10" style="max-width:135px" required />
+                  <button type="submit" id="btn-submit-join-class" class="btn btn--ghost btn--sm">Xin vào lớp</button>
+                </div>
+                <small class="muted xsmall">Sau khi gửi, giáo viên sẽ kiểm duyệt tên của bạn trước khi mở đề nội bộ.</small>
+              </form>
+            </div>
+
+            <div id="student-my-classes-list" class="lms-class-list" style="margin-top:10px"></div>
+            <div id="student-assigned-exams-list" class="lms-exam-list" style="margin-top:10px"></div>
+          </section>
+
           <section class="panel" aria-labelledby="h-subject">
             <div class="panel__head">
-              <h2 id="h-subject" class="panel__title"><span class="step">1</span> Chọn môn học</h2>
+              <h2 id="h-subject" class="panel__title"><span class="step">1</span> Tự luyện theo môn học</h2>
               <span class="muted small">Chạm vào môn để tiếp tục</span>
             </div>
             <!-- Render động từ data/subjects.json -->
@@ -174,90 +256,23 @@
           </section>
         </div>
 
-        <!-- ==================== WIZARD BƯỚC 2: CHỌN NGUỒN ĐỀ ==================== -->
+        <!-- ==================== WIZARD BƯỚC 2: CHỌN CHUYÊN ĐỀ & MỨC ĐỘ ==================== -->
         <div id="wizard-step-2" class="wizard-pane" data-wizard-step="2" hidden>
           <div class="wizard-Subhead">
             <button type="button" id="btn-back-step-2" class="btn btn--ghost btn--sm">
               ← Quay lại chọn môn
             </button>
-            <span id="step2-subject-badge" class="badge badge--info"></span>
-          </div>
-
-          <section class="panel" aria-labelledby="h-source">
-            <h2 id="h-source" class="panel__title"><span class="step">2</span> Chọn nguồn đề</h2>
-            <p class="muted small">Chọn một nguồn đề bên dưới để chuyển sang cấu hình bài làm:</p>
-
-            <!-- Tối đa 2 nút: Đề trường và Đề ngoài -->
-            <div id="source-card-list" class="source-grid">
-              <button type="button" class="source-card" data-source-btn="truong">
-                <span class="source-card__icon" aria-hidden="true">🏫</span>
-                <span class="source-card__info">
-                  <strong class="source-card__title">Đề trường</strong>
-                  <small id="source-count-truong" class="muted">Đề cương &amp; ngân hàng câu hỏi chính khóa</small>
-                </span>
-                <span id="source-status-truong" class="status-badge status-badge--none">Chưa làm</span>
-                <span class="source-card__arrow" aria-hidden="true">›</span>
-              </button>
-
-              <button type="button" class="source-card" data-source-btn="ngoai">
-                <span class="source-card__icon" aria-hidden="true">🌐</span>
-                <span class="source-card__info">
-                  <strong class="source-card__title">Đề ngoài</strong>
-                  <small id="source-count-ngoai" class="muted">Đề sưu tầm &amp; luyện tập mở rộng</small>
-                </span>
-                <span id="source-status-ngoai" class="status-badge status-badge--none" hidden>Chưa làm</span>
-                <span class="source-card__arrow" aria-hidden="true">›</span>
-              </button>
-            </div>
-          </section>
-        </div>
-
-        <!-- ==================== WIZARD BƯỚC 2B (MỞ RỘNG CHO TOÁN > ĐỀ NGOÀI): CHỌN CHUYÊN ĐỀ & BÀI NHỎ ==================== -->
-        <div id="wizard-step-2b" class="wizard-pane" data-wizard-step="2b" hidden>
-          <div class="wizard-Subhead">
-            <button type="button" id="btn-back-step-2b" class="btn btn--ghost btn--sm">
-              ← Quay lại chọn nguồn đề
-            </button>
             <div class="chip-list">
-              <span id="step2b-subject-badge" class="badge badge--info">📐 Toán học</span>
-              <span id="step2b-source-badge" class="badge">Đề ngoài</span>
+              <span id="step2-subject-badge" class="badge badge--info"></span>
             </div>
           </div>
 
           <section class="panel" aria-labelledby="h-category">
-            <h2 id="h-category" class="panel__title"><span class="step">2.2</span> Chọn chuyên đề, chương &amp; bài ôn tập</h2>
-            <p class="muted small">Bấm vào chuyên đề (<strong>Tổng hợp</strong> hoặc <strong>Xác suất</strong>) để chọn chương và danh sách các bài nhỏ:</p>
+            <h2 id="h-category" class="panel__title"><span class="step">2</span> Chọn chuyên đề &amp; mức độ</h2>
+            <p class="muted small">Mở một chuyên đề, rồi chọn mức độ (Nhận biết → Vận dụng cao) hoặc ôn tất cả mức độ:</p>
 
-            <!-- Luôn hiển thị sẵn 2 danh mục Tổng hợp và Xác suất trong DOM để không bao giờ bị ẩn -->
-            <div id="category-accordion-list" class="category-list">
-              <div class="category-item is-open" data-category-id="tonghop">
-                <button type="button" class="category-item__header" aria-expanded="true">
-                  <span class="category-item__icon" aria-hidden="true">📚</span>
-                  <span class="category-item__info">
-                    <strong class="category-item__title">Tổng hợp</strong>
-                    <small class="category-item__desc muted">Các đề ôn tập tổng hợp kiến thức Giải tích &amp; Hình học</small>
-                  </span>
-                  <span class="category-item__chevron" aria-hidden="true">▾</span>
-                </button>
-                <div class="category-item__lessons">
-                  <!-- JS đổ danh sách các nút Bài 1, Bài 2... vào đây -->
-                </div>
-              </div>
-
-              <div class="category-item" data-category-id="xacsuat">
-                <button type="button" class="category-item__header" aria-expanded="false">
-                  <span class="category-item__icon" aria-hidden="true">🎲</span>
-                  <span class="category-item__info">
-                    <strong class="category-item__title">Xác suất</strong>
-                    <small class="category-item__desc muted">Tổ hợp, Xác suất cổ điển và Xác suất có điều kiện</small>
-                  </span>
-                  <span class="category-item__chevron" aria-hidden="true">▾</span>
-                </button>
-                <div class="category-item__lessons">
-                  <!-- JS đổ danh sách các nút Bài 1, Bài 2... vào đây -->
-                </div>
-              </div>
-            </div>
+            <!-- JS dựng danh sách chuyên đề từ data/catalog.json -->
+            <div id="category-accordion-list" class="category-list"></div>
           </section>
         </div>
 
@@ -269,8 +284,7 @@
             </button>
             <div class="chip-list">
               <span id="step3-subject-badge" class="badge badge--info"></span>
-              <span id="step3-source-badge" class="badge"></span>
-              <span id="step3-lesson-badge" class="badge badge--warn" hidden></span>
+              <span id="step3-scope-badge" class="badge badge--warn" hidden></span>
               <span id="step3-status-badge" class="status-badge status-badge--none">Chưa làm</span>
             </div>
           </div>
@@ -489,24 +503,348 @@
           <p id="result-sync-status" class="sync-status" role="status" aria-live="polite"></p>
         </section>
 
+        <!-- Hộp Chẩn Đoán Năng Lực AI Tức Thì (BKT + IRT + 6 Khuôn mẫu lỗi sai) -->
+        <section id="result-ai-diagnosis" hidden></section>
+
         <div class="action-grid">
           <button type="button" id="btn-retry-wrong" class="btn btn--primary">Chỉ làm lại những câu sai</button>
+          <button type="button" id="btn-result-remedial-ai" class="btn btn--ghost">🎯 Sinh đề AI lấp lỗ hổng (12 câu)</button>
           <button type="button" id="btn-retry-all" class="btn btn--ghost">Làm lại toàn bộ</button>
           <button type="button" id="btn-result-home" class="btn btn--ghost">Về trang chủ</button>
         </div>
 
         <section class="panel" aria-labelledby="h-review">
           <div class="panel__head">
-            <h2 id="h-review" class="panel__title">Xem lại bài làm</h2>
+            <h2 id="h-review" class="panel__title">Xem lại bài làm &amp; Hỏi Gia sư AI</h2>
             <label class="checkbox small">
               <input type="checkbox" id="review-only-wrong" />
               <span>Chỉ hiện câu sai</span>
             </label>
           </div>
           <div id="result-review" class="review-list">
-            <!-- renderer.js chèn các .question-card (chế độ review) -->
+            <!-- renderer.js chèn các .question-card (chế độ review) + nút Hỏi Gia sư AI -->
           </div>
         </section>
+      </main>
+
+      <footer class="app-footer">Dev by Thkc</footer>
+    </section>
+
+    <!-- =========================================================
+         SCREEN 5: TRUNG TÂM AI ĐÁNH GIÁ NĂNG LỰC HỌC SINH (BKT + IRT)
+         ========================================================= -->
+    <section id="screen-ai" class="screen" data-screen="ai" hidden>
+      <header class="topbar">
+        <div class="topbar__info">
+          <button type="button" id="btn-ai-back-home" class="btn btn--ghost btn--sm">← Trang chủ</button>
+          <strong class="topbar__user">🧠 AI Đánh Giá Năng Lực &amp; Lỗ Hổng Kiến Thức</strong>
+        </div>
+        <div class="topbar__actions">
+          <button type="button" id="btn-start-ai-remedial" class="btn btn--primary btn--sm">🎯 Sinh Đề AI Lấp Lỗ Hổng</button>
+        </div>
+      </header>
+
+      <main class="container">
+        <!-- Chỉ số tổng quan mô hình BKT & IRT -->
+        <section class="panel">
+          <div class="panel__head">
+            <h2 class="panel__title">📊 Mô Hình Dự Đoán Năng Lực (Bayesian Knowledge Tracing &amp; IRT)</h2>
+            <span class="badge badge--info">Tự động cập nhật sau mỗi bài làm</span>
+          </div>
+          <p class="muted small">
+            Hệ thống sử dụng thuật toán <strong>Truy vết Kiến thức Bayes (BKT)</strong> kết hợp <strong>Lý thuyết Ứng đáp Câu hỏi (IRT)</strong>: Bạn làm càng nhiều câu hỏi, hệ số nhiễu (đoán mò $P(G)$ và sơ suất $P(S)$) càng bị triệt tiêu và dự đoán điểm thi càng hội tụ chính xác.
+          </p>
+
+          <div class="ai-metrics-grid">
+            <div class="ai-metric-card">
+              <small class="muted">Dự đoán điểm THPT</small>
+              <strong id="ai-dash-predicted" class="ai-metric-card__val">5.5 / 10</strong>
+            </div>
+            <div class="ai-metric-card">
+              <small class="muted">Độ hội tụ dữ liệu AI</small>
+              <strong id="ai-dash-confidence" class="ai-metric-card__val">25%</strong>
+            </div>
+            <div class="ai-metric-card">
+              <small class="muted">Chỉ số năng lực IRT (θ)</small>
+              <strong id="ai-dash-theta" class="ai-metric-card__val">0.0</strong>
+            </div>
+            <div class="ai-metric-card">
+              <small class="muted">Dữ liệu đã huấn luyện</small>
+              <strong id="ai-dash-total-q" class="ai-metric-card__val">0 câu</strong>
+            </div>
+          </div>
+        </section>
+
+        <!-- Biểu đồ Radar 6 trục & Phễu nhận thức 4 mức độ -->
+        <div class="lms-dual-grid">
+          <section class="panel">
+            <div class="panel__head">
+              <h2 class="panel__title">🕸️ Bản Đồ Năng Lực 6 Trục (Radar)</h2>
+              <div class="chip-list">
+                <button type="button" class="btn btn--ghost btn--sm is-active" data-ai-radar-subj="toan">Toán</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="vatly">Vật lí</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="tinhoc">Tin học</button>
+              </div>
+            </div>
+            <div id="ai-radar-svg-wrap" class="ai-radar-wrap"></div>
+          </section>
+
+          <section class="panel">
+            <h2 class="panel__title">📐 Phễu Nhận Thức &amp; Đứt Gãy 4 Mệnh Đề Đúng/Sai</h2>
+            <p class="muted small">Phân tích xác suất thành thạo theo 4 mức độ nhận thức và tỷ lệ đúng ở từng mệnh đề <code>a, b, c, d</code> Phần II:</p>
+            <div id="ai-cognitive-bars" class="ai-bars-list"></div>
+            <h3 class="small" style="margin:14px 0 8px;color:var(--text-muted)">Tỷ lệ chính xác theo từng mệnh đề câu Đúng/Sai:</h3>
+            <div id="ai-statement-funnel" class="ai-stmt-grid"></div>
+          </section>
+        </div>
+
+        <!-- Cây Tri Thức Chẩn Đoán Đa Tầng & Bộ Não AI Suy Luận 4 Bước -->
+        <section class="panel">
+          <div class="panel__head">
+            <h2 class="panel__title">🌳 Cây Tri Thức Đa Tầng &amp; AI Suy Luận Theo Phương Pháp Cố Định 4 Bước</h2>
+            <button type="button" id="btn-run-deep-ai" class="btn btn--primary btn--sm">🧠 Chạy AI Suy Luận Sâu</button>
+          </div>
+          <p class="muted small">
+            Hệ thống bóc tách năng lực từ <strong>Miền Tư Duy Lớn</strong> (Toán Số / Toán Hình / Toán Số Liệu) xuống từng <strong>Chuyên đề</strong> và từng <strong>Dạng bài chuyên biệt</strong>, kết hợp Mạng Nơ-ron <code>MLP(12→16→6)</code> &amp; Gemini 2.5 Flash để suy luận nhân-quả.
+          </p>
+
+          <div id="ai-neuro-reasoning-box" style="margin-top:12px"></div>
+          <div id="ai-knowledge-tree-wrap" class="kg-tree" style="margin-top:14px"></div>
+        </section>
+
+        <!-- 6 Khuôn mẫu thiếu sót đã huấn luyện -->
+        <section class="panel">
+          <div class="panel__head">
+            <h2 class="panel__title">🧬 6 Khuôn Mẫu Thiếu Sót Đã Huấn Luyện (Pre-trained Error Archetypes)</h2>
+          </div>
+          <p class="muted small">AI theo dõi thời gian phản hồi từng câu (<code>timePerQuestion</code>), loại câu hỏi 3D và bước biến đổi để chẩn đoán đúng căn nguyên gây mất điểm:</p>
+          <div id="ai-archetypes-grid" class="ai-archetypes-grid"></div>
+        </section>
+
+        <!-- Cấu hình Gemini API Key & Cloudflare Worker Proxy cho Gia sư Socratic -->
+        <section class="panel">
+          <h2 class="panel__title">🤖 Cấu Hình Lõi LLM Suy Luận (Cloudflare Worker Proxy / Gemini API Key)</h2>
+          <p class="muted small">Để vài trăm học sinh sử dụng AI suy luận Gemini 2.5 Flash miễn phí mà <strong>không cần tự nhập Key</strong>, bạn chỉ cần deploy file <code>cloudflare-worker/gemini-proxy.js</code> rồi dán URL Worker vào ô dưới (hoặc nhập trực tiếp Gemini API Key cá nhân):</p>
+          <form id="form-gemini-key" class="form" style="margin-top:8px">
+            <div class="lms-inline-form">
+              <input id="input-ai-proxy-url" type="url" class="input" placeholder="URL Cloudflare Worker Proxy (VD: https://thkc-ai.workers.dev) — Khuyên dùng" />
+              <input id="input-gemini-key" type="password" class="input" placeholder="Hoặc Gemini API Key (AIzaSy...)" />
+              <button type="submit" class="btn btn--primary btn--sm">Lưu cấu hình AI</button>
+            </div>
+          </form>
+        </section>
+      </main>
+
+      <footer class="app-footer">Dev by Thkc</footer>
+    </section>
+
+    <!-- =========================================================
+         SCREEN 6: TRUNG TÂM GIÁO VIÊN — QUẢN LÝ LỚP, KIỂM DUYỆT & RA ĐỀ ONLINE
+         ========================================================= -->
+    <section id="screen-teacher" class="screen" data-screen="teacher" hidden>
+      <header class="topbar">
+        <div class="topbar__info">
+          <button type="button" id="btn-teacher-back-home" class="btn btn--ghost btn--sm">← Trang chủ</button>
+          <strong class="topbar__user">👨‍🏫 Quản Lý Lớp Học, Kiểm Duyệt &amp; Ra Đề Online</strong>
+        </div>
+        <div class="topbar__actions">
+          <a href="system_handbook.html" class="btn btn--ghost btn--sm">📘 Sổ Tay Hệ Thống</a>
+          <a href="teacher_studio.html" class="btn btn--ghost btn--sm">🖨️ Mở Teacher Studio (Trộn &amp; In Đề A4)</a>
+        </div>
+      </header>
+
+      <main class="container">
+        <div class="lms-dual-grid">
+          <!-- Khung 1: Tạo Lớp Học & Kiểm Duyệt Học Sinh -->
+          <section class="panel">
+            <h2 class="panel__title">🏫 1. Tạo Lớp &amp; Kiểm Duyệt Học Sinh</h2>
+            <p class="muted small">Khi học sinh nhập Mã Lớp, yêu cầu sẽ nằm ở trạng thái <strong>Chờ duyệt</strong> cho tới khi bạn bấm Duyệt.</p>
+
+            <form id="form-create-class" class="form" style="margin-top:10px">
+              <div class="lms-inline-form">
+                <input id="teacher-class-name" type="text" class="input" placeholder="Tên lớp (VD: 12A1 - Ôn Thi THPT)" required />
+                <select id="teacher-class-subject" class="input" style="max-width:130px">
+                </select>
+                <button type="submit" id="btn-create-class" class="btn btn--primary btn--sm">+ Tạo lớp</button>
+              </div>
+              <label class="checkbox small" style="margin-top:6px">
+                <input type="checkbox" id="teacher-class-approval" checked />
+                <span>Bắt buộc Giáo viên kiểm duyệt học sinh trước khi cho vào lớp</span>
+              </label>
+            </form>
+
+            <div id="teacher-classes-list" class="lms-teacher-classes" style="margin-top:14px"></div>
+          </section>
+
+          <!-- Khung 2: Trình Dựng Ma Trận Đề Thi Tùy Chỉnh (Exam Blueprint Builder) -->
+          <section class="panel">
+            <h2 class="panel__title">🚀 2. Trình Dựng Ma Trận Đề Thi Tùy Chỉnh (Cấp Mã Đề 6 Số)</h2>
+            <p class="muted small">Thiết kế cấu trúc đề hoàn chỉnh theo nhiều chuyên đề, dạng câu (Phần I/II/III) &amp; tỉ lệ mức độ (NB · TH · VD · VDC), xem trước/đổi từng câu rồi phát hành Online hoặc đẩy sang Teacher Studio in A4.</p>
+
+            <form id="form-create-assignment" class="form" style="margin-top:10px">
+              <div class="form__group">
+                <label class="form__label" for="exam-title-input">Tên bài kiểm tra / Đề thi</label>
+                <input id="exam-title-input" type="text" class="input" placeholder="VD: Đề thi thử THPT 2025 — Lần 1" required />
+              </div>
+
+              <div class="lms-inline-form">
+                <div style="flex:1">
+                  <label class="form__label" for="exam-subject-select">Môn học</label>
+                  <select id="exam-subject-select" class="input">
+                  </select>
+                </div>
+                <div style="width:120px">
+                  <label class="form__label" for="exam-duration-input">Thời gian (phút)</label>
+                  <input id="exam-duration-input" type="number" class="input" min="5" max="180" value="90" />
+                </div>
+              </div>
+
+              <div class="form__group">
+                <label class="form__label" for="exam-class-select">Phạm vi giao đề &amp; Kiểm duyệt</label>
+                <select id="exam-class-select" class="input">
+                  <option value="">🌐 Mở tự do theo Mã Đề 6 số</option>
+                </select>
+              </div>
+
+              <!-- Bộ Mẫu cấu trúc nhanh (1-Click Presets) -->
+              <div class="blueprint-presets">
+                <span class="small muted">Mẫu nhanh:</span>
+                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="thpt_toan">🎯 Chuẩn THPT Toán (12-4-6 · 90p)</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="thpt_khtn">⚡ Chuẩn THPT Lý/Tin (18-4-6 · 50p)</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="kt_45p">📝 Kiểm tra 45p (12-2-4)</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="kt_15p">⏱️ Kiểm tra 15p (8-1-1)</button>
+              </div>
+
+              <!-- Bảng Ma trận Đặc tả Đa dòng -->
+              <div class="blueprint-table-wrap">
+                <table class="blueprint-table" aria-label="Bảng ma trận đặc tả đề thi">
+                  <thead>
+                    <tr>
+                      <th>Chuyên đề</th>
+                      <th style="width:108px">Dạng phần</th>
+                      <th style="width:52px" title="Nhận biết">NB</th>
+                      <th style="width:52px" title="Thông hiểu">TH</th>
+                      <th style="width:52px" title="Vận dụng">VD</th>
+                      <th style="width:52px" title="Vận dụng cao">VDC</th>
+                      <th style="width:92px">Tồn kho</th>
+                      <th style="width:34px"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="blueprint-rows-body"></tbody>
+                </table>
+              </div>
+
+              <div class="blueprint-toolbar">
+                <button type="button" id="btn-add-blueprint-row" class="btn btn--ghost btn--sm">+ Thêm dòng chuyên đề</button>
+                <label class="checkbox small">
+                  <input type="checkbox" id="blueprint-allow-fallback" checked />
+                  <span>Tự bù từ mức độ liền kề nếu thiếu</span>
+                </label>
+              </div>
+
+              <!-- Thanh tổng kết số câu, điểm thang 10 & tỉ lệ nhận thức -->
+              <div id="blueprint-summary-bar" class="blueprint-summary"></div>
+
+              <!-- Thao tác Xem trước / Chốt câu hỏi / Đẩy sang Teacher Studio -->
+              <div class="blueprint-draft-actions">
+                <button type="button" id="btn-generate-draft" class="btn btn--ghost btn--sm">🎲 Sinh &amp; Xem Trước Bộ Câu Hỏi</button>
+                <button type="button" id="btn-send-draft-studio" class="btn btn--ghost btn--sm">🖨️ Đẩy Đề Sang Teacher Studio (In PDF/Word)</button>
+              </div>
+
+              <div id="blueprint-draft-preview" class="blueprint-draft-box" hidden></div>
+
+              <label class="checkbox small">
+                <input type="checkbox" id="exam-require-approval" checked />
+                <span>Nếu giao theo lớp: Chỉ học sinh đã được Giáo viên duyệt mới được mở đề</span>
+              </label>
+
+              <button type="submit" id="btn-publish-exam" class="btn btn--primary btn--block">🚀 Phát Hành Đề Online &amp; Lấy Mã Đề 6 Số</button>
+            </form>
+
+            <h3 class="small" style="margin:14px 0 8px;color:var(--text-muted)">Danh sách đề đã phát hành:</h3>
+            <div id="teacher-assignments-list" class="lms-exam-list"></div>
+          </section>
+        </div>
+
+        <!-- Khung 3: Bảng Điểm Trực Tuyến & AI Đánh Giá Toàn Lớp -->
+        <section class="panel">
+          <div class="panel__head">
+            <h2 class="panel__title">📊 3. Đánh Giá Học Sinh Bằng AI &amp; Xuất Số Liệu Thực Nghiệm KHKT</h2>
+            <button type="button" id="btn-export-khkt-csv" class="btn btn--ghost btn--sm">📥 Xuất CSV Thực Nghiệm KHKT</button>
+          </div>
+          <div id="teacher-ai-analytics-panel"></div>
+        </section>
+
+        <div class="lms-dual-grid">
+          <!-- Khung 4: Giáo Viên Tự Đưa Đề Riêng Lên Web (Word / Văn bản / JSON / AI Parser) -->
+          <section class="panel">
+            <h2 class="panel__title">📝 4. Giáo Viên Tự Đưa Đề Riêng Lên Web (Word / JSON / AI)</h2>
+            <p class="muted small">Dán trực tiếp văn bản đề từ Word/Google Docs hoặc tải file <code>.json</code>. Hệ thống tự gán nhãn Chuyên đề &amp; Mức độ, lưu gọn vào 1 tài liệu riêng và cấp Mã Đề 6 số.</p>
+
+            <div class="form" style="margin-top:10px">
+              <div class="form__group">
+                <label class="form__label" for="custom-exam-title">Tên đề riêng của Giáo viên</label>
+                <input id="custom-exam-title" type="text" class="input" placeholder="VD: Đề ôn tập chuyên đề Hình không gian — Cô Lan" />
+              </div>
+
+              <div class="lms-inline-form">
+                <div style="flex:1">
+                  <label class="form__label" for="custom-exam-subject">Môn học</label>
+                  <select id="custom-exam-subject" class="input"></select>
+                </div>
+                <div style="width:115px">
+                  <label class="form__label" for="custom-exam-duration">Phút</label>
+                  <input id="custom-exam-duration" type="number" class="input" min="5" max="180" value="45" />
+                </div>
+              </div>
+
+              <div class="form__group">
+                <label class="form__label" for="custom-exam-class">Giao cho lớp (tùy chọn)</label>
+                <select id="custom-exam-class" class="input">
+                  <option value="">🌐 Mở tự do theo Mã Đề 6 số</option>
+                </select>
+              </div>
+
+              <div class="form__group">
+                <label class="form__label" for="custom-exam-raw-text">Dán nội dung đề từ Word / Google Docs (hoặc tải file .json bên dưới)</label>
+                <textarea id="custom-exam-raw-text" rows="6" class="input" placeholder="Câu 1: Đạo hàm của hàm số $y = x^3 - 3x$ là&#10;*A. $y' = 3x^2 - 3$&#10;B. $y' = x^2 - 3$&#10;C. $y' = 3x^2$&#10;D. $y' = 3x - 3$&#10;Lời giải: Áp dụng công thức $(x^n)' = n x^{n-1}$..."></textarea>
+              </div>
+
+              <div class="blueprint-toolbar">
+                <button type="button" id="btn-parse-word-offline" class="btn btn--ghost btn--sm">⚡ Bóc Tách Nhanh (Offline)</button>
+                <button type="button" id="btn-parse-word-gemini" class="btn btn--ghost btn--sm">✨ Bóc Tách &amp; Gắn Nhãn Bằng Gemini AI</button>
+                <label class="btn btn--ghost btn--sm" style="cursor:pointer">
+                  📤 Tải .json
+                  <input id="custom-exam-json-file" type="file" accept=".json,application/json" hidden />
+                </label>
+              </div>
+
+              <div id="custom-exam-parsed-preview" class="blueprint-draft-box" hidden></div>
+
+              <label class="checkbox small">
+                <input type="checkbox" id="custom-exam-allow-harvest" checked />
+                <span>🌱 <strong>Cho phép hệ thống chọn lọc câu hỏi tốt từ đề này vào kho chung</strong> (chỉ thăng hạng tự động sau khi có &ge; 10 học sinh làm bài đạt độ phân biệt <code>r_pb &ge; 0.25</code> &amp; không trùng lặp)</span>
+              </label>
+
+              <button type="button" id="btn-save-publish-custom-exam" class="btn btn--primary btn--block">💾 Lưu Đề Riêng &amp; Phát Hành Mã Đề 6 Số</button>
+            </div>
+          </section>
+
+          <!-- Khung 5: Kho Thu Nhận Có Chọn Lọc & Bảng Báo Lỗi / Sửa Nóng Câu Hỏi -->
+          <section class="panel">
+            <div class="panel__head">
+              <h2 class="panel__title">🔬 5. Kiểm Định Câu Hỏi Chọn Lọc &amp; Xử Lý Báo Lỗi</h2>
+              <button type="button" id="btn-export-overlay-json" class="btn btn--ghost btn--sm" title="Xuất gói Lớp phủ trên Firestore về máy để gộp vào Git">📥 Xuất Gói Đồng Bộ Git</button>
+            </div>
+            <p class="muted small">Theo dõi chỉ số thực nghiệm (<code>p_i</code>, <code>r_pb</code>, SimHash) của các câu ứng viên và hiệu chỉnh nóng nhãn Chuyên đề / Mức độ trực tiếp trên Lớp phủ Delta-Sync.</p>
+
+            <h3 class="small" style="margin:10px 0 6px;color:var(--text-muted)">🌱 Kho câu hỏi ứng viên chờ / đã kiểm định:</h3>
+            <div id="teacher-candidates-list" class="blueprint-draft-box" style="max-height:210px"></div>
+
+            <h3 class="small" style="margin:14px 0 6px;color:var(--text-muted)">🚩 Phản hồi báo lỗi &amp; Góp ý nhãn câu hỏi:</h3>
+            <div id="teacher-errata-list" class="blueprint-draft-box" style="max-height:230px"></div>
+          </section>
+        </div>
       </main>
 
       <footer class="app-footer">Dev by Thkc</footer>

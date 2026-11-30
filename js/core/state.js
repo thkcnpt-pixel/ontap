@@ -7,17 +7,6 @@
    Hằng số
    -------------------------------------------------------------------------- */
 
-/** Nguồn đề hợp lệ (chỉ có "Đề trường" và "Đề ngoài"). */
-export const SOURCES = Object.freeze({
-  TRUONG: 'truong',
-  NGOAI: 'ngoai',
-});
-
-export const SOURCE_LABELS = Object.freeze({
-  truong: 'Đề trường',
-  ngoai: 'Đề ngoài',
-});
-
 /** Các phần ôn (dạng câu hỏi) theo format đề mới. */
 export const QUIZ_PARTS = Object.freeze([
   { id: 1, type: 'mcq', label: 'Phần 1: Trắc nghiệm nhiều lựa chọn' },
@@ -44,11 +33,10 @@ const SETTINGS_CACHE_PREFIX = 'thkc_settings_';
  * @typedef {Object} QuizState
  * @property {string|null} subjectId
  * @property {string}      subjectName
- * @property {string|null} source
- * @property {string|null} categoryId
- * @property {string|null} categoryName
- * @property {string|null} lessonId
- * @property {string|null} lessonName
+ * @property {string|null} topicId       Mã chuyên đề (null = tất cả chuyên đề)
+ * @property {string|null} topicName
+ * @property {string|null} levelId       NB | TH | VD | VDC (null = tất cả mức độ)
+ * @property {string|null} levelName
  * @property {number[]}    parts         Các phần ôn được chọn (1, 2, 3)
  * @property {Array<Object>} questions   Danh sách câu (đã lọc phần + xáo trộn)
  * @property {Object<string, any>} answers Map qid -> câu trả lời người dùng
@@ -65,43 +53,48 @@ export function createEmptyQuiz() {
   return {
     subjectId: null,
     subjectName: '',
-    source: null,
-    categoryId: null,
-    categoryName: null,
-    lessonId: null,
-    lessonName: null,
+    topicId: null,
+    topicName: null,
+    levelId: null,
+    levelName: null,
+    assignmentId: null,
+    assignmentTitle: null,
     parts: [1, 2, 3],
     questions: [],
     answers: {},
     checked: {},
+    timePerQuestion: {},
+    tabSwitches: 0,
     currentIndex: 0,
     startedAt: 0,
     durationSec: 0,
     submitted: false,
     isRetry: false,
+    isRemedial: false,
   };
 }
 
 const state = {
-  /** @type {{uid: string, email: string} | null} */
+  /** @type {{uid: string, email: string, role?: 'student'|'teacher'|'admin', displayName?: string, viewRole?: 'student'|'teacher'} | null} */
   user: null,
   settings: { ...DEFAULT_SETTINGS },
-  /** @type {Array<{id: string, name: string, icon: string, sources: string[]}>} */
+  /** @type {Array<{id: string, name: string, icon: string, total: number}>} */
   subjects: [],
   selection: {
-    /** @type {'1'|'2'|'2b'|'3'|number} */
+    /** @type {1|2|3} */
     wizardStep: 1,
     subjectId: null,
-    source: SOURCES.TRUONG,
-    categoryId: null,
-    categoryName: null,
-    lessonId: null,
-    lessonName: null,
+    topicId: null,
+    topicName: null,
+    levelId: null,
+    levelName: null,
     parts: [1, 2, 3],
   },
   quiz: createEmptyQuiz(),
   /** Kết quả lần nộp gần nhất (dùng cho màn Kết quả & "làm lại câu sai") */
   lastResult: null,
+  /** Mô hình AI BKT + IRT của học sinh hiện tại */
+  aiModel: null,
   online: typeof navigator !== 'undefined' ? navigator.onLine : true,
   pendingCount: 0,
 };
@@ -231,13 +224,10 @@ export function resetSession() {
   state.selection = {
     wizardStep: 1,
     subjectId: null,
-    source: SOURCES.TRUONG,
-    categoryId: null,
-    categoryName: null,
-    chapterId: null,
-    chapterName: null,
-    lessonId: null,
-    lessonName: null,
+    topicId: null,
+    topicName: null,
+    levelId: null,
+    levelName: null,
     parts: [1, 2, 3],
   };
   state.quiz = createEmptyQuiz();

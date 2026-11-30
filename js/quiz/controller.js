@@ -8,9 +8,19 @@
    Dev by Thkc
    ========================================================================== */
 
-import { getState, setState, patchState, SOURCE_LABELS } from '../core/state.js';
+import { getState, setState, patchState } from '../core/state.js';
 import { navigate, setLeaveGuard } from '../core/router.js';
 import { saveResult } from '../services/history.service.js';
+import {
+  updateAiModelAfterQuiz,
+  explainMistakeWithAi,
+  generateAdaptiveRemedialQuiz,
+} from '../services/ai-diagnostic.service.js';
+import { submitAssignmentResult } from '../services/classroom.service.js';
+import {
+  submitQuestionErrataReport,
+  REPORT_ISSUE_TYPES,
+} from '../services/question-harvester.service.js';
 import { prepareQuizQuestions } from './shuffle.js';
 import { gradeQuestion, gradeQuiz, isAnswered } from './grader.js';
 import {
@@ -22,6 +32,9 @@ import {
 
 /** @type {number|null} */
 let timerId = null;
+
+/** Thời điểm lần cuối người dùng tương tác/chuyển câu (để tính timePerQuestion cho AI) */
+let lastInteractionAt = 0;
 
 /** @type {Map<string, HTMLElement>} q.key -> .question-card trong màn làm bài */
 const cardMap = new Map();
@@ -72,6 +85,19 @@ export function initQuizController({ confirm, toast } = {}) {
     if (e.key === 'ArrowRight') { e.preventDefault(); nextQuestion(); }
   });
 
+  // Giám sát chuyển tab / rời cửa sổ khi đang làm đề thi (Anti-cheat & Behavioral AI)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && document.body.dataset.screen === 'quiz') {
+      const quiz = getState('quiz');
+      if (quiz && !quiz.submitted) {
+        quiz.tabSwitches = (Number(quiz.tabSwitches) || 0) + 1;
+        if (quiz.assignmentId) {
+          toastFn?.(`⚠️ Cảnh báo giám sát thi: Bạn đã rời màn hình làm bài (${quiz.tabSwitches} lần). Giáo viên sẽ thấy thông tin này.`, 'warning');
+        }
+      }
+    }
+  });
+
   // Nút Thoát bài làm
   document.getElementById('btn-quiz-exit')?.addEventListener('click', async () => {
     await navigate('home');
@@ -82,9 +108,29 @@ export function initQuizController({ confirm, toast } = {}) {
     requestSubmitQuiz();
   });
 
-  // Màn hình Kết quả: 3 nút hành động + bộ lọc xem lại
+  // Màn hình Kết quả: các nút hành động + nút Sinh Đề AI Lấp Lỗ Hổng + bộ lọc xem lại
   document.getElementById('btn-retry-wrong')?.addEventListener('click', () => retryWrongQuestions());
   document.getElementById('btn-retry-all')?.addEventListener('click', () => retryAllQuestions());
+  document.getElementById('btn-result-remedial-ai')?.addEventListener('click', async () => {
+    const last = getState('lastResult');
+    const subj = last?.subjectId || 'toan';
+    toastFn?.('🧠 AI đang phân tích lỗ hổng và rút trích đề khắc phục cá nhân hóa...', 'info');
+    try {
+      const remedial = await generateAdaptiveRemedialQuiz(subj, 12);
+      if (remedial.questions.length > 0) {
+        await startQuiz({
+          subjectId: remedial.subjectId,
+          subjectName: remedial.subjectName,
+          questions: remedial.questions,
+          isRetry: false,
+          isRemedial: true,
+        });
+      }
+    } catch (err) {
+      console.error('[ai] Lỗi tạo đề khắc phục:', err);
+      toastFn?.('Không thể tạo đề khắc phục lúc này.', 'error');
+    }
+  });
   document.getElementById('btn-result-home')?.addEventListener('click', () => {
     patchState('selection', { wizardStep: 1 });
     navigate('home');
@@ -105,48 +151,57 @@ export function initQuizController({ confirm, toast } = {}) {
  * @param {Object} params
  * @param {string} params.subjectId
  * @param {string} params.subjectName
- * @param {'truong'|'ngoai'|'all'} params.source
+ * @param {string|null} [params.topicId=null]   Chuyên đề (null = trộn)
+ * @param {string|null} [params.levelId=null]   Mức độ (null = trộn)
  * @param {Array<import('../services/data.service.js').Question>} params.questions
  * @param {boolean} [params.isRetry=false]
+ * @param {boolean} [params.isRemedial=false]
+ * @param {string|null} [params.assignmentId=null]
+ * @param {number|null} [params.customDurationMin=null]
  */
 export async function startQuiz({
   subjectId,
   subjectName,
-  source,
-  categoryId = null,
-  chapterId = null,
-  lessonId = null,
+  topicId = null,
+  levelId = null,
+  assignmentId = null,
+  customDurationMin = null,
   questions,
   isRetry = false,
+  isRemedial = false,
 }) {
   const settings = getState('settings');
   const prepared = prepareQuizQuestions(questions, settings);
 
   if (!prepared.length) {
-    toastFn?.('Không có câu hỏi nào trong nguồn đề này.', 'warning');
+    toastFn?.('Không có câu hỏi nào trong phạm vi đã chọn.', 'warning');
     return false;
   }
 
   stopTimer();
   cardMap.clear();
 
-  const durationSec = Math.max(0, Number(settings.timeLimit) || 0) * 60;
+  const limitMin = customDurationMin !== null ? Number(customDurationMin) : Number(settings.timeLimit);
+  const durationSec = Math.max(0, limitMin || 0) * 60;
+  lastInteractionAt = Date.now();
 
   setState('quiz', {
     subjectId,
     subjectName,
-    source,
-    categoryId: categoryId || null,
-    chapterId: chapterId || null,
-    lessonId: lessonId || null,
+    topicId: topicId || null,
+    levelId: levelId || null,
+    assignmentId: assignmentId || null,
     questions: prepared,
     answers: {},
     checked: {},
+    timePerQuestion: {},
+    tabSwitches: 0,
     currentIndex: 0,
     startedAt: Date.now(),
     durationSec,
     submitted: false,
     isRetry,
+    isRemedial,
   });
 
   renderQuizScreen();
@@ -182,11 +237,10 @@ function renderQuizScreen() {
 
   // Tiêu đề môn học trên Header
   const subjectEl = document.getElementById('quiz-subject');
-  const sourceLabel = SOURCE_LABELS[quiz.source] || '';
   if (subjectEl) {
     subjectEl.textContent = quiz.isRetry
       ? `${quiz.subjectName} (Làm lại câu sai)`
-      : `${quiz.subjectName}${sourceLabel ? ` · ${sourceLabel}` : ''}`;
+      : quiz.subjectName;
   }
 
   // Dựng danh sách thẻ câu hỏi
@@ -231,6 +285,13 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
 
   // Nếu câu này đã bị khóa do chấm tức thì trước đó -> bỏ qua
   if (quiz.checked[questionKey] && question.type !== 'short') return;
+
+  // Cộng dồn thời gian suy nghĩ cho câu hỏi này (phục vụ AI phát hiện Đoán mò < 11s hoặc Bẫy tính toán > 75s)
+  const now = Date.now();
+  const deltaSec = Math.min(180, Math.max(1, Math.round((now - (lastInteractionAt || quiz.startedAt || now)) / 1000)));
+  lastInteractionAt = now;
+  quiz.timePerQuestion = quiz.timePerQuestion || {};
+  quiz.timePerQuestion[questionKey] = (Number(quiz.timePerQuestion[questionKey]) || 0) + deltaSec;
 
   quiz.answers[questionKey] = value;
 
@@ -508,16 +569,28 @@ export async function submitQuiz(opts = {}) {
     ...graded,
     subjectId: quiz.subjectId,
     subjectName: quiz.subjectName,
-    source: quiz.source,
-    categoryId: quiz.categoryId || null,
-    chapterId: quiz.chapterId || null,
-    lessonId: quiz.lessonId || null,
+    topicId: quiz.topicId || null,
+    levelId: quiz.levelId || null,
+    assignmentId: quiz.assignmentId || null,
     durationSec,
+    timePerQuestion: { ...(quiz.timePerQuestion || {}) },
+    tabSwitches: Number(quiz.tabSwitches) || 0,
     isRetry: quiz.isRetry,
+    isRemedial: Boolean(quiz.isRemedial),
     createdAt: Date.now(),
     questions: quiz.questions,
     answers: { ...quiz.answers },
   };
+
+  // Chạy cập nhật mô hình AI (Bayesian Knowledge Tracing + IRT + 6 Khuôn mẫu lỗi sai)
+  let sessionDiagnosis = null;
+  try {
+    const aiOut = await updateAiModelAfterQuiz(fullResult);
+    sessionDiagnosis = aiOut.sessionDiagnosis;
+    fullResult.aiDiagnosis = sessionDiagnosis;
+  } catch (err) {
+    console.warn('[controller] Cập nhật AI model lỗi:', err);
+  }
 
   setState('lastResult', fullResult);
   renderResultScreen(fullResult);
@@ -527,11 +600,14 @@ export async function submitQuiz(opts = {}) {
   const syncEl = document.getElementById('result-sync-status');
   if (syncEl) {
     syncEl.className = 'sync-status';
-    syncEl.textContent = 'Đang lưu kết quả...';
+    syncEl.textContent = 'Đang lưu kết quả & cập nhật mô hình AI...';
   }
 
   try {
     const { status } = await saveResult(fullResult);
+    if (quiz.assignmentId) {
+      await submitAssignmentResult(quiz.assignmentId, fullResult, sessionDiagnosis);
+    }
     updateResultSyncBadge(status);
   } catch (err) {
     console.error('[controller] Lỗi lưu kết quả:', err);
@@ -550,10 +626,10 @@ export function updateResultSyncBadge(status) {
   syncEl.classList.remove('is-ok', 'is-pending', 'is-error');
   if (status === 'synced') {
     syncEl.classList.add('is-ok');
-    syncEl.textContent = '✓ Đã đồng bộ kết quả lên đám mây.';
+    syncEl.textContent = '✓ Đã đồng bộ kết quả & cập nhật mô hình AI lên đám mây.';
   } else if (status === 'queued') {
     syncEl.classList.add('is-pending');
-    syncEl.textContent = '⏳ Đang offline — kết quả đã lưu vào máy và sẽ tự đồng bộ khi có mạng.';
+    syncEl.textContent = '⏳ Đang offline — kết quả & dữ liệu AI đã lưu vào máy, tự đồng bộ khi có mạng.';
   } else {
     syncEl.classList.add('is-error');
     syncEl.textContent = '⚠ Không thể lưu kết quả.';
@@ -577,10 +653,7 @@ function renderResultScreen(result) {
   if (scoreEl) scoreEl.textContent = String(earnedDisplay);
   if (totalEl) totalEl.textContent = String(result.total);
   if (percentEl) percentEl.textContent = `${result.score} điểm (${result.percent}%)`;
-  if (subjectEl) {
-    const srcLabel = SOURCE_LABELS[result.source] || '';
-    subjectEl.textContent = `${result.subjectName}${srcLabel ? ` · ${srcLabel}` : ''}`;
-  }
+  if (subjectEl) subjectEl.textContent = result.subjectName;
 
   // Thống kê
   document.getElementById('result-correct').textContent = String(result.correct);
@@ -597,11 +670,41 @@ function renderResultScreen(result) {
       : 'Đã đúng toàn bộ câu hỏi 🎉';
   }
 
+  // Hiển thị hộp Chẩn Đoán Năng Lực AI Tức Thì ngay trên màn Kết quả
+  const aiBox = document.getElementById('result-ai-diagnosis');
+  if (aiBox && result.aiDiagnosis) {
+    const diag = result.aiDiagnosis;
+    const archHtml = Array.isArray(diag.topArchetypes) && diag.topArchetypes.length > 0
+      ? `<div class="ai-tag-list">${diag.topArchetypes
+          .map((a) => `<span class="ai-archetype-chip" style="--arch-color:${a.color || '#7aa2f7'}">${a.icon} ${a.name} (${a.count} câu)</span>`)
+          .join('')}</div>`
+      : '';
+    const weakHtml = diag.weakestAxis
+      ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${diag.weakestAxis.label}</strong> (Xác suất thành thạo BKT: <strong>${diag.weakestAxis.masteryPercent}%</strong>)</p>`
+      : '';
+
+    aiBox.innerHTML = `
+      <div class="ai-result-card">
+        <div class="ai-result-card__head">
+          <span class="badge badge--info">🧠 Chẩn đoán AI (BKT + IRT)</span>
+          <span class="small muted">Dự đoán năng lực: <strong>${diag.predictedScore10}đ</strong> · Độ hội tụ: <strong>${diag.confidencePercent}%</strong></span>
+        </div>
+        <h3 class="ai-result-card__title">${diag.headline}</h3>
+        ${archHtml}
+        <p class="ai-result-card__desc">${diag.recommendation}</p>
+        ${weakHtml}
+      </div>
+    `;
+    aiBox.hidden = false;
+  } else if (aiBox) {
+    aiBox.hidden = true;
+  }
+
   // Reset checkbox lọc câu sai
   const onlyWrongChk = /** @type {HTMLInputElement} */ (document.getElementById('review-only-wrong'));
   if (onlyWrongChk) onlyWrongChk.checked = false;
 
-  // Danh sách xem lại bài làm kèm Accordion lời giải
+  // Danh sách xem lại bài làm kèm Accordion lời giải + Nút "🤖 Hỏi Gia sư AI tại sao em sai?"
   const reviewWrap = document.getElementById('result-review');
   if (!reviewWrap) return;
   reviewWrap.innerHTML = '';
@@ -616,6 +719,116 @@ function renderResultScreen(result) {
       openExplanation: !detail?.isCorrect, // Tự mở sẵn lời giải cho các câu làm sai
       locked: true,
     });
+
+    // Gắn thêm nút Gia Sư AI Socratic cho các câu làm sai hoặc chưa đạt điểm tối đa
+    if (!detail?.isCorrect) {
+      const tutorWrap = document.createElement('div');
+      tutorWrap.className = 'ai-tutor-box';
+      const tutorBtn = document.createElement('button');
+      tutorBtn.type = 'button';
+      tutorBtn.className = 'btn btn--ghost btn--sm ai-tutor-btn';
+      const spentSec = result.timePerQuestion?.[q.key];
+      tutorBtn.textContent = spentSec
+        ? `🤖 Phân tích nguyên nhân sai bằng AI (Thời gian làm: ${spentSec}s)`
+        : '🤖 Phân tích nguyên nhân sai bằng AI';
+
+      const tutorOutput = document.createElement('div');
+      tutorOutput.className = 'ai-tutor-output math-content';
+      tutorOutput.hidden = true;
+
+      tutorBtn.addEventListener('click', async () => {
+        if (!tutorOutput.hidden) {
+          tutorOutput.hidden = true;
+          return;
+        }
+        tutorBtn.disabled = true;
+        const origText = tutorBtn.textContent;
+        tutorBtn.textContent = '⏳ Gia sư AI đang phân tích lỗi tư duy...';
+        try {
+          const explanation = await explainMistakeWithAi(q, detail?.userAnswer, detail);
+          tutorOutput.textContent = explanation;
+          tutorOutput.hidden = false;
+          if (typeof window.renderMathInElement === 'function') {
+            window.renderMathInElement(tutorOutput, {
+              delimiters: [
+                { left: '$$', right: '$$', display: true },
+                { left: '$', right: '$', display: false },
+              ],
+              throwOnError: false,
+            });
+          }
+        } catch (err) {
+          tutorOutput.textContent = 'Không thể phân tích lúc này.';
+          tutorOutput.hidden = false;
+        } finally {
+          tutorBtn.disabled = false;
+          tutorBtn.textContent = origText;
+        }
+      });
+
+      tutorWrap.appendChild(tutorBtn);
+      tutorWrap.appendChild(tutorOutput);
+      card.appendChild(tutorWrap);
+    }
+
+    // Nút nhỏ "🚩 Báo lỗi câu hỏi / góp ý nhãn chuyên đề, mức độ" trên mọi thẻ xem lại
+    const errataWrap = document.createElement('div');
+    errataWrap.className = 'errata-inline-box';
+    const flagBtn = document.createElement('button');
+    flagBtn.type = 'button';
+    flagBtn.className = 'btn btn--ghost btn--sm errata-flag-btn';
+    flagBtn.textContent = `🚩 Báo lỗi câu ${q.id}`;
+
+    const formBox = document.createElement('div');
+    formBox.className = 'errata-inline-form';
+    formBox.hidden = true;
+
+    const selectEl = document.createElement('select');
+    selectEl.className = 'input';
+    REPORT_ISSUE_TYPES.forEach((it) => {
+      const opt = document.createElement('option');
+      opt.value = it.id;
+      opt.textContent = it.label;
+      selectEl.appendChild(opt);
+    });
+
+    const noteEl = document.createElement('input');
+    noteEl.type = 'text';
+    noteEl.className = 'input';
+    noteEl.placeholder = 'Ghi chú ngắn (VD: Đáp án đúng phải là C / thuộc chuyên đề HHTD...)';
+
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.className = 'btn btn--primary btn--sm';
+    sendBtn.textContent = 'Gửi báo cáo';
+
+    flagBtn.addEventListener('click', () => {
+      formBox.hidden = !formBox.hidden;
+    });
+
+    sendBtn.addEventListener('click', async () => {
+      sendBtn.disabled = true;
+      try {
+        await submitQuestionErrataReport({
+          question: q,
+          issueType: selectEl.value,
+          note: noteEl.value,
+        });
+        formBox.hidden = true;
+        flagBtn.textContent = '✓ Đã gửi góp ý câu hỏi';
+        flagBtn.disabled = true;
+        toastFn?.(`✓ Đã ghi nhận góp ý cho câu ${q.id}. Cảm ơn bạn!`, 'success');
+      } catch (err) {
+        toastFn?.(err.message || 'Không gửi được báo cáo lúc này.', 'error');
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+
+    formBox.append(selectEl, noteEl, sendBtn);
+    errataWrap.append(flagBtn, formBox);
+    card.appendChild(errataWrap);
+
     frag.appendChild(card);
   });
   reviewWrap.appendChild(frag);
@@ -644,10 +857,8 @@ function retryWrongQuestions() {
   startQuiz({
     subjectId: last.subjectId,
     subjectName: last.subjectName,
-    source: last.source,
-    categoryId: last.categoryId || null,
-    chapterId: last.chapterId || null,
-    lessonId: last.lessonId || null,
+    topicId: last.topicId || null,
+    levelId: last.levelId || null,
     questions: wrongQuestions,
     isRetry: true,
   });
@@ -660,10 +871,8 @@ function retryAllQuestions() {
   startQuiz({
     subjectId: last.subjectId,
     subjectName: last.subjectName,
-    source: last.source,
-    categoryId: last.categoryId || null,
-    chapterId: last.chapterId || null,
-    lessonId: last.lessonId || null,
+    topicId: last.topicId || null,
+    levelId: last.levelId || null,
     questions: last.questions,
     isRetry: false,
   });

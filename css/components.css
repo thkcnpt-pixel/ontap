@@ -1444,70 +1444,6 @@ body.has-ggb-modal {
   background: var(--c-primary-soft);
 }
 
-/* Bước 2: Thẻ chọn nguồn đề (Đề trường / Đề ngoài) */
-.source-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--sp-3);
-}
-
-@media (min-width: 560px) {
-  .source-grid {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-
-.source-card {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  width: 100%;
-  padding: var(--sp-4);
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-lg);
-  text-align: left;
-  transition: border-color var(--dur-fast), background-color var(--dur-fast), transform var(--dur-fast);
-}
-
-.source-card:hover:not(:disabled) {
-  background: var(--c-surface-hover);
-  border-color: var(--c-primary);
-}
-
-.source-card:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.source-card__icon {
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-md);
-  background: var(--c-bg-elevated);
-  font-size: 1.5rem;
-}
-
-.source-card__info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.source-card__title {
-  font-size: var(--fs-base);
-  color: var(--c-text);
-}
-
-.source-card__arrow {
-  font-size: var(--fs-xl);
-  color: var(--c-text-muted);
-}
-
 /* Bước 3: Danh sách chọn phần ôn (Phần 1, Phần 2, Phần 3) */
 .part-list {
   display: flex;
@@ -1754,86 +1690,6 @@ body.has-ggb-modal {
   flex-shrink: 0;
 }
 
-/* Cấp Chương lồng bên trong Chuyên đề (VD: Tổng hợp -> Chương 6 -> Bài 01..06) */
-.chapter-item {
-  background: var(--c-bg-elevated);
-  border: 1px solid var(--c-border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  transition: border-color var(--dur-base);
-}
-
-.chapter-item.is-open {
-  border-color: var(--c-primary);
-}
-
-.chapter-item__header {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  width: 100%;
-  padding: var(--sp-3) var(--sp-4);
-  text-align: left;
-  transition: background-color var(--dur-fast);
-}
-
-.chapter-item__header:hover {
-  background: var(--c-surface-hover);
-}
-
-.chapter-item__icon {
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  background: var(--c-surface);
-  font-size: 1.15rem;
-}
-
-.chapter-item__info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.chapter-item__title {
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semi);
-  color: var(--c-text);
-}
-
-.chapter-item__desc {
-  font-size: var(--fs-xs);
-}
-
-.chapter-item__chevron {
-  font-size: var(--fs-base);
-  color: var(--c-text-muted);
-  transition: transform var(--dur-base) var(--ease-out);
-}
-
-.chapter-item.is-open .chapter-item__chevron {
-  transform: rotate(180deg);
-  color: var(--c-primary);
-}
-
-.chapter-item__lessons {
-  display: none;
-  flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3);
-  border-top: 1px dashed var(--c-border);
-  background: var(--c-surface);
-}
-
-.chapter-item.is-open .chapter-item__lessons {
-  display: flex;
-}
-
 /* ==========================================================================
    NHÃN TRẠNG THÁI LÀM BÀI (CHƯA LÀM / ĐÃ LÀM THEO MỨC ĐIỂM)
    - Chưa làm: xám nhạt
@@ -1883,4 +1739,710 @@ body.has-ggb-modal {
   border: 1px solid rgba(158, 206, 106, 0.48);
 }
 
+/* ==========================================================================
+   AI CHẨN ĐOÁN NĂNG LỰC (BKT + IRT) & HỆ THỐNG LỚP HỌC LMS (KHKT)
+   ========================================================================== */
+
+.ai-hero-banner {
+  border: 1px solid rgba(122, 162, 247, 0.35);
+  background: linear-gradient(135deg, rgba(122, 162, 247, 0.1) 0%, rgba(36, 40, 59, 0.92) 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.ai-hero-banner--teacher {
+  border-color: rgba(224, 175, 104, 0.45);
+  background: linear-gradient(135deg, rgba(224, 175, 104, 0.14) 0%, rgba(36, 40, 59, 0.95) 100%);
+}
+
+.ai-hero-banner__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.ai-hero-banner__title {
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+  margin: 4px 0;
+  color: var(--c-text);
+}
+
+.ai-hero-banner__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.ai-hero-stats {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.ai-mini-stat {
+  background: rgba(26, 27, 38, 0.75);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: 6px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 88px;
+}
+
+.ai-mini-stat small {
+  font-size: 11px;
+  color: var(--c-text-muted);
+}
+
+.ai-mini-stat strong {
+  font-size: var(--fs-base);
+  color: var(--c-primary);
+}
+
+/* Lưới 2 cột cho Lớp học & Biểu đồ AI */
+.lms-dual-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-3);
+}
+
+@media (min-width: 720px) {
+  .lms-dual-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.lms-box {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lms-inline-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.lms-inline-form .input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.lms-class-list,
+.lms-exam-list,
+.lms-teacher-classes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lms-class-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+}
+
+.lms-exam-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+}
+
+.lms-exam-item.is-selected {
+  border-color: var(--c-primary);
+  background: rgba(122, 162, 247, 0.1);
+}
+
+.lms-exam-item__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Thẻ chỉ số AI trên màn hình AI Dashboard */
+.ai-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+}
+
+@media (min-width: 640px) {
+  .ai-metrics-grid {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.ai-metric-card {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-metric-card__val {
+  font-size: 1.25rem;
+  color: var(--c-primary);
+}
+
+.ai-radar-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+  padding: 6px;
+}
+
+.ai-bars-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.ai-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-bar-row__head {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--fs-xs);
+}
+
+.ai-bar-track {
+  height: 8px;
+  background: var(--c-surface);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.ai-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  transition: width 0.35s ease;
+}
+
+.ai-stmt-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.ai-stmt-card {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.ai-stmt-card__id {
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-bold);
+}
+
+.ai-stmt-card__rate {
+  font-size: 1.05rem;
+  margin: 2px 0;
+}
+
+/* 6 Khuôn mẫu thiếu sót đã huấn luyện */
+.ai-archetypes-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+
+@media (min-width: 680px) {
+  .ai-archetypes-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.ai-archetype-card {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-left: 4px solid var(--arch-color, #7aa2f7);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0.78;
+}
+
+.ai-archetype-card.is-detected {
+  opacity: 1;
+  background: rgba(122, 162, 247, 0.06);
+}
+
+.ai-archetype-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ai-archetype-card__icon {
+  font-size: 1.5rem;
+}
+
+.ai-archetype-card__title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-archetype-card__title-wrap h4 {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.ai-archetype-card__remedy {
+  color: var(--c-text);
+  margin: 0;
+}
+
+/* Hộp kết quả AI & Gia sư Socratic trên màn hình Kết quả */
+.ai-result-card {
+  background: linear-gradient(135deg, rgba(122, 162, 247, 0.12) 0%, rgba(36, 40, 59, 0.96) 100%);
+  border: 1px solid rgba(122, 162, 247, 0.4);
+  border-radius: var(--radius-lg);
+  padding: var(--sp-4);
+  margin-bottom: var(--sp-3);
+}
+
+.ai-result-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.ai-result-card__title {
+  margin: 8px 0 6px;
+  font-size: var(--fs-base);
+}
+
+.ai-result-card__desc {
+  margin: 6px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+}
+
+.ai-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ai-archetype-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semi);
+  background: rgba(26, 27, 38, 0.85);
+  border: 1px solid var(--arch-color, #7aa2f7);
+  color: var(--c-text);
+}
+
+.ai-tutor-box {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--c-border);
+}
+
+.ai-tutor-output {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(122, 162, 247, 0.1);
+  border-left: 3px solid var(--c-primary);
+  font-size: var(--fs-sm);
+  white-space: pre-line;
+  line-height: 1.55;
+}
+
+/* Khung quản lý lớp của Giáo viên */
+.lms-teacher-class-card {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lms-teacher-class-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--c-border);
+}
+
+.lms-member-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lms-member-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(26, 27, 38, 0.5);
+}
+
+.lms-member-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.lms-matrix-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.lms-cluster-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+@media (min-width: 680px) {
+  .lms-cluster-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.lms-cluster-box {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: rgba(26, 27, 38, 0.8);
+  border: 1px solid var(--c-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-xs);
+}
+
+.lms-cluster-box.is-good { border-color: rgba(158, 206, 106, 0.5); }
+.lms-cluster-box.is-mid  { border-color: rgba(122, 162, 247, 0.5); }
+.lms-cluster-box.is-risk { border-color: rgba(247, 118, 142, 0.55); }
+
+.lms-table-wrap {
+  overflow-x: auto;
+}
+
+.lms-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.lms-table th,
+.lms-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--c-border);
+  text-align: left;
+}
+
+.lms-table th {
+  color: var(--c-text-muted);
+  font-weight: var(--fw-semi);
+  background: var(--c-surface);
+}
+
+/* Cây Tri Thức Đa Tầng 4 Cấp (Neuro-Symbolic Knowledge Tree) */
+.kg-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kg-domain {
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.kg-domain__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  background: rgba(122, 162, 247, 0.08);
+}
+
+.kg-domain__body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kg-chapter {
+  border-left: 2px solid var(--c-border);
+  padding-left: 10px;
+}
+
+.kg-chapter__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-semi);
+}
+
+.kg-topic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0 4px 12px;
+}
+
+.kg-topic-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(26, 27, 38, 0.55);
+}
+
+/* ==========================================================================
+   TRÌNH DỰNG MA TRẬN ĐỀ THI TÙY CHỈNH (EXAM BLUEPRINT BUILDER — GIÁO VIÊN)
+   ========================================================================== */
+.blueprint-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.blueprint-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-bg-elevated);
+}
+
+.blueprint-table {
+  width: 100%;
+  min-width: 540px;
+  border-collapse: collapse;
+  font-size: var(--fs-xs);
+}
+
+.blueprint-table th,
+.blueprint-table td {
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--c-border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.blueprint-table th {
+  background: var(--c-surface);
+  color: var(--c-text-muted);
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+}
+
+.blueprint-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.blueprint-table select,
+.blueprint-table input[type="number"] {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 6px;
+  font-size: var(--fs-xs);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+
+.blueprint-table input[type="number"] {
+  text-align: center;
+  font-weight: var(--fw-semi);
+}
+
+.blueprint-table input.is-shortage {
+  border-color: var(--c-danger, #ef4444);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.blueprint-inv-cell {
+  font-size: 11px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.blueprint-inv-cell.is-ok {
+  color: var(--c-success, #22c55e);
+}
+
+.blueprint-inv-cell.is-warn {
+  color: var(--c-warning, #f59e0b);
+}
+
+.blueprint-toolbar,
+.blueprint-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.blueprint-summary {
+  padding: 9px 12px;
+  border-radius: var(--radius-md);
+  background: var(--c-surface);
+  border-left: 3px solid var(--c-primary);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+
+.blueprint-draft-box {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 10px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.blueprint-draft-box[hidden] {
+  display: none !important;
+}
+
+.blueprint-draft-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--c-border);
+  background: var(--c-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.blueprint-draft-item.is-pinned {
+  border-color: var(--c-primary);
+}
+
+.blueprint-draft-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.blueprint-draft-item__text {
+  font-size: var(--fs-xs);
+  color: var(--c-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.errata-inline-box {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--c-border);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.errata-flag-btn {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.errata-inline-form {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.errata-inline-form[hidden] {
+  display: none !important;
+}
+
+.errata-inline-form select {
+  max-width: 220px;
+  font-size: var(--fs-xs);
+}
+
+.errata-inline-form input {
+  flex: 1;
+  min-width: 180px;
+  font-size: var(--fs-xs);
+}
 
