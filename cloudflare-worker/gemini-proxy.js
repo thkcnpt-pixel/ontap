@@ -17,11 +17,12 @@
  * Dev by Thkc
  */
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const ALLOWED_MODELS = new Set([
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
 ]);
 const ALLOWED_ACTIONS = new Set([
   'explain-question',
@@ -53,6 +54,7 @@ function buildCorsHeaders(origin, allowed) {
     'Access-Control-Allow-Origin': allowed ? origin : 'https://onluyendevbythkc.click',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Expose-Headers': 'X-AI-Cache',
     'Vary': 'Origin',
   };
 }
@@ -169,8 +171,13 @@ export default {
       }
 
       // 2) Gọi 1 Gemini Free Key duy nhất kèm Simple Retry khi chạm 15 RPM
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const upstream = await callGeminiWithSimpleRetry(geminiUrl, payload);
+      //    Nếu client cũ gửi model đã ngừng hỗ trợ (HTTP 404), tự động fallback sang DEFAULT_MODEL.
+      const buildGeminiUrl = (m) =>
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      let upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(model), payload);
+      if (upstream.status === 404 && model !== DEFAULT_MODEL) {
+        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(DEFAULT_MODEL), payload);
+      }
       const responseText = await upstream.text();
 
       // 3) Lưu vào Cloudflare KV (TTL 30 ngày) CHỈ khi là `explain-question` thành công

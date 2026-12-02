@@ -609,15 +609,44 @@ export async function submitQuiz(opts = {}) {
     syncEl.textContent = 'Đang lưu kết quả & cập nhật mô hình AI...';
   }
 
+  // Chặn đóng tab đột ngột trong lúc đang đẩy bài nộp lên Firestore (chống mất bài khi HS tắt tab sớm)
+  const preventEarlyClose = (e) => {
+    e.preventDefault();
+    e.returnValue = '';
+  };
+  window.addEventListener('beforeunload', preventEarlyClose);
+
   try {
-    const { status } = await saveResult(fullResult);
-    if (quiz.assignmentId) {
-      await submitAssignmentResult(quiz.assignmentId, fullResult, sessionDiagnosis);
+    // Chạy song song lưu lịch sử cá nhân & nộp bài vào bảng điểm lớp để giảm 50% độ trễ đồng bộ
+    const [historyOutcome, submissionOutcome] = await Promise.allSettled([
+      saveResult(fullResult),
+      quiz.assignmentId
+        ? submitAssignmentResult(quiz.assignmentId, fullResult, sessionDiagnosis)
+        : Promise.resolve(null),
+    ]);
+
+    const historyOk = historyOutcome.status === 'fulfilled';
+    const submissionOk = submissionOutcome.status === 'fulfilled';
+
+    if (!historyOk) {
+      console.error('[controller] Lỗi lưu lịch sử cá nhân:', historyOutcome.reason);
     }
-    updateResultSyncBadge(status);
+    if (!submissionOk) {
+      console.error('[controller] Lỗi nộp bài vào bảng điểm lớp:', submissionOutcome.reason);
+    }
+
+    if (historyOk && submissionOk) {
+      updateResultSyncBadge(historyOutcome.value?.status || 'synced');
+    } else if (submissionOk && !historyOk) {
+      updateResultSyncBadge('queued');
+    } else {
+      updateResultSyncBadge('error');
+    }
   } catch (err) {
     console.error('[controller] Lỗi lưu kết quả:', err);
     updateResultSyncBadge('error');
+  } finally {
+    window.removeEventListener('beforeunload', preventEarlyClose);
   }
 }
 

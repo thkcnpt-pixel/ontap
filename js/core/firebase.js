@@ -70,6 +70,7 @@ export const COLLECTIONS = Object.freeze({
   TEACHER_EXAMS: 'teacher_exams',   // teacher_exams/{examId} — Đề riêng giáo viên nguyên khối
   CANDIDATE_QUESTIONS: 'candidate_questions', // candidate_questions/{qId} — Kho ứng viên chờ kiểm định
   QUESTION_REPORTS: 'question_reports', // question_reports/{reportId} — Báo lỗi câu hỏi / nhãn
+  TEACHER_REQUESTS: 'teacher_requests', // teacher_requests/{uid} — Đơn xin cấp quyền Giáo viên (1 đơn/tài khoản)
 });
 
 /* ---------- Khởi tạo ---------- */

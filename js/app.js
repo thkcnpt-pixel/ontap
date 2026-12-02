@@ -96,6 +96,9 @@ function bootstrap() {
     const user = getState('user');
     if (!user && target !== 'login') return 'login';
     if (user && target === 'login') return 'home';
+    if (user && target === 'teacher' && user.role !== 'teacher' && user.role !== 'admin') {
+      return 'home';
+    }
     return true;
   });
 

@@ -20,7 +20,18 @@
 
 import { getState } from '../core/state.js';
 import { navigate } from '../core/router.js';
-import { switchUserRoleMode } from '../services/profile.service.js';
+import {
+  switchUserRoleMode,
+  loadUserProfile,
+  getCachedTeacherRequestStatus,
+  fetchMyTeacherRequest,
+  submitTeacherRequest,
+  cancelMyTeacherRequest,
+  fetchAllTeacherRequestsForAdmin,
+  approveTeacherRequest,
+  rejectTeacherRequest,
+  revokeTeacherRole,
+} from '../services/profile.service.js';
 import {
   BKT_PRIORS,
   ERROR_ARCHETYPES,
@@ -42,6 +53,7 @@ import {
   fetchTeacherClasses,
   requestJoinClassByCode,
   reviewClassMember,
+  approveAllPendingStudents,
   fetchStudentClasses,
   createOnlineAssignment,
   buildExamDraftFromBlueprint,
@@ -107,17 +119,21 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
   if (typeof toast === 'function') toastFn = toast;
   if (typeof confirm === 'function') confirmFn = confirm;
 
-  // 1) Chuyển đổi độc lập giữa Không gian Học Sinh <-> Không gian Giáo Viên
+  // 1) Chuyển đổi độc lập giữa Không gian Học Sinh <-> Không gian Giáo Viên (chỉ dành cho role teacher/admin)
   const switchToRole = async (nextView) => {
-    await switchUserRoleMode(nextView);
-    syncRoleModeUI();
-    await navigate(nextView === 'teacher' ? 'teacher' : 'home', { replace: true });
-    toastFn(
-      nextView === 'teacher'
-        ? '👨‍🏫 Đã chuyển sang Không gian Giáo viên.'
-        : '🎓 Đã chuyển sang Không gian Học sinh.',
-      'info'
-    );
+    try {
+      await switchUserRoleMode(nextView);
+      syncRoleModeUI();
+      await navigate(nextView === 'teacher' ? 'teacher' : 'home', { replace: true });
+      toastFn(
+        nextView === 'teacher'
+          ? '👨‍🏫 Đã chuyển sang Không gian Giáo viên.'
+          : '🎓 Đã chuyển sang Không gian Học sinh.',
+        'info'
+      );
+    } catch (err) {
+      toastFn(err.message || 'Bạn chưa có quyền Giáo viên.', 'error');
+    }
   };
 
   document.getElementById('btn-switch-role')?.addEventListener('click', () => {
@@ -126,6 +142,64 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
 
   document.getElementById('btn-teacher-switch-student')?.addEventListener('click', () => {
     switchToRole('student');
+  });
+
+  // 1a) Nút 1 chạm dành cho Học sinh xin cấp quyền Giáo viên (Admin duyệt)
+  const reqTeacherBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-request-teacher'));
+  reqTeacherBtn?.addEventListener('click', async () => {
+    const user = getState('user');
+    if (!user?.uid) return;
+    reqTeacherBtn.disabled = true;
+    try {
+      // Kiểm tra lại hồ sơ thật trên Firestore đề phòng Admin vừa duyệt xong
+      const latestProfile = await loadUserProfile(user);
+      if (latestProfile.role === 'teacher' || latestProfile.role === 'admin') {
+        syncRoleModeUI();
+        toastFn('🎉 Tài khoản của bạn đã được Admin duyệt quyền Giáo viên!', 'success');
+        await switchToRole('teacher');
+        return;
+      }
+
+      const existing = await fetchMyTeacherRequest();
+      if (existing?.status === 'pending') {
+        const cancelOk = await confirmFn({
+          title: 'Đang chờ Admin duyệt',
+          message: `Yêu cầu cấp quyền Giáo viên cho "${user.email || user.displayName}" đang chờ Admin phê duyệt. Bạn có muốn hủy yêu cầu này không?`,
+          okText: 'Hủy yêu cầu',
+        });
+        if (cancelOk) {
+          await cancelMyTeacherRequest();
+          syncRoleModeUI();
+          toastFn('Đã hủy yêu cầu xin quyền Giáo viên.', 'info');
+        }
+        return;
+      }
+
+      const extraNote = existing?.status === 'rejected'
+        ? `\n(Yêu cầu trước bị từ chối${existing.rejectReason ? `: ${existing.rejectReason}` : ''}. Bạn có thể gửi lại.)`
+        : existing?.status === 'revoked'
+          ? '\n(Quyền Giáo viên trước đó đã bị thu hồi. Bạn có thể gửi yêu cầu lại.)'
+          : '';
+
+      const ok = await confirmFn({
+        title: 'Xin cấp quyền Giáo viên',
+        message: `Gửi yêu cầu cấp quyền Giáo viên cho tài khoản "${user.displayName || user.email}" (${user.email || ''})? Admin sẽ xem xét và phê duyệt trực tiếp.${extraNote}`,
+        okText: 'Gửi yêu cầu',
+      });
+      if (!ok) return;
+
+      await submitTeacherRequest();
+      syncRoleModeUI();
+      toastFn('✓ Đã gửi yêu cầu xin quyền Giáo viên. Vui lòng chờ Admin phê duyệt!', 'success');
+    } catch (err) {
+      toastFn(err.message || 'Không thể xử lý yêu cầu quyền Giáo viên lúc này.', 'error');
+    } finally {
+      reqTeacherBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('btn-refresh-teacher-requests')?.addEventListener('click', () => {
+    renderAdminTeacherRequestsPane();
   });
 
   // 1b) Chuyển Tab chuyên biệt trong Không gian Giáo viên
@@ -588,15 +662,40 @@ async function triggerAdaptiveRemedialQuiz(subjectId = 'toan') {
 
 export function syncRoleModeUI() {
   const user = getState('user');
+  const isTeacherOrAdmin = user?.role === 'teacher' || user?.role === 'admin';
+  const isAdmin = user?.role === 'admin' || user?.email === ADMIN_EMAIL;
+
   const teacherEmailEl = document.getElementById('teacher-user-email');
   if (teacherEmailEl && user?.email) {
     teacherEmailEl.textContent = user.email;
   }
 
-  // Nút xuất gói cập nhật Git chỉ dành cho tài khoản Admin
+  // Nút chuyển sang Không gian Giáo viên: CHỈ hiện với teacher / admin
+  const switchRoleBtn = document.getElementById('btn-switch-role');
+  if (switchRoleBtn) {
+    switchRoleBtn.hidden = !isTeacherOrAdmin;
+  }
+
+  // Nút 1 chạm Xin quyền Giáo viên: CHỈ hiện với student
+  const reqTeacherBtn = document.getElementById('btn-request-teacher');
+  const reqTeacherLabel = document.getElementById('btn-request-teacher-label');
+  if (reqTeacherBtn) {
+    reqTeacherBtn.hidden = !user || isTeacherOrAdmin;
+    if (!reqTeacherBtn.hidden && reqTeacherLabel) {
+      const cached = getCachedTeacherRequestStatus(user.uid);
+      reqTeacherLabel.textContent = cached?.status === 'pending' ? '⏳ Chờ duyệt GV' : 'Xin quyền GV';
+    }
+  }
+
+  // Tab Duyệt Giáo viên & nút xuất gói cập nhật Git: CHỈ dành cho Admin
+  const adminTabBtn = document.getElementById('tab-admin-teachers');
+  if (adminTabBtn) {
+    adminTabBtn.hidden = !isAdmin;
+  }
+
   const exportOverlayBtn = document.getElementById('btn-export-overlay-json');
   if (exportOverlayBtn) {
-    exportOverlayBtn.hidden = user?.email !== ADMIN_EMAIL;
+    exportOverlayBtn.hidden = !isAdmin;
   }
 
   refreshHomeAiSummaryBar();
@@ -1310,6 +1409,12 @@ export async function renderTeacherLmsScreen() {
   const assignments = await fetchTeacherAssignments();
   cachedTeacherAssignments = assignments;
 
+  // Nếu là Admin -> nạp danh sách yêu cầu xin quyền Giáo viên & cập nhật badge đếm
+  const currentUser = getState('user');
+  if (currentUser?.role === 'admin' || currentUser?.email === ADMIN_EMAIL) {
+    renderAdminTeacherRequestsPane().catch(() => {});
+  }
+
   // Cập nhật dropdown chọn đề trên Tab Thống kê
   const analyticsExamSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-exam-select'));
   if (analyticsExamSel) {
@@ -1368,11 +1473,27 @@ export async function renderTeacherLmsScreen() {
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="small muted">✓ ${approvedList.length} chính thức · ⏳ ${pendingList.length} chờ duyệt</span>
+              ${pendingList.length > 0 ? `<button type="button" class="btn btn--primary btn--sm btn-approve-all-class" title="Duyệt toàn bộ học sinh chờ trong 1 lượt ghi">✓ Duyệt tất cả (${pendingList.length})</button>` : ''}
               <button type="button" class="btn btn--ghost btn--sm btn-delete-class" title="Xóa lớp học này">🗑️ Xóa lớp</button>
             </div>
           </div>
           <div class="lms-member-section"></div>
         `;
+
+        const approveAllBtn = card.querySelector('.btn-approve-all-class');
+        approveAllBtn?.addEventListener('click', async () => {
+          approveAllBtn.disabled = true;
+          approveAllBtn.textContent = 'Đang duyệt...';
+          try {
+            const { approvedCount } = await approveAllPendingStudents(cls.id);
+            toastFn(`✓ Đã duyệt nhanh toàn bộ ${approvedCount} học sinh vào lớp ${cls.name}.`, 'success');
+            await renderTeacherLmsScreen();
+          } catch (err) {
+            toastFn(err.message || 'Không thể duyệt hàng loạt lúc này.', 'error');
+            approveAllBtn.disabled = false;
+            approveAllBtn.textContent = `✓ Duyệt tất cả (${pendingList.length})`;
+          }
+        });
 
         card.querySelector('.btn-delete-class')?.addEventListener('click', async () => {
           const ok = await confirmFn({
@@ -2599,5 +2720,130 @@ function initQuestionEditorEvents() {
     renderCustomIngestPreview();
     close();
     toastFn('💾 Đã lưu câu hỏi vào danh sách đề!', 'success');
+  });
+}
+
+/* --------------------------------------------------------------------------
+   ADMIN: PHÊ DUYỆT & QUẢN LÝ YÊU CẦU CẤP QUYỀN GIÁO VIÊN
+   -------------------------------------------------------------------------- */
+
+async function renderAdminTeacherRequestsPane() {
+  const container = document.getElementById('admin-teacher-requests-list');
+  const badge = document.getElementById('admin-teacher-req-badge');
+  const user = getState('user');
+  if (!user || (user.role !== 'admin' && user.email !== ADMIN_EMAIL)) return;
+
+  if (container) {
+    container.innerHTML = '<p class="small muted">Đang tải danh sách yêu cầu...</p>';
+  }
+
+  const list = await fetchAllTeacherRequestsForAdmin();
+  const pendingCount = list.filter((r) => r.status === 'pending').length;
+
+  if (badge) {
+    badge.textContent = String(pendingCount);
+    badge.hidden = pendingCount === 0;
+  }
+
+  if (!container) return;
+  if (list.length === 0) {
+    container.innerHTML = '<p class="small muted">Chưa có yêu cầu xin cấp quyền Giáo viên nào.</p>';
+    return;
+  }
+
+  const statusMeta = {
+    pending: { label: '⏳ Chờ duyệt', cls: 'status-badge--mid' },
+    approved: { label: '✓ Đã là Giáo viên', cls: 'status-badge--good' },
+    rejected: { label: '✕ Đã từ chối', cls: 'status-badge--risk' },
+    revoked: { label: '⊘ Đã thu hồi', cls: 'status-badge--risk' },
+  };
+
+  container.innerHTML = '';
+  list.forEach((req) => {
+    const meta = statusMeta[req.status] || { label: req.status, cls: '' };
+    const row = document.createElement('div');
+    row.className = 'lms-member-row';
+    const createdText = req.createdAt ? new Date(req.createdAt).toLocaleString('vi-VN') : '';
+    row.innerHTML = `
+      <div>
+        <strong>${escapeHtml(req.displayName || req.email || req.uid)}</strong>
+        <small class="muted"> (${escapeHtml(req.email || req.uid)})</small>
+        <span class="status-badge ${meta.cls}">${meta.label}</span>
+        ${createdText ? `<div class="small muted">Gửi lúc: ${escapeHtml(createdText)}${req.rejectReason ? ` · Lý do: ${escapeHtml(req.rejectReason)}` : ''}</div>` : ''}
+      </div>
+      <div class="lms-member-actions"></div>
+    `;
+
+    const actions = row.querySelector('.lms-member-actions');
+    if (req.status === 'pending' || req.status === 'rejected' || req.status === 'revoked') {
+      const approveBtn = document.createElement('button');
+      approveBtn.type = 'button';
+      approveBtn.className = 'btn btn--primary btn--sm';
+      approveBtn.textContent = '✓ Chấp nhận';
+      approveBtn.addEventListener('click', async () => {
+        approveBtn.disabled = true;
+        try {
+          await approveTeacherRequest(req.uid);
+          toastFn(`✓ Đã cấp quyền Giáo viên cho "${req.displayName || req.email}".`, 'success');
+          await renderAdminTeacherRequestsPane();
+        } catch (err) {
+          toastFn(err.message || 'Không thể phê duyệt lúc này.', 'error');
+          approveBtn.disabled = false;
+        }
+      });
+      actions.appendChild(approveBtn);
+    }
+
+    if (req.status === 'pending') {
+      const rejectBtn = document.createElement('button');
+      rejectBtn.type = 'button';
+      rejectBtn.className = 'btn btn--ghost btn--sm';
+      rejectBtn.textContent = '✕ Từ chối';
+      rejectBtn.addEventListener('click', async () => {
+        const ok = await confirmFn({
+          title: 'Từ chối yêu cầu Giáo viên',
+          message: `Từ chối yêu cầu cấp quyền Giáo viên của "${req.displayName || req.email}"?`,
+          okText: 'Từ chối',
+        });
+        if (!ok) return;
+        rejectBtn.disabled = true;
+        try {
+          await rejectTeacherRequest(req.uid, '');
+          toastFn(`Đã từ chối yêu cầu của "${req.displayName || req.email}".`, 'info');
+          await renderAdminTeacherRequestsPane();
+        } catch (err) {
+          toastFn(err.message || 'Không thể từ chối lúc này.', 'error');
+          rejectBtn.disabled = false;
+        }
+      });
+      actions.appendChild(rejectBtn);
+    }
+
+    if (req.status === 'approved') {
+      const revokeBtn = document.createElement('button');
+      revokeBtn.type = 'button';
+      revokeBtn.className = 'btn btn--ghost btn--sm';
+      revokeBtn.textContent = 'Thu hồi quyền';
+      revokeBtn.addEventListener('click', async () => {
+        const ok = await confirmFn({
+          title: 'Thu hồi quyền Giáo viên',
+          message: `Hạ quyền tài khoản "${req.displayName || req.email}" về Học sinh?`,
+          okText: 'Thu hồi',
+        });
+        if (!ok) return;
+        revokeBtn.disabled = true;
+        try {
+          await revokeTeacherRole(req.uid);
+          toastFn(`Đã thu hồi quyền Giáo viên của "${req.displayName || req.email}".`, 'info');
+          await renderAdminTeacherRequestsPane();
+        } catch (err) {
+          toastFn(err.message || 'Không thể thu hồi quyền lúc này.', 'error');
+          revokeBtn.disabled = false;
+        }
+      });
+      actions.appendChild(revokeBtn);
+    }
+
+    container.appendChild(row);
   });
 }

@@ -14,8 +14,8 @@ rules_version = '2';
 // ============================================================================
 // 1. users/{userId}
 //    - email: string|null (<= 200)
-//    - role: 'student' | 'teacher' | 'admin' (non-admin không thể tự đặt 'admin')
-//    - viewRole: 'student' | 'teacher'
+//    - role: 'student' | 'teacher' | 'admin' (khóa chặt RBAC 3 tầng: non-admin chỉ được tạo 'student' và không thể tự đổi role)
+//    - viewRole: 'student' | 'teacher' (non-admin chỉ được đặt 'teacher' khi resource.data.role in ['teacher', 'admin'])
 //    - displayName: string (<= 100)
 //    - settings: map (<= 40 keys), settingsUpdatedAt: timestamp
 //    - progressSummary: map (<= 500 keys), progressUpdatedAt: timestamp
@@ -59,6 +59,11 @@ rules_version = '2';
 //
 // 9. question_reports/{reportId}
 //    - Báo lỗi câu hỏi & hiệu chỉnh nhãn (reporterUid immutable trừ Admin)
+//
+// 10. teacher_requests/{userId}
+//    - Yêu cầu cấp quyền Giáo viên 1-click (Document ID == UID người nộp)
+//    - uid (== userId, immutable), email, displayName, status ('pending'|'approved'|'rejected'|'revoked')
+//    - rejectReason, reviewedBy, createdAt, reviewedAt, updatedAt
 // ============================================================================
 
 service cloud.firestore {
@@ -419,22 +424,64 @@ service cloud.firestore {
         && (!('resolvedAt' in data) || data.resolvedAt is number || data.resolvedAt is timestamp);
     }
 
+    function isValidTeacherRequest(data, userId) {
+      return hasOnlyAllowedFields([
+          'uid', 'email', 'displayName', 'status',
+          'rejectReason', 'reviewedBy',
+          'createdAt', 'reviewedAt', 'updatedAt'
+        ])
+        && hasRequiredFields(['uid', 'status'])
+        && data.uid is string && data.uid == userId
+        && isValidNullableString(data, 'email', 200)
+        && isValidOptionalString(data, 'displayName', 100)
+        && data.status in ['pending', 'approved', 'rejected', 'revoked']
+        && isValidNullableString(data, 'rejectReason', 300)
+        && isValidNullableString(data, 'reviewedBy', 200)
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp)
+        && (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is number || data.reviewedAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is number || data.updatedAt is timestamp);
+    }
+
     // ------------------------------------------------------------------------
     // 1. Collection `users/{userId}` và sub-collection `history/{historyId}`
     //    - Chỉ chủ sở hữu (hoặc Admin) được đọc/ghi hồ sơ của chính họ (bảo vệ PII).
-    //    - Cấm người dùng thường tự đặt `role == 'admin'`.
+    //    - RBAC 3 tầng chặt chẽ (`student`, `teacher`, `admin`):
+    //      + CREATE: non-admin chỉ được đặt `role == 'student'` (hoặc bỏ trống)
+    //        và không được đặt `viewRole == 'teacher'`.
+    //      + UPDATE: non-admin không được thay đổi `role` và chỉ được đặt
+    //        `viewRole == 'teacher'` khi `resource.data.role in ['teacher', 'admin']`.
+    //      + Admin có thể nâng/hạ quyền `role` và `viewRole` (giữ `createdAt` bất biến).
     // ------------------------------------------------------------------------
     match /users/{userId} {
       allow read: if isOwner(userId) || isAdmin();
 
-      allow create: if isOwner(userId)
-        && isValidUser(request.resource.data)
-        && (!('role' in request.resource.data) || request.resource.data.role in ['student', 'teacher'] || isAdmin());
+      allow create: if isValidUser(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && (!('role' in request.resource.data) || request.resource.data.role == 'student')
+            && (!('viewRole' in request.resource.data) || request.resource.data.viewRole == 'student')
+          )
+        );
 
-      allow update: if (isOwner(userId) || isAdmin())
-        && isValidUser(request.resource.data)
-        && (!('role' in request.resource.data) || request.resource.data.role in ['student', 'teacher'] || isAdmin())
-        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow update: if isValidUser(request.resource.data)
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && (
+              !('role' in request.resource.data.diff(resource.data).affectedKeys())
+              || (!('role' in resource.data) && request.resource.data.role == 'student')
+            )
+            && (
+              !('viewRole' in request.resource.data)
+              || request.resource.data.viewRole == 'student'
+              || ('role' in resource.data && resource.data.role in ['teacher', 'admin'])
+            )
+          )
+        );
 
       allow delete: if isOwner(userId) || isAdmin();
 
@@ -470,7 +517,7 @@ service cloud.firestore {
     match /classes/{classId} {
       allow read: if isSignedIn();
 
-      allow create: if isSignedIn()
+      allow create: if isTeacher()
         && request.resource.data.teacherId == request.auth.uid
         && isValidClass(request.resource.data);
 
@@ -497,7 +544,7 @@ service cloud.firestore {
     match /assignments/{examId} {
       allow read: if isSignedIn();
 
-      allow create: if isSignedIn()
+      allow create: if isTeacher()
         && request.resource.data.teacherId == request.auth.uid
         && isValidAssignment(request.resource.data);
 
@@ -566,7 +613,7 @@ service cloud.firestore {
     match /teacher_exams/{examId} {
       allow read: if isSignedIn();
 
-      allow create: if isSignedIn()
+      allow create: if isTeacher()
         && request.resource.data.teacherId == request.auth.uid
         && isValidTeacherExam(request.resource.data);
 
@@ -634,6 +681,39 @@ service cloud.firestore {
         );
 
       allow delete: if isAdmin() || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+    }
+
+    // ------------------------------------------------------------------------
+    // 9. Yêu cầu cấp quyền Giáo viên (`teacher_requests/{userId}`)
+    //    - Document ID == UID người nộp đơn (1-click request).
+    //    - READ / DELETE: Chủ sở hữu hoặc Admin.
+    //    - CREATE: Chủ sở hữu tạo đơn với `status == 'pending'`, chưa có `reviewedBy`/`rejectReason`.
+    //    - UPDATE: Admin duyệt/từ chối/thu hồi, hoặc chủ sở hữu gửi lại đơn từ
+    //      trạng thái `'rejected'` / `'revoked'` về `'pending'`.
+    // ------------------------------------------------------------------------
+    match /teacher_requests/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isOwner(userId)
+        && isValidTeacherRequest(request.resource.data, userId)
+        && request.resource.data.status == 'pending'
+        && (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null)
+        && (!('rejectReason' in request.resource.data) || request.resource.data.rejectReason == null);
+
+      allow update: if isValidTeacherRequest(request.resource.data, userId)
+        && request.resource.data.uid == resource.data.uid
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && resource.data.status in ['rejected', 'revoked']
+            && request.resource.data.status == 'pending'
+            && (!('reviewedBy' in request.resource.data) || request.resource.data.reviewedBy == null)
+            && (!('rejectReason' in request.resource.data) || request.resource.data.rejectReason == null)
+          )
+        );
+
+      allow delete: if isOwner(userId) || isAdmin();
     }
 
     // Mặc định từ chối mọi đường dẫn khác

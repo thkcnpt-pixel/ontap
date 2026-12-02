@@ -13,6 +13,13 @@ import {
   doc,
   getDoc,
   setDoc,
+  updateDoc,
+  deleteDoc,
+  collection,
+  query,
+  limit,
+  getDocs,
+  writeBatch,
   serverTimestamp,
 } from '../core/firebase.js';
 
@@ -38,6 +45,7 @@ import {
 const READ_TIMEOUT_MS = 6000;
 const WRITE_TIMEOUT_MS = 6000;
 const ROLE_CACHE_PREFIX = 'thkc_role_';
+const TEACHER_REQ_CACHE_PREFIX = 'thkc_teacher_req_';
 
 /** @param {string} uid */
 const userDoc = (uid) => doc(db, COLLECTIONS.USERS, uid);
@@ -59,10 +67,10 @@ async function writeSettingsRemote(settings, uid) {
 registerFlusher('settings', writeSettingsRemote);
 
 /**
- * Suy luận vai trò tài khoản:
- * - Admin (`thkcnpt@gmail.com`) luôn có quyền `admin` (kiêm giáo viên).
- * - Tài khoản có `role: 'teacher'` hoặc email chứa `gv` / `teacher` / `giaovien` mặc định là `teacher`.
- * - Còn lại là `student` (nhưng vẫn có thể bật chế độ Giáo viên trong Cài đặt/Topbar nếu muốn thử nghiệm KHKT).
+ * Suy luận vai trò tài khoản (3 tầng phân quyền chặt chẽ):
+ * - Admin (`thkcnpt@gmail.com`) luôn có quyền `admin`.
+ * - Giáo viên (`teacher`) CHỈ có hiệu lực khi được Admin duyệt và lưu `role: 'teacher'` trên Firestore.
+ * - Mọi tài khoản mặc định là `student` (có thể gửi yêu cầu 1 chạm xin cấp quyền Giáo viên).
  * @param {string|null} email
  * @param {string|null} remoteRole
  * @returns {'admin'|'teacher'|'student'}
@@ -72,9 +80,6 @@ export function resolveUserRole(email, remoteRole) {
   if (cleanEmail === ADMIN_EMAIL) return 'admin';
   if (remoteRole === 'admin' || remoteRole === 'teacher' || remoteRole === 'student') {
     return remoteRole;
-  }
-  if (/^(gv|teacher|giaovien|thay|co)[._0-9@-]/i.test(cleanEmail)) {
-    return 'teacher';
   }
   return 'student';
 }
@@ -186,19 +191,24 @@ export async function loadUserProfile(user) {
 }
 
 /**
- * Chuyển đổi vai trò/chế độ hiển thị (Học sinh <-> Giáo viên) và đồng bộ lên hồ sơ.
- * @param {'student'|'teacher'} targetRole
+ * Chuyển đổi không gian hiển thị (Học sinh <-> Giáo viên).
+ * Chỉ tài khoản có `role === 'teacher' | 'admin'` mới được chuyển sang Không gian Giáo viên.
+ * Tuyệt đối KHÔNG tự nâng cấp `role` từ phía client.
+ * @param {'student'|'teacher'} targetView
  * @param {string} [customDisplayName]
  */
-export async function switchUserRoleMode(targetRole, customDisplayName) {
+export async function switchUserRoleMode(targetView, customDisplayName) {
   const user = getState('user');
   if (!user?.uid) return;
-  const cleanViewRole = targetRole === 'teacher' ? 'teacher' : 'student';
-  const nextRole = user.role === 'admin' ? 'admin' : cleanViewRole;
+  const canUseTeacherSpace = user.role === 'teacher' || user.role === 'admin';
+  if (targetView === 'teacher' && !canUseTeacherSpace) {
+    throw new Error('Tài khoản của bạn chưa có quyền Giáo viên. Hãy gửi yêu cầu để Admin duyệt.');
+  }
+
+  const cleanViewRole = targetView === 'teacher' && canUseTeacherSpace ? 'teacher' : 'student';
   const displayName = customDisplayName !== undefined ? String(customDisplayName).trim() : (user.displayName || '');
 
   patchState('user', {
-    role: nextRole,
     viewRole: cleanViewRole,
     ...(displayName ? { displayName } : {}),
   });
@@ -206,7 +216,7 @@ export async function switchUserRoleMode(targetRole, customDisplayName) {
   try {
     localStorage.setItem(
       `${ROLE_CACHE_PREFIX}${user.uid}`,
-      JSON.stringify({ role: nextRole, displayName: displayName || user.displayName, viewRole: cleanViewRole })
+      JSON.stringify({ role: user.role, displayName: displayName || user.displayName, viewRole: cleanViewRole })
     );
   } catch { /* ignore */ }
 
@@ -216,7 +226,6 @@ export async function switchUserRoleMode(targetRole, customDisplayName) {
         setDoc(
           userDoc(user.uid),
           {
-            role: nextRole,
             viewRole: cleanViewRole,
             ...(displayName ? { displayName } : {}),
             updatedAt: serverTimestamp(),
@@ -224,10 +233,10 @@ export async function switchUserRoleMode(targetRole, customDisplayName) {
           { merge: true }
         ),
         WRITE_TIMEOUT_MS,
-        'Lưu chế độ vai trò'
+        'Lưu chế độ hiển thị'
       );
     } catch (err) {
-      console.warn('[profile] Không lưu được chế độ vai trò lên Firestore:', err);
+      console.warn('[profile] Không lưu được viewRole lên Firestore:', err);
     }
   }
 }
@@ -312,4 +321,221 @@ export function touchLastLogin(user) {
     { email: user.email || null, lastLoginAt: serverTimestamp() },
     { merge: true }
   ).catch((err) => console.warn('[profile] touchLastLogin lỗi:', err));
+}
+
+/* ==========================================================================
+   PHÂN QUYỀN 3 TẦNG: XIN CẤP QUYỀN GIÁO VIÊN (1 CHẠM) & ADMIN DUYỆT
+   ========================================================================== */
+
+const teacherReqDoc = (uid) => doc(db, COLLECTIONS.TEACHER_REQUESTS, uid);
+
+/** Đọc trạng thái đơn xin quyền GV từ cache cục bộ (0 lượt đọc mạng). */
+export function getCachedTeacherRequestStatus(uid) {
+  if (!uid) return null;
+  try {
+    const raw = localStorage.getItem(`${TEACHER_REQ_CACHE_PREFIX}${uid}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedTeacherRequest(uid, data) {
+  if (!uid) return;
+  try {
+    if (data) {
+      localStorage.setItem(`${TEACHER_REQ_CACHE_PREFIX}${uid}`, JSON.stringify(data));
+    } else {
+      localStorage.removeItem(`${TEACHER_REQ_CACHE_PREFIX}${uid}`);
+    }
+  } catch { /* ignore */ }
+}
+
+/**
+ * Kiểm tra trạng thái đơn xin cấp quyền Giáo viên của chính người dùng hiện tại (1 `getDoc`).
+ * @returns {Promise<{uid: string, status: string, rejectReason?: string|null}|null>}
+ */
+export async function fetchMyTeacherRequest() {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) return null;
+  if (!isOnline()) return getCachedTeacherRequestStatus(user.uid);
+
+  try {
+    const snap = await withTimeout(getDoc(teacherReqDoc(user.uid)), READ_TIMEOUT_MS, 'Kiểm tra yêu cầu quyền GV');
+    if (!snap.exists()) {
+      saveCachedTeacherRequest(user.uid, null);
+      return null;
+    }
+    const data = { id: snap.id, ...snap.data() };
+    saveCachedTeacherRequest(user.uid, {
+      status: data.status || 'pending',
+      rejectReason: data.rejectReason || null,
+      updatedAt: Date.now(),
+    });
+    return data;
+  } catch (err) {
+    console.warn('[profile] Không đọc được teacher_requests:', err);
+    return getCachedTeacherRequestStatus(user.uid);
+  }
+}
+
+/**
+ * Gửi yêu cầu 1 chạm xin cấp quyền Giáo viên (không cần nhập thêm trường phụ).
+ * @returns {Promise<Object>}
+ */
+export async function submitTeacherRequest() {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập trước khi gửi yêu cầu.');
+  if (user.role === 'teacher' || user.role === 'admin') {
+    throw new Error('Tài khoản của bạn đã có quyền Giáo viên.');
+  }
+  if (!isOnline()) {
+    throw new Error('Cần kết nối Internet để gửi yêu cầu xin quyền Giáo viên.');
+  }
+
+  const reqPayload = {
+    uid: user.uid,
+    email: user.email || null,
+    displayName: String(user.displayName || (user.email ? user.email.split('@')[0] : 'Người dùng')).slice(0, 100),
+    status: 'pending',
+    rejectReason: null,
+    reviewedBy: null,
+    createdAt: Date.now(),
+    reviewedAt: null,
+    updatedAt: serverTimestamp(),
+  };
+
+  await withTimeout(setDoc(teacherReqDoc(user.uid), reqPayload), WRITE_TIMEOUT_MS, 'Gửi yêu cầu quyền Giáo viên');
+  saveCachedTeacherRequest(user.uid, { status: 'pending', rejectReason: null, updatedAt: Date.now() });
+  return reqPayload;
+}
+
+/**
+ * Hủy yêu cầu xin cấp quyền Giáo viên đang chờ duyệt.
+ */
+export async function cancelMyTeacherRequest() {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập.');
+  if (!isOnline()) throw new Error('Cần kết nối Internet để hủy yêu cầu.');
+
+  await withTimeout(deleteDoc(teacherReqDoc(user.uid)), WRITE_TIMEOUT_MS, 'Hủy yêu cầu quyền Giáo viên');
+  saveCachedTeacherRequest(user.uid, null);
+}
+
+/**
+ * Admin: Tải toàn bộ danh sách yêu cầu cấp quyền Giáo viên (ưu tiên `pending` lên đầu).
+ * @returns {Promise<Array<Object>>}
+ */
+export async function fetchAllTeacherRequestsForAdmin() {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid || (user.role !== 'admin' && user.email !== ADMIN_EMAIL)) return [];
+  if (!isOnline()) return [];
+
+  try {
+    const snap = await withTimeout(
+      getDocs(query(collection(db, COLLECTIONS.TEACHER_REQUESTS), limit(100))),
+      READ_TIMEOUT_MS,
+      'Tải danh sách xin quyền GV'
+    );
+    const rank = { pending: 0, approved: 1, rejected: 2, revoked: 3 };
+    const list = [];
+    snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+    return list.sort((a, b) => {
+      const rDiff = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
+      if (rDiff !== 0) return rDiff;
+      return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+    });
+  } catch (err) {
+    console.warn('[profile] Lỗi tải danh sách teacher_requests:', err);
+    return [];
+  }
+}
+
+/**
+ * Admin: Chấp nhận yêu cầu & cấp quyền `teacher` nguyên tử bằng `writeBatch`.
+ * @param {string} targetUid
+ */
+export async function approveTeacherRequest(targetUid) {
+  const admin = getState('user') || auth.currentUser;
+  if (!admin?.uid || (admin.role !== 'admin' && admin.email !== ADMIN_EMAIL)) {
+    throw new Error('Chỉ Quản trị viên (Admin) mới có quyền duyệt tài khoản Giáo viên.');
+  }
+  const cleanUid = String(targetUid || '').trim();
+  if (!cleanUid) throw new Error('Thiếu UID tài khoản cần duyệt.');
+
+  const batch = writeBatch(db);
+  batch.set(
+    userDoc(cleanUid),
+    {
+      role: 'teacher',
+      viewRole: 'teacher',
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.update(teacherReqDoc(cleanUid), {
+    status: 'approved',
+    rejectReason: null,
+    reviewedBy: admin.email || ADMIN_EMAIL,
+    reviewedAt: Date.now(),
+    updatedAt: serverTimestamp(),
+  });
+  await withTimeout(batch.commit(), WRITE_TIMEOUT_MS, 'Duyệt quyền Giáo viên');
+}
+
+/**
+ * Admin: Từ chối yêu cầu cấp quyền Giáo viên.
+ * @param {string} targetUid
+ * @param {string} [reason='']
+ */
+export async function rejectTeacherRequest(targetUid, reason = '') {
+  const admin = getState('user') || auth.currentUser;
+  if (!admin?.uid || (admin.role !== 'admin' && admin.email !== ADMIN_EMAIL)) {
+    throw new Error('Chỉ Quản trị viên (Admin) mới có quyền từ chối.');
+  }
+  const cleanUid = String(targetUid || '').trim();
+  if (!cleanUid) throw new Error('Thiếu UID tài khoản.');
+
+  await withTimeout(
+    updateDoc(teacherReqDoc(cleanUid), {
+      status: 'rejected',
+      rejectReason: String(reason || '').trim().slice(0, 300) || null,
+      reviewedBy: admin.email || ADMIN_EMAIL,
+      reviewedAt: Date.now(),
+      updatedAt: serverTimestamp(),
+    }),
+    WRITE_TIMEOUT_MS,
+    'Từ chối yêu cầu quyền Giáo viên'
+  );
+}
+
+/**
+ * Admin: Thu hồi quyền Giáo viên (`teacher` -> `student`) nguyên tử bằng `writeBatch`.
+ * @param {string} targetUid
+ */
+export async function revokeTeacherRole(targetUid) {
+  const admin = getState('user') || auth.currentUser;
+  if (!admin?.uid || (admin.role !== 'admin' && admin.email !== ADMIN_EMAIL)) {
+    throw new Error('Chỉ Quản trị viên (Admin) mới có quyền thu hồi.');
+  }
+  const cleanUid = String(targetUid || '').trim();
+  if (!cleanUid) throw new Error('Thiếu UID tài khoản.');
+
+  const batch = writeBatch(db);
+  batch.set(
+    userDoc(cleanUid),
+    {
+      role: 'student',
+      viewRole: 'student',
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  batch.update(teacherReqDoc(cleanUid), {
+    status: 'revoked',
+    reviewedBy: admin.email || ADMIN_EMAIL,
+    reviewedAt: Date.now(),
+    updatedAt: serverTimestamp(),
+  });
+  await withTimeout(batch.commit(), WRITE_TIMEOUT_MS, 'Thu hồi quyền Giáo viên');
 }

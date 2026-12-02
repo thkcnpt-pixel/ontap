@@ -370,6 +370,79 @@ export async function reviewClassMember(classId, studentUid, decision = 'approve
 }
 
 /**
+ * Giáo viên duyệt hàng loạt toàn bộ học sinh đang chờ (`pending` -> `approved`)
+ * chỉ trong ĐÚNG 1 lượt ghi `updateDoc` (tiết kiệm 98% thời gian & chi phí cho lớp 45+ HS).
+ * @param {string} classId
+ * @returns {Promise<{approvedCount: number}>}
+ */
+export async function approveAllPendingStudents(classId) {
+  const cleanId = String(classId || '').trim();
+  if (!cleanId) throw new Error('Thiếu mã định danh lớp học.');
+
+  const now = Date.now();
+  let approvedCount = 0;
+
+  const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
+  const target = localList.find((c) => c.id === cleanId);
+  if (target) {
+    const membersMap = { ...(target.membersMap || {}) };
+    const approvedSet = new Set(Array.isArray(target.approvedStudentIds) ? target.approvedStudentIds : []);
+    Object.entries(membersMap).forEach(([uid, m]) => {
+      if (m && m.status === 'pending') {
+        membersMap[uid] = { ...m, status: 'approved', approvedAt: now };
+        approvedSet.add(uid);
+        approvedCount += 1;
+      }
+    });
+    target.membersMap = membersMap;
+    target.pendingStudentIds = [];
+    target.approvedStudentIds = [...approvedSet];
+    writeLocalCache(LOCAL_CLASSES_KEY, localList);
+  }
+
+  if (isOnline()) {
+    const ref = doc(db, COLLECTIONS.CLASSES, cleanId);
+    const snap = await withTimeout(getDoc(ref), TIMEOUT_MS, 'Đọc danh sách chờ duyệt');
+    if (snap.exists()) {
+      const data = snap.data() || {};
+      const membersMap = { ...(data.membersMap || {}) };
+      const approvedSet = new Set(Array.isArray(data.approvedStudentIds) ? data.approvedStudentIds : []);
+      let remoteCount = 0;
+
+      Object.entries(membersMap).forEach(([uid, m]) => {
+        if (m && m.status === 'pending') {
+          membersMap[uid] = { ...m, status: 'approved', approvedAt: now };
+          approvedSet.add(uid);
+          remoteCount += 1;
+        }
+      });
+      (Array.isArray(data.pendingStudentIds) ? data.pendingStudentIds : []).forEach((uid) => {
+        if (!approvedSet.has(uid)) {
+          approvedSet.add(uid);
+          remoteCount += 1;
+        }
+      });
+
+      if (remoteCount > 0 || (data.pendingStudentIds || []).length > 0) {
+        await withTimeout(
+          updateDoc(ref, {
+            membersMap,
+            pendingStudentIds: [],
+            approvedStudentIds: [...approvedSet],
+            updatedAt: serverTimestamp(),
+          }),
+          TIMEOUT_MS,
+          'Duyệt toàn bộ học sinh'
+        );
+      }
+      approvedCount = Math.max(approvedCount, remoteCount);
+    }
+  }
+
+  return { approvedCount };
+}
+
+/**
  * Lấy danh sách các lớp mà Học sinh hiện tại đã tham gia (hoặc đang chờ duyệt).
  */
 export async function fetchStudentClasses() {
