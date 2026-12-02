@@ -1,9 +1,28 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#111622" />
+  <meta name="color-scheme" content="dark light" />
   <title>Teacher Studio - Dev by Thkc</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+
+  <!-- Khôi phục theme Sáng/Tối tức thì trước khi render để tránh nháy màu -->
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('thkc_theme');
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.setAttribute('data-theme', t);
+          var tc = document.querySelector('meta[name="theme-color"]');
+          if (tc) tc.setAttribute('content', t === 'light' ? '#f4f6fb' : '#111622');
+          var ms = document.querySelector('meta[name="color-scheme"]');
+          if (ms) ms.setAttribute('content', t);
+        }
+      } catch (e) {}
+    })();
+  </script>
 
   <!-- Font tiếng Việt thân thiện -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -18,20 +37,415 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 
-  <style>
-    body {
-      font-family: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      background-image: radial-gradient(880px 420px at 12% -8%, rgba(79, 110, 247, 0.08), transparent 60%),
-                        radial-gradient(680px 380px at 92% 4%, rgba(124, 92, 250, 0.07), transparent 60%);
-    }
-    /* Custom scrollbar */
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: #f1f5f9; }
-    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
-    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  <!-- Design System Tokens -->
+  <link rel="stylesheet" href="css/variables.css" />
 
-    /* KaTeX inline spacing */
-    .katex { font-size: 1.02em; }
+  <style>
+    /* Base overflow & A11y primitives */
+    html, body {
+      overflow-x: clip;
+    }
+
+    .ui-icon {
+      width: 1.125rem;
+      height: 1.125rem;
+      display: inline-block;
+      flex-shrink: 0;
+      vertical-align: middle;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .ui-icon--sm { width: 1rem; height: 1rem; }
+    .ui-icon--lg { width: 1.25rem; height: 1.25rem; }
+
+    :focus:not(:focus-visible) { outline: none; }
+    #app-ui :focus-visible,
+    #export-modal :focus-visible {
+      outline: 2px solid var(--c-primary);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+    #app-ui .file-upload-label:focus-within {
+      outline: 2px solid var(--c-primary);
+      outline-offset: 2px;
+      border-color: var(--c-primary);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto !important; }
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        transition-delay: 0s !important;
+        scroll-behavior: auto !important;
+      }
+    }
+
+    /* KaTeX inline spacing & mobile overflow guard */
+    #app-ui .katex {
+      font-size: 1.02em;
+      color: inherit;
+    }
+    #app-ui .katex-display {
+      max-width: 100%;
+      margin: var(--sp-2) 0;
+      padding: var(--sp-1) 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+    }
+    #app-ui .katex-display > .katex {
+      white-space: nowrap;
+    }
+    #questions-grid > article {
+      min-width: 0;
+    }
+
+    @media (max-width: 639px) {
+      #app-ui input[type="text"],
+      #app-ui select,
+      #export-modal input[type="text"] {
+        font-size: 16px;
+      }
+    }
+
+    @media screen {
+      :root[data-theme="dark"] body,
+      :root[data-theme="light"] body {
+        font-family: var(--font-sans);
+        background-color: var(--c-bg);
+        background-image: var(--bg-ambient);
+        background-attachment: fixed;
+        color: var(--c-text);
+        transition: background-color var(--dur-base) var(--ease-out),
+                    color var(--dur-base) var(--ease-out);
+      }
+
+      /* Custom scrollbar */
+      html { scrollbar-width: thin; scrollbar-color: var(--c-border-strong) transparent; }
+      ::-webkit-scrollbar { width: 6px; height: 6px; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: var(--c-border-strong); border-radius: 3px; }
+      ::-webkit-scrollbar-thumb:hover { background: var(--c-text-faint); }
+
+      /* ==================== DARK MODE SCOPED OVERRIDES ==================== */
+      :root[data-theme="dark"] #app-ui header.bg-white\/90 {
+        background-color: var(--glass-bg);
+        backdrop-filter: blur(14px) saturate(140%);
+      }
+      :root[data-theme="dark"] #app-ui header.border-slate-200\/80 {
+        border-color: var(--c-border);
+      }
+      :root[data-theme="dark"] #app-ui #selected-status-badge {
+        background-color: rgba(110, 160, 255, 0.14);
+        border-color: rgba(110, 160, 255, 0.34);
+        color: var(--c-primary);
+      }
+      :root[data-theme="dark"] #app-ui #selected-status-badge .bg-indigo-600 {
+        background-color: var(--c-primary);
+      }
+
+      /* Surfaces */
+      :root[data-theme="dark"] #app-ui .bg-white,
+      :root[data-theme="dark"] #export-modal .bg-white {
+        background-color: var(--c-bg-elevated);
+      }
+      :root[data-theme="dark"] #app-ui #questions-grid img {
+        background-color: #f8fafc;
+        border-color: var(--c-border-strong);
+      }
+      :root[data-theme="dark"] #app-ui .bg-slate-50,
+      :root[data-theme="dark"] #app-ui .bg-slate-50\/70,
+      :root[data-theme="dark"] #app-ui .bg-slate-100,
+      :root[data-theme="dark"] #export-modal .bg-slate-50,
+      :root[data-theme="dark"] #export-modal .bg-slate-100 {
+        background-color: var(--c-surface);
+      }
+      :root[data-theme="dark"] #app-ui .bg-transparent {
+        background-color: transparent;
+      }
+      :root[data-theme="dark"] #app-ui .hover\:bg-slate-50:hover,
+      :root[data-theme="dark"] #app-ui .hover\:bg-slate-100:hover,
+      :root[data-theme="dark"] #app-ui .hover\:bg-slate-200:hover,
+      :root[data-theme="dark"] #export-modal .hover\:bg-slate-100:hover,
+      :root[data-theme="dark"] #export-modal .hover\:bg-slate-200:hover {
+        background-color: var(--c-surface-hover);
+      }
+      :root[data-theme="dark"] #app-ui .bg-slate-900 {
+        background-color: var(--c-surface-active);
+        color: var(--c-text);
+        border: 1px solid var(--c-border-strong);
+      }
+      :root[data-theme="dark"] #app-ui .hover\:bg-slate-800:hover {
+        background-color: var(--c-surface-hover);
+      }
+      :root[data-theme="dark"] #export-modal.bg-slate-900\/60 {
+        background-color: var(--c-overlay);
+      }
+
+      /* Form controls */
+      :root[data-theme="dark"] #app-ui input[type="text"],
+      :root[data-theme="dark"] #app-ui select,
+      :root[data-theme="dark"] #app-ui textarea,
+      :root[data-theme="dark"] #export-modal input[type="text"],
+      :root[data-theme="dark"] #export-modal select,
+      :root[data-theme="dark"] #export-modal textarea {
+        background-color: var(--c-surface);
+        color: var(--c-text);
+        border-color: var(--c-border-strong);
+      }
+      :root[data-theme="dark"] #app-ui input[type="text"]::placeholder,
+      :root[data-theme="dark"] #export-modal input[type="text"]::placeholder {
+        color: var(--c-text-muted);
+        opacity: 1;
+      }
+      :root[data-theme="dark"] #app-ui select option {
+        background-color: var(--c-bg-elevated);
+        color: var(--c-text);
+      }
+      :root[data-theme="dark"] #app-ui input[type="checkbox"],
+      :root[data-theme="dark"] #export-modal input[type="checkbox"] {
+        accent-color: var(--c-primary);
+      }
+      :root[data-theme="dark"] #app-ui code {
+        background-color: var(--c-surface);
+        color: var(--c-primary);
+        padding: 0.1em 0.35em;
+        border-radius: 4px;
+      }
+
+      /* Text hierarchy (WCAG AA >= 4.5:1 on both --c-bg-elevated and --c-surface) */
+      :root[data-theme="dark"] #app-ui .text-slate-900,
+      :root[data-theme="dark"] #app-ui .text-slate-800,
+      :root[data-theme="dark"] #app-ui .text-slate-700,
+      :root[data-theme="dark"] #export-modal .text-slate-900,
+      :root[data-theme="dark"] #export-modal .text-slate-800,
+      :root[data-theme="dark"] #export-modal .text-slate-700 {
+        color: var(--c-text);
+      }
+      :root[data-theme="dark"] #app-ui .text-slate-600,
+      :root[data-theme="dark"] #app-ui .text-slate-500,
+      :root[data-theme="dark"] #app-ui .text-slate-400,
+      :root[data-theme="dark"] #export-modal .text-slate-600,
+      :root[data-theme="dark"] #export-modal .text-slate-500,
+      :root[data-theme="dark"] #export-modal .text-slate-400 {
+        color: var(--c-text-muted);
+      }
+
+      /* Borders */
+      :root[data-theme="dark"] #app-ui .border-slate-100,
+      :root[data-theme="dark"] #app-ui .border-slate-200,
+      :root[data-theme="dark"] #app-ui .border-slate-200\/80,
+      :root[data-theme="dark"] #export-modal .border-slate-100,
+      :root[data-theme="dark"] #export-modal .border-slate-200 {
+        border-color: var(--c-border);
+      }
+      :root[data-theme="dark"] #app-ui .border-slate-300,
+      :root[data-theme="dark"] #app-ui .hover\:border-slate-300:hover,
+      :root[data-theme="dark"] #export-modal .border-slate-300 {
+        border-color: var(--c-border-strong);
+      }
+
+      /* Indigo accents & filter buttons */
+      :root[data-theme="dark"] #app-ui .bg-indigo-50,
+      :root[data-theme="dark"] #app-ui .bg-indigo-50\/80,
+      :root[data-theme="dark"] #app-ui .hover\:bg-indigo-50:hover,
+      :root[data-theme="dark"] #export-modal .bg-indigo-50,
+      :root[data-theme="dark"] #export-modal .hover\:bg-indigo-50:hover {
+        background-color: rgba(110, 160, 255, 0.14);
+      }
+      :root[data-theme="dark"] #app-ui .hover\:bg-indigo-50\/40:hover {
+        background-color: rgba(110, 160, 255, 0.10);
+      }
+      :root[data-theme="dark"] #app-ui .bg-indigo-100,
+      :root[data-theme="dark"] #app-ui .hover\:bg-indigo-100:hover {
+        background-color: rgba(110, 160, 255, 0.22);
+      }
+      :root[data-theme="dark"] #app-ui .border-indigo-100,
+      :root[data-theme="dark"] #app-ui .border-indigo-200,
+      :root[data-theme="dark"] #app-ui .border-indigo-200\/80,
+      :root[data-theme="dark"] #app-ui .border-indigo-300,
+      :root[data-theme="dark"] #app-ui .border-indigo-400,
+      :root[data-theme="dark"] #app-ui .hover\:border-indigo-400:hover,
+      :root[data-theme="dark"] #export-modal .border-indigo-100,
+      :root[data-theme="dark"] #export-modal .border-indigo-300 {
+        border-color: rgba(110, 160, 255, 0.36);
+      }
+      :root[data-theme="dark"] #app-ui .ring-indigo-200 {
+        --tw-ring-color: rgba(110, 160, 255, 0.32);
+      }
+      :root[data-theme="dark"] #app-ui .text-indigo-600,
+      :root[data-theme="dark"] #app-ui .text-indigo-700,
+      :root[data-theme="dark"] #app-ui .hover\:text-indigo-700:hover,
+      :root[data-theme="dark"] #app-ui .hover\:text-indigo-800:hover,
+      :root[data-theme="dark"] #export-modal .text-indigo-700 {
+        color: var(--c-primary);
+      }
+      :root[data-theme="dark"] #app-ui .text-indigo-900,
+      :root[data-theme="dark"] #app-ui .text-indigo-950,
+      :root[data-theme="dark"] #export-modal .text-indigo-900 {
+        color: var(--c-text);
+      }
+      :root[data-theme="dark"] #app-ui #filter-buttons .filter-btn.bg-indigo-600 {
+        background-color: var(--c-primary);
+        color: var(--c-text-invert);
+      }
+      :root[data-theme="dark"] #app-ui #filter-buttons .filter-btn.bg-slate-100 {
+        background-color: var(--c-surface);
+        color: var(--c-text-muted);
+        border: 1px solid var(--c-border);
+      }
+      :root[data-theme="dark"] #app-ui #filter-buttons .filter-btn.bg-slate-100:hover {
+        background-color: var(--c-surface-hover);
+        color: var(--c-text);
+      }
+
+      /* Part I (Blue / Info) */
+      :root[data-theme="dark"] #app-ui .bg-blue-50\/70,
+      :root[data-theme="dark"] #app-ui .bg-blue-100 {
+        background-color: rgba(56, 189, 248, 0.13);
+      }
+      :root[data-theme="dark"] #app-ui .border-blue-100 {
+        border-color: rgba(56, 189, 248, 0.28);
+      }
+      :root[data-theme="dark"] #app-ui .text-blue-600,
+      :root[data-theme="dark"] #app-ui .text-blue-700,
+      :root[data-theme="dark"] #app-ui .text-blue-800 {
+        color: #7dd3fc;
+      }
+      :root[data-theme="dark"] #app-ui .text-blue-900 {
+        color: var(--c-text);
+      }
+
+      /* Part II (Purple / Accent) */
+      :root[data-theme="dark"] #app-ui .bg-purple-50\/70,
+      :root[data-theme="dark"] #app-ui .bg-purple-100 {
+        background-color: rgba(167, 139, 250, 0.14);
+      }
+      :root[data-theme="dark"] #app-ui .border-purple-100 {
+        border-color: rgba(167, 139, 250, 0.30);
+      }
+      :root[data-theme="dark"] #app-ui .text-purple-600,
+      :root[data-theme="dark"] #app-ui .text-purple-700,
+      :root[data-theme="dark"] #app-ui .text-purple-800 {
+        color: #c4b5fd;
+      }
+      :root[data-theme="dark"] #app-ui .text-purple-900 {
+        color: var(--c-text);
+      }
+
+      /* Part III & Shuffle (Amber / Warning) */
+      :root[data-theme="dark"] #app-ui .bg-amber-50,
+      :root[data-theme="dark"] #app-ui .bg-amber-50\/70,
+      :root[data-theme="dark"] #app-ui .bg-amber-100,
+      :root[data-theme="dark"] #app-ui .hover\:bg-amber-50:hover,
+      :root[data-theme="dark"] #app-ui .hover\:bg-amber-100:hover {
+        background-color: rgba(251, 191, 36, 0.12);
+      }
+      :root[data-theme="dark"] #app-ui .border-amber-100,
+      :root[data-theme="dark"] #app-ui .border-amber-200,
+      :root[data-theme="dark"] #app-ui .border-amber-300 {
+        border-color: rgba(251, 191, 36, 0.32);
+      }
+      :root[data-theme="dark"] #app-ui .text-amber-600,
+      :root[data-theme="dark"] #app-ui .text-amber-700,
+      :root[data-theme="dark"] #app-ui .text-amber-800 {
+        color: var(--c-warning);
+      }
+      :root[data-theme="dark"] #app-ui .text-amber-900 {
+        color: var(--c-text);
+      }
+
+      /* Selected / Correct / Demo (Emerald / Success) */
+      :root[data-theme="dark"] #app-ui .bg-emerald-50,
+      :root[data-theme="dark"] #app-ui .bg-emerald-50\/20,
+      :root[data-theme="dark"] #app-ui .bg-emerald-50\/70,
+      :root[data-theme="dark"] #app-ui .bg-emerald-100,
+      :root[data-theme="dark"] #app-ui .hover\:bg-emerald-100:hover {
+        background-color: rgba(74, 222, 128, 0.12);
+      }
+      :root[data-theme="dark"] #app-ui .border-emerald-200 {
+        border-color: rgba(74, 222, 128, 0.32);
+      }
+      :root[data-theme="dark"] #app-ui .border-emerald-500 {
+        border-color: var(--c-success);
+      }
+      :root[data-theme="dark"] #app-ui .ring-emerald-200 {
+        --tw-ring-color: rgba(74, 222, 128, 0.28);
+      }
+      :root[data-theme="dark"] #app-ui .text-emerald-700,
+      :root[data-theme="dark"] #app-ui .text-emerald-800 {
+        color: var(--c-success);
+      }
+      :root[data-theme="dark"] #app-ui .text-emerald-950 {
+        color: var(--c-text);
+      }
+
+      /* Card selection button in Dark mode */
+      :root[data-theme="dark"] #app-ui #questions-grid article button.bg-white.text-indigo-600 {
+        background-color: var(--c-surface);
+        color: var(--c-primary);
+        border-color: var(--c-border-strong);
+      }
+      :root[data-theme="dark"] #app-ui #questions-grid article button.bg-white.text-indigo-600:hover {
+        background-color: var(--c-surface-hover);
+      }
+
+      /* Solid Emerald & Rose badges/toasts */
+      :root[data-theme="dark"] #app-ui .bg-emerald-600,
+      :root[data-theme="dark"] #app-ui .bg-emerald-700,
+      :root[data-theme="dark"] #toast-container .bg-emerald-600,
+      :root[data-theme="dark"] #toast-container .bg-emerald-700 {
+        background-color: #047857;
+        color: #ffffff;
+        border-color: #059669;
+      }
+      :root[data-theme="dark"] #app-ui .hover\:bg-emerald-700:hover,
+      :root[data-theme="dark"] #app-ui .hover\:bg-emerald-800:hover {
+        background-color: #065f46;
+      }
+      :root[data-theme="dark"] #app-ui .bg-rose-100 {
+        background-color: rgba(251, 113, 133, 0.14);
+      }
+      :root[data-theme="dark"] #app-ui .text-rose-800 {
+        color: #fda4af;
+      }
+      :root[data-theme="dark"] #toast-container .bg-rose-600 {
+        background-color: #be123c;
+        color: #ffffff;
+      }
+      :root[data-theme="dark"] #toast-container .bg-slate-800 {
+        background-color: var(--c-surface-active);
+        color: var(--c-text);
+        border: 1px solid var(--c-border-strong);
+      }
+
+      /* ==================== LIGHT MODE WCAG AA CONTRAST POLISH ==================== */
+      :root[data-theme="light"] #app-ui input[type="text"]::placeholder,
+      :root[data-theme="light"] #app-ui textarea::placeholder,
+      :root[data-theme="light"] #export-modal input[type="text"]::placeholder,
+      :root[data-theme="light"] #export-modal textarea::placeholder {
+        color: var(--c-text-muted);
+        opacity: 1;
+      }
+      :root[data-theme="light"] #app-ui .text-slate-400,
+      :root[data-theme="light"] #export-modal .text-slate-400 {
+        color: var(--c-text-faint);
+      }
+      :root[data-theme="light"] #app-ui .text-amber-600 {
+        color: var(--c-warning);
+      }
+      :root[data-theme="light"] #app-ui .bg-emerald-600,
+      :root[data-theme="light"] #toast-container .bg-emerald-600 {
+        background-color: #047857;
+        color: #ffffff;
+      }
+    }
 
     /* Print area hidden on screen */
     #print-area {
@@ -44,8 +458,12 @@
         size: A4 portrait;
         margin: 15mm 15mm 16mm 15mm;
       }
+      html {
+        color-scheme: light !important;
+      }
       body {
         background: #ffffff !important;
+        background-image: none !important;
         color: #000000 !important;
         font-family: "Times New Roman", Times, serif !important;
         font-size: 12pt !important;
@@ -59,8 +477,13 @@
       #print-area {
         display: block !important;
         width: 100% !important;
+        background: #ffffff !important;
         font-family: "Times New Roman", Times, serif !important;
         font-size: 12pt !important;
+        color: #000000 !important;
+      }
+      #print-area .katex,
+      #print-area .katex * {
         color: #000000 !important;
       }
       .print-page-break {
@@ -81,7 +504,7 @@
     }
   </style>
 </head>
-<body class="bg-slate-50 text-slate-800 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+<body class="antialiased selection:bg-indigo-500/20">
 
   <!-- ==================== WEB APPLICATION UI ==================== -->
   <div id="app-ui" class="min-h-screen flex flex-col">
@@ -98,7 +521,7 @@
             <h1 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight leading-tight">
               Teacher Studio <span class="font-medium text-indigo-600">· Dev by Thkc</span>
             </h1>
-            <p class="text-[11px] text-slate-500 hidden lg:block">
+            <p class="text-[11px] text-slate-600 hidden lg:block">
               Hệ thống soạn thảo, trộn đề &amp; xuất bản in Đa môn chuẩn Bộ GD&amp;ĐT
             </p>
           </div>
@@ -111,20 +534,26 @@
             <span id="selected-count-text">Đã chọn 0 câu</span>
           </div>
 
-          <a href="index.html" class="px-2.5 sm:px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap">
-            ← Về App Chính
+          <a href="index.html" class="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl border border-slate-300 bg-transparent hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-semibold transition cursor-pointer whitespace-nowrap no-underline">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+            <span>Về App Chính</span>
           </a>
-          <button onclick="selectAllFiltered()" class="px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition cursor-pointer">
+          <button type="button" onclick="selectAllFiltered()" class="min-h-[44px] sm:min-h-0 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl border border-slate-300 bg-transparent hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-medium transition cursor-pointer">
             Chọn tất cả
           </button>
-          <button onclick="deselectAll()" class="px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-medium transition cursor-pointer">
+          <button type="button" onclick="deselectAll()" class="min-h-[44px] sm:min-h-0 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl border border-slate-300 bg-transparent hover:bg-slate-100 text-slate-700 text-xs sm:text-sm font-medium transition cursor-pointer">
             Bỏ chọn
           </button>
-          <button onclick="shuffleSelectedOrder()" title="Trộn thứ tự câu hỏi và đáp án" class="hidden sm:inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs sm:text-sm font-medium transition cursor-pointer">
-            🔀 Trộn Đề
+          <button type="button" onclick="shuffleSelectedOrder()" title="Trộn thứ tự câu hỏi và đáp án" class="hidden sm:inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl border border-amber-300 bg-transparent hover:bg-amber-50 text-amber-800 text-xs sm:text-sm font-medium transition cursor-pointer">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/><line x1="4" y1="4" x2="9" y2="9"/></svg>
+            <span>Trộn Đề</span>
           </button>
-          <button onclick="openExportModal()" class="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs sm:text-sm font-semibold shadow-md shadow-indigo-500/25 transition cursor-pointer">
-            <span>🖨️ Xuất Đề PDF / Word</span>
+          <button type="button" data-action="toggle-theme" aria-label="Chuyển sang giao diện Sáng" title="Chuyển sang giao diện Sáng (Paper Study)" class="inline-flex items-center justify-center w-11 h-11 sm:w-9 sm:h-9 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition cursor-pointer shrink-0">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          </button>
+          <button type="button" onclick="openExportModal()" class="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-3.5 sm:px-4 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-xs sm:text-sm font-semibold shadow-md shadow-indigo-500/25 transition cursor-pointer">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            <span>Xuất Đề PDF / Word</span>
           </button>
         </div>
       </div>
@@ -140,7 +569,8 @@
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-4">
           <div class="flex items-center justify-between">
             <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-              <span>📚</span> Ngân hàng Chuyên đề
+              <svg class="ui-icon ui-icon--sm text-indigo-600" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+              <span>Ngân hàng Chuyên đề</span>
             </h2>
             <span id="total-bank-badge" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
               0 câu
@@ -154,13 +584,13 @@
               <select id="studio-subject-select" onchange="onStudioSubjectChange()" class="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"></select>
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <div>
+              <div class="min-w-0">
                 <label for="studio-topic-select" class="block text-xs font-medium text-slate-600 mb-1">Chuyên đề</label>
                 <select id="studio-topic-select" onchange="loadSelectedBankPacks()" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
                   <option value="">Tất cả chuyên đề</option>
                 </select>
               </div>
-              <div>
+              <div class="min-w-0">
                 <label for="studio-level-select" class="block text-xs font-medium text-slate-600 mb-1">Mức độ</label>
                 <select id="studio-level-select" onchange="loadSelectedBankPacks()" class="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
                   <option value="">Mọi mức độ</option>
@@ -190,6 +620,7 @@
                 class="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
               />
               <button
+                type="button"
                 onclick="loadFromUrl()"
                 class="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 transition cursor-pointer"
               >
@@ -197,13 +628,13 @@
               </button>
             </div>
             <div class="flex flex-wrap gap-1.5 pt-1">
-              <button onclick="quickLoadUrl('data/bank/toan/HHKG-VD.json')" class="text-[11px] px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 font-medium transition cursor-pointer">
+              <button type="button" onclick="quickLoadUrl('data/bank/toan/HHKG-VD.json')" class="text-[11px] px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 font-medium transition cursor-pointer">
                 TOAN · HHKG-VD
               </button>
-              <button onclick="quickLoadUrl('data/bank/vatly/HATNHAN-TH.json')" class="text-[11px] px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 font-medium transition cursor-pointer">
+              <button type="button" onclick="quickLoadUrl('data/bank/vatly/HATNHAN-TH.json')" class="text-[11px] px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 font-medium transition cursor-pointer">
                 VATLY · HATNHAN-TH
               </button>
-              <button onclick="loadBuiltInDemo()" class="text-[11px] px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium transition cursor-pointer">
+              <button type="button" onclick="loadBuiltInDemo()" class="text-[11px] px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium transition cursor-pointer">
                 Dữ liệu mẫu
               </button>
             </div>
@@ -213,9 +644,10 @@
             <label class="block text-xs font-medium text-slate-600 mb-2">
               Hoặc tải lên file <code>.json</code> của giáo viên
             </label>
-            <label class="flex items-center justify-center gap-2 w-full px-3 py-2.5 rounded-lg border-2 border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/40 text-xs font-medium text-slate-600 cursor-pointer transition">
-              <span>📤 Chọn file .json</span>
-              <input id="json-file-input" type="file" accept=".json,application/json" class="hidden" onchange="handleFileUpload(event)" />
+            <label class="file-upload-label relative flex items-center justify-center gap-2 w-full px-3 py-2.5 rounded-lg border-2 border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/40 text-xs font-medium text-slate-600 cursor-pointer transition">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Chọn file .json</span>
+              <input id="json-file-input" type="file" accept=".json,application/json" class="sr-only" onchange="handleFileUpload(event)" />
             </label>
           </div>
 
@@ -224,7 +656,7 @@
             <label for="lesson-select" class="block text-xs font-medium text-slate-600">
               Lọc nhanh theo Pack / Chuyên đề
             </label>
-            <select id="lesson-select" onchange="applyFilters()" class="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
+            <select id="lesson-select" onchange="selectLessonFilter(this.value)" class="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
               <option value="all">Tất cả các mục</option>
             </select>
           </div>
@@ -234,7 +666,8 @@
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
           <div class="flex items-center justify-between">
             <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-              <span>🧺</span> Thống kê Giỏ Đề
+              <svg class="ui-icon ui-icon--sm text-indigo-600" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>
+              <span>Thống kê Giỏ Đề</span>
             </h2>
             <span id="cart-total-pill" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-600 text-white">
               0 câu
@@ -261,21 +694,21 @@
             <div class="flex items-center justify-between p-2.5 rounded-lg bg-amber-50/70 border border-amber-100">
               <div>
                 <div class="font-semibold text-amber-900">Phần III: Trả lời ngắn</div>
-                <div class="text-[11px] text-amber-600">Điền đáp án (Short)</div>
+                <div class="text-[11px] text-amber-700">Điền đáp án (Short)</div>
               </div>
               <span id="stat-part3" class="text-base font-bold text-amber-700">0</span>
             </div>
           </div>
 
-          <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+          <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-600">
             <span>Trạng thái trộn đề:</span>
             <span id="shuffle-status-text" class="font-semibold text-slate-700">Theo thứ tự gốc</span>
           </div>
         </div>
 
         <!-- Copyright Footer in Sidebar -->
-        <div class="text-center text-xs text-slate-400 py-1">
-          Teacher Studio &bull; <span class="font-semibold text-slate-600">Dev by Thkc</span>
+        <div class="text-center text-xs text-slate-600 py-1">
+          Teacher Studio &bull; <span class="font-semibold text-slate-700">Dev by Thkc</span>
         </div>
       </aside>
 
@@ -286,16 +719,16 @@
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-3 sm:p-4 flex flex-wrap items-center justify-between gap-3">
           <!-- Filter Buttons -->
           <div class="flex flex-wrap items-center gap-1.5" id="filter-buttons">
-            <button data-filter="all" onclick="setTypeFilter('all')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white transition cursor-pointer">
+            <button type="button" data-filter="all" onclick="setTypeFilter('all')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 text-white transition cursor-pointer">
               Tất cả
             </button>
-            <button data-filter="mcq" onclick="setTypeFilter('mcq')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+            <button type="button" data-filter="mcq" onclick="setTypeFilter('mcq')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
               Trắc nghiệm
             </button>
-            <button data-filter="truefalse" onclick="setTypeFilter('truefalse')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+            <button type="button" data-filter="truefalse" onclick="setTypeFilter('truefalse')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
               Đúng/Sai
             </button>
-            <button data-filter="short" onclick="setTypeFilter('short')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
+            <button type="button" data-filter="short" onclick="setTypeFilter('short')" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition cursor-pointer">
               Trả lời ngắn
             </button>
           </div>
@@ -328,10 +761,10 @@
             <span id="active-lesson-count" class="text-indigo-600 ml-1"></span>
           </div>
           <div class="flex items-center gap-2">
-            <button onclick="toggleSelectCurrentLesson(true)" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">
+            <button type="button" onclick="toggleSelectCurrentLesson(true)" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">
               + Chọn cả đề này
             </button>
-            <button onclick="toggleSelectCurrentLesson(false)" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer">
+            <button type="button" onclick="toggleSelectCurrentLesson(false)" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-medium transition cursor-pointer">
               Bỏ chọn đề này
             </button>
           </div>
@@ -344,16 +777,18 @@
 
         <!-- Pagination / Load More -->
         <div id="load-more-wrapper" class="hidden text-center pt-2 pb-4">
-          <button onclick="loadMoreQuestions()" class="px-5 py-2.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold shadow-sm transition cursor-pointer">
+          <button type="button" onclick="loadMoreQuestions()" class="px-5 py-2.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold shadow-sm transition cursor-pointer">
             <span id="load-more-text">Xem thêm 20 câu nữa</span>
           </button>
         </div>
 
         <!-- Empty State -->
         <div id="empty-state" class="hidden bg-white rounded-xl border border-dashed border-slate-300 p-12 text-center space-y-2">
-          <div class="text-3xl">📭</div>
+          <div class="w-12 h-12 mx-auto rounded-full bg-slate-100 flex items-center justify-center text-slate-600">
+            <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+          </div>
           <h3 class="text-sm font-bold text-slate-700">Chưa có câu hỏi nào được hiển thị</h3>
-          <p class="text-xs text-slate-500">
+          <p class="text-xs text-slate-600">
             Hãy nạp file JSON từ URL hoặc tải lên từ máy tính ở cột bên trái.
           </p>
         </div>
@@ -363,18 +798,19 @@
   </div>
 
   <!-- ==================== EXPORT MODAL (NOCTORIUM STYLE) ==================== -->
-  <div id="export-modal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <div id="export-modal" role="dialog" aria-modal="true" aria-label="Xuất Bản In Đề Thi (PDF / Word)" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden animate-fade-in">
       <!-- Modal Header -->
       <div class="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
         <div>
           <h3 class="text-base font-bold text-slate-900 flex items-center gap-2">
-            <span>🖨️</span> Xuất Bản In Đề Thi (PDF / Word)
+            <svg class="ui-icon text-indigo-600" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+            <span>Xuất Bản In Đề Thi (PDF / Word)</span>
           </h3>
-          <p class="text-xs text-slate-500">Chuẩn cấu trúc Bộ GD&amp;ĐT 2018 &bull; Dev by Thkc</p>
+          <p class="text-xs text-slate-600">Chuẩn cấu trúc Bộ GD&amp;ĐT 2018 &bull; Dev by Thkc</p>
         </div>
-        <button onclick="closeExportModal()" class="w-8 h-8 rounded-lg hover:bg-slate-200 text-slate-500 flex items-center justify-center font-bold cursor-pointer">
-          ✕
+        <button type="button" onclick="closeExportModal()" aria-label="Đóng hộp thoại xuất đề" title="Đóng" class="w-11 h-11 sm:w-9 sm:h-9 rounded-lg hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer transition shrink-0">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
 
@@ -441,14 +877,16 @@
 
       <!-- Modal Footer -->
       <div class="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2.5">
-        <button onclick="closeExportModal()" class="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-sm font-medium transition cursor-pointer">
+        <button type="button" onclick="closeExportModal()" class="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg border border-slate-300 bg-transparent hover:bg-slate-100 text-slate-700 text-sm font-medium transition cursor-pointer">
           Hủy
         </button>
-        <button onclick="exportWord()" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm transition cursor-pointer flex items-center gap-1.5">
-          <span>📄 Xuất Word (.doc)</span>
+        <button type="button" onclick="exportWord()" class="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg border border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-700 text-sm font-semibold transition cursor-pointer inline-flex items-center gap-1.5">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><line x1="10" y1="9" x2="8" y2="9"/></svg>
+          <span>Xuất Word (.doc)</span>
         </button>
-        <button onclick="exportPDF()" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-sm transition cursor-pointer flex items-center gap-1.5">
-          <span>🖨️ Xuất PDF (In A4)</span>
+        <button type="button" onclick="exportPDF()" class="min-h-[44px] sm:min-h-0 px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-sm font-semibold shadow-sm transition cursor-pointer inline-flex items-center gap-1.5">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          <span>Xuất PDF (In A4)</span>
         </button>
       </div>
     </div>
@@ -468,6 +906,9 @@
       selectedIds: new Set(), // Selected card IDs
       activeFilter: 'all',    // 'all' | 'mcq' | 'truefalse' | 'short'
       activeLesson: 'all',    // Lesson filter if nested JSON
+      lessonsList: [],        // List of loaded pack/lesson groups
+      pageSize: 20,           // Pagination batch size
+      renderLimit: 20,        // Current visible cards count
       showAllSolutions: false,
       shuffledOrderIds: null  // Array of card IDs if shuffled, plus shuffled options map
     };
@@ -475,6 +916,110 @@
     // Letters helper
     const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
     const SUB_LETTERS = ['a', 'b', 'c', 'd'];
+    let searchDebounceTimer = null;
+
+    // ==================== 0. THEME SYNC & INLINE SVG ICONS ====================
+    const THEME_STORAGE_KEY = 'thkc_theme';
+    const THEME_COLORS = { dark: '#111622', light: '#f4f6fb' };
+
+    const SUN_ICON_SVG = '<svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+    const MOON_ICON_SVG = '<svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+    const CHECK_ICON_SVG = '<svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+    const PLUS_ICON_SVG = '<svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
+    const LIGHTBULB_ICON_SVG = '<svg class="ui-icon ui-icon--sm text-amber-700" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>';
+
+    function getStudioTheme() {
+      return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    }
+
+    function applyStudioTheme(theme, persist = true) {
+      const next = theme === 'light' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', THEME_COLORS[next]);
+
+      const metaScheme = document.querySelector('meta[name="color-scheme"]');
+      if (metaScheme) metaScheme.setAttribute('content', next);
+
+      document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
+        const isLight = next === 'light';
+        btn.innerHTML = isLight ? MOON_ICON_SVG : SUN_ICON_SVG;
+        btn.setAttribute('aria-label', isLight ? 'Chuyển sang giao diện Tối' : 'Chuyển sang giao diện Sáng');
+        btn.setAttribute('title', isLight ? 'Chuyển sang giao diện Tối (Midnight Study)' : 'Chuyển sang giao diện Sáng (Paper Study)');
+      });
+
+      if (persist) {
+        try {
+          localStorage.setItem(THEME_STORAGE_KEY, next);
+        } catch {
+          // ignore storage errors
+        }
+      }
+    }
+
+    function initStudioTheme() {
+      let saved = getStudioTheme();
+      try {
+        const stored = localStorage.getItem(THEME_STORAGE_KEY);
+        if (stored === 'light' || stored === 'dark') saved = stored;
+      } catch {
+        // ignore
+      }
+      applyStudioTheme(saved, false);
+
+      document.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-action="toggle-theme"]') : null;
+        if (!btn) return;
+        applyStudioTheme(getStudioTheme() === 'light' ? 'dark' : 'light', true);
+      });
+
+      window.addEventListener('storage', (e) => {
+        if (e.key === THEME_STORAGE_KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
+          applyStudioTheme(e.newValue, false);
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        const modal = document.getElementById('export-modal');
+        if (!modal || modal.classList.contains('hidden')) return;
+
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeExportModal();
+          return;
+        }
+
+        if (e.key === 'Tab') {
+          const focusables = getExportModalFocusableElements(modal);
+          if (focusables.length === 0) {
+            e.preventDefault();
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement;
+
+          if (!modal.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+            return;
+          }
+
+          if (e.shiftKey) {
+            if (active === first || active === modal) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (active === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      });
+    }
+
+    initStudioTheme();
 
     // ==================== 1. THUẬT TOÁN GOM DỮ LIỆU ====================
     /**
@@ -908,8 +1453,7 @@
 
       if (state.lessonsList.length > 0) {
         wrapper.classList.remove('hidden');
-        // Default to the FIRST exam set so it renders ~28 cards instead of 336 (0 lag!)
-        state.activeLesson = state.lessonsList[0].id;
+        state.activeLesson = 'all';
         renderLessonListSidebar();
       } else {
         wrapper.classList.add('hidden');
@@ -919,9 +1463,25 @@
     }
 
     function renderLessonListSidebar() {
+      const selectEl = document.getElementById('lesson-select');
+      if (selectEl) {
+        selectEl.innerHTML = [
+          `<option value="all">Tất cả các mục (${state.questions.length} câu)</option>`,
+          ...state.lessonsList.map((ls) => {
+            const selectedInLesson = state.questions.filter((q) => q.lessonId === ls.id && state.selectedIds.has(q.uid)).length;
+            const suffix = selectedInLesson > 0 ? ` · đã chọn ${selectedInLesson}/${ls.count}` : ` (${ls.count} câu)`;
+            return `<option value="${escapeHtml(ls.id)}">${escapeHtml(ls.name)}${suffix}</option>`;
+          })
+        ].join('');
+        selectEl.value = state.activeLesson || 'all';
+      }
+
       const box = document.getElementById('lesson-list-box');
       const btnAll = document.getElementById('btn-all-lessons');
-      if (!box) return;
+      if (!box) {
+        updateActiveLessonBanner();
+        return;
+      }
 
       if (btnAll) {
         btnAll.className = state.activeLesson === 'all'
@@ -936,18 +1496,19 @@
 
         return `
           <div class="flex items-center justify-between gap-1.5 p-2 rounded-lg border text-xs transition ${isActive ? 'bg-indigo-50 border-indigo-400 ring-1 ring-indigo-200' : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100'}">
-            <button onclick="selectLessonFilter('${escapeHtml(ls.id)}')" class="flex-1 text-left min-w-0 cursor-pointer">
+            <button type="button" onclick="selectLessonFilter('${escapeHtml(ls.id)}')" class="flex-1 text-left min-w-0 cursor-pointer">
               <div class="font-semibold truncate ${isActive ? 'text-indigo-900' : 'text-slate-700'}">${escapeHtml(ls.name)}</div>
-              <div class="text-[10px] ${selectedInLesson > 0 ? 'text-emerald-700 font-bold' : 'text-slate-400'}">
+              <div class="text-[10px] ${selectedInLesson > 0 ? 'text-emerald-700 font-bold' : 'text-slate-600'}">
                 Đã chọn ${selectedInLesson}/${ls.count} câu
               </div>
             </button>
             <button
+              type="button"
               onclick="toggleSelectLessonById('${escapeHtml(ls.id)}')"
               title="${allPicked ? 'Bỏ chọn toàn bộ đề này' : 'Chọn nhanh toàn bộ đề này'}"
-              class="px-2 py-1 rounded text-[10px] font-bold shrink-0 cursor-pointer transition ${allPicked ? 'bg-emerald-600 text-white hover:bg-emerald-700' : 'bg-white border border-slate-300 text-slate-700 hover:bg-indigo-600 hover:text-white hover:border-indigo-600'}"
+              class="inline-flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold shrink-0 cursor-pointer transition ${allPicked ? 'bg-emerald-700 text-white hover:bg-emerald-800' : 'bg-white border border-slate-300 text-slate-700 hover:bg-indigo-600 hover:text-white hover:border-indigo-600'}"
             >
-              ${allPicked ? '✓ Đã lấy' : '+ Lấy đề'}
+              ${allPicked ? `${CHECK_ICON_SVG}<span>Đã lấy</span>` : `${PLUS_ICON_SVG}<span>Lấy đề</span>`}
             </button>
           </div>
         `;
@@ -1132,7 +1693,7 @@
       const shuffleText = document.getElementById('shuffle-status-text');
       if (state.shuffledOrderIds) {
         shuffleText.textContent = 'Đã trộn ngẫu nhiên';
-        shuffleText.className = 'font-semibold text-amber-600';
+        shuffleText.className = 'font-semibold text-amber-700';
       } else {
         shuffleText.textContent = 'Theo thứ tự gốc';
         shuffleText.className = 'font-semibold text-slate-700';
@@ -1235,10 +1796,12 @@
           : 'border-slate-200 hover:border-slate-300 bg-white';
 
         const selectBtnClass = isSelected
-          ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+          ? 'bg-emerald-700 hover:bg-emerald-800 text-white border-emerald-700'
           : 'bg-white hover:bg-indigo-50 text-indigo-600 border-indigo-200';
 
-        const selectBtnText = isSelected ? '✓ Đã chọn' : '+ Chọn câu';
+        const selectBtnText = isSelected
+          ? `${CHECK_ICON_SVG}<span>Đã chọn</span>`
+          : `${PLUS_ICON_SVG}<span>Chọn câu</span>`;
 
         // Image block (lazy loaded)
         const imageHtml = q.image
@@ -1253,9 +1816,9 @@
           const optsHtml = (q.options || []).map((opt, oIdx) => {
             const isCorrect = oIdx === q.answer;
             return `
-              <div class="flex items-start gap-2 p-2 rounded-lg border text-xs ${isCorrect ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950 font-medium' : 'bg-slate-50/70 border-slate-100 text-slate-700'}">
-                <span class="font-bold shrink-0 ${isCorrect ? 'text-emerald-700' : 'text-slate-500'}">${LETTERS[oIdx] || oIdx + 1}.</span>
-                <div class="min-w-0 break-words">${formatTextWithBreaks(opt.text)}</div>
+              <div class="min-w-0 flex items-start gap-2 p-2 rounded-lg border text-xs ${isCorrect ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950 font-medium' : 'bg-slate-50/70 border-slate-100 text-slate-700'}">
+                <span class="font-bold shrink-0 ${isCorrect ? 'text-emerald-700' : 'text-slate-600'}">${LETTERS[oIdx] || oIdx + 1}.</span>
+                <div class="min-w-0 flex-1 break-words">${formatTextWithBreaks(opt.text)}</div>
               </div>
             `;
           }).join('');
@@ -1267,10 +1830,10 @@
               ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 shrink-0">Đúng</span>'
               : '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 shrink-0">Sai</span>';
             return `
-              <div class="flex items-start justify-between gap-2 p-2 rounded-lg bg-slate-50 border border-slate-100 text-xs">
-                <div class="flex items-start gap-1.5 min-w-0">
+              <div class="min-w-0 flex items-start justify-between gap-2 p-2 rounded-lg bg-slate-50 border border-slate-100 text-xs">
+                <div class="flex items-start gap-1.5 min-w-0 flex-1">
                   <span class="font-bold text-purple-700 shrink-0">${escapeHtml(letter)})</span>
-                  <span class="text-slate-700 break-words">${formatTextWithBreaks(st.text)}</span>
+                  <span class="min-w-0 flex-1 text-slate-700 break-words">${formatTextWithBreaks(st.text)}</span>
                 </div>
                 ${badge}
               </div>
@@ -1280,9 +1843,9 @@
         } else {
           const ansList = (q.answer || []).join(' | ');
           bodyHtml = `
-            <div class="mt-3 p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 text-xs flex items-center gap-2">
-              <span class="font-bold text-amber-900">Đáp án:</span>
-              <span class="font-semibold text-amber-800">${escapeHtml(ansList || 'Chưa có')}</span>
+            <div class="min-w-0 mt-3 p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 text-xs flex items-start gap-2">
+              <span class="font-bold text-amber-900 shrink-0">Đáp án:</span>
+              <span class="min-w-0 flex-1 font-semibold text-amber-800 break-words">${escapeHtml(ansList || 'Chưa có')}</span>
             </div>
           `;
         }
@@ -1293,45 +1856,46 @@
         const solToggleLabel = state.showAllSolutions ? 'Ẩn lời giải' : 'Xem lời giải';
         const solHtml = q.explanation
           ? `
-            <div class="mt-3 pt-2.5 border-t border-slate-100">
-              <div class="flex items-center justify-between">
-                <span class="text-[11px] font-semibold text-slate-400">ID: ${escapeHtml(q.id)}${q.lessonName ? ' &bull; ' + escapeHtml(q.lessonName) : ''}</span>
-                <button id="sol-btn-${safeId}" onclick="toggleSingleSolution('${escapeHtml(q.uid)}')" class="card-solution-toggle text-xs font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer">
+            <div class="mt-3 pt-2.5 border-t border-slate-100 min-w-0">
+              <div class="flex items-center justify-between gap-2">
+                <span class="min-w-0 break-words text-[11px] font-semibold text-slate-600">ID: ${escapeHtml(q.id)}${q.lessonName ? ' &bull; ' + escapeHtml(q.lessonName) : ''}</span>
+                <button type="button" id="sol-btn-${safeId}" onclick="toggleSingleSolution('${escapeHtml(q.uid)}')" class="card-solution-toggle shrink-0 text-xs font-semibold text-indigo-600 hover:text-indigo-800 cursor-pointer">
                   ${solToggleLabel}
                 </button>
               </div>
-              <div id="sol-${safeId}" ${solPendingAttr} class="card-solution-box ${solHiddenClass} mt-2 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
-                <div class="font-bold text-slate-800 mb-1">💡 Lời giải chi tiết:</div>
-                <div>${formatTextWithBreaks(q.explanation)}</div>
+              <div id="sol-${safeId}" ${solPendingAttr} class="card-solution-box ${solHiddenClass} mt-2 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed min-w-0">
+                <div class="font-bold text-slate-800 mb-1 flex items-center gap-1.5">${LIGHTBULB_ICON_SVG}<span>Lời giải chi tiết:</span></div>
+                <div class="min-w-0 break-words">${formatTextWithBreaks(q.explanation)}</div>
               </div>
             </div>
           `
           : `
-            <div class="mt-3 pt-2 border-t border-slate-100 text-[11px] text-slate-400">
+            <div class="mt-3 pt-2 border-t border-slate-100 text-[11px] text-slate-600 min-w-0 break-words">
               ID: ${escapeHtml(q.id)}${q.lessonName ? ' &bull; ' + escapeHtml(q.lessonName) : ''}
             </div>
           `;
 
         return `
-          <article id="card-${safeId}" class="rounded-xl border p-4 shadow-sm transition-all flex flex-col justify-between ${cardBorderClass}">
-            <div>
+          <article id="card-${safeId}" class="min-w-0 rounded-xl border p-4 shadow-sm transition-all flex flex-col justify-between ${cardBorderClass}">
+            <div class="min-w-0">
               <!-- Card Header -->
               <div class="flex items-center justify-between gap-2 mb-2.5">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-xs font-bold text-slate-500">#${idx + 1}</span>
+                  <span class="text-xs font-bold text-slate-600">#${idx + 1}</span>
                   ${partBadge}
                 </div>
                 <button
+                  type="button"
                   id="btn-${safeId}"
                   onclick="toggleSelectQuestion('${escapeHtml(q.uid)}')"
-                  class="px-3 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 ${selectBtnClass}"
+                  class="inline-flex items-center gap-1 px-3 py-1 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 ${selectBtnClass}"
                 >
                   ${selectBtnText}
                 </button>
               </div>
 
               <!-- Question Stem -->
-              <div class="text-sm text-slate-900 font-medium leading-relaxed break-words">
+              <div class="min-w-0 text-sm text-slate-900 font-medium leading-relaxed break-words">
                 ${formatTextWithBreaks(q.question)}
               </div>
 
@@ -1360,18 +1924,18 @@
         'border-slate-200', 'hover:border-slate-300', 'bg-white'
       );
       btn.classList.remove(
-        'bg-emerald-600', 'hover:bg-emerald-700', 'text-white', 'border-emerald-600',
+        'bg-emerald-600', 'bg-emerald-700', 'hover:bg-emerald-700', 'hover:bg-emerald-800', 'text-white', 'border-emerald-600', 'border-emerald-700',
         'bg-white', 'hover:bg-indigo-50', 'text-indigo-600', 'border-indigo-200'
       );
 
       if (isSelected) {
         card.classList.add('border-emerald-500', 'ring-2', 'ring-emerald-200', 'bg-emerald-50/20');
-        btn.classList.add('bg-emerald-600', 'hover:bg-emerald-700', 'text-white', 'border-emerald-600');
-        btn.textContent = '✓ Đã chọn';
+        btn.classList.add('bg-emerald-700', 'hover:bg-emerald-800', 'text-white', 'border-emerald-700');
+        btn.innerHTML = `${CHECK_ICON_SVG}<span>Đã chọn</span>`;
       } else {
         card.classList.add('border-slate-200', 'hover:border-slate-300', 'bg-white');
         btn.classList.add('bg-white', 'hover:bg-indigo-50', 'text-indigo-600', 'border-indigo-200');
-        btn.textContent = '+ Chọn câu';
+        btn.innerHTML = `${PLUS_ICON_SVG}<span>Chọn câu</span>`;
       }
     }
 
@@ -1406,6 +1970,19 @@
       return selected;
     }
 
+    let exportModalTriggerEl = null;
+
+    function getExportModalFocusableElements(modal) {
+      if (!modal) return [];
+      const selector = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+      return Array.from(modal.querySelectorAll(selector)).filter((el) => {
+        if (el.hasAttribute('hidden')) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+        return el.offsetParent !== null || el.getClientRects().length > 0;
+      });
+    }
+
     function openExportModal() {
       const selected = getOrderedSelectedQuestions();
       if (selected.length === 0) {
@@ -1419,11 +1996,26 @@
 
       document.getElementById('modal-total-count').textContent = selected.length;
       document.getElementById('modal-parts-breakdown').textContent = `Phần I: ${p1} | Phần II: ${p2} | Phần III: ${p3}`;
-      document.getElementById('export-modal').classList.remove('hidden');
+
+      const modal = document.getElementById('export-modal');
+      exportModalTriggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      modal.classList.remove('hidden');
+
+      const focusTarget = document.getElementById('input-school') || getExportModalFocusableElements(modal)[0];
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        focusTarget.focus();
+      }
     }
 
     function closeExportModal() {
-      document.getElementById('export-modal').classList.add('hidden');
+      const modal = document.getElementById('export-modal');
+      if (!modal) return;
+      const wasOpen = !modal.classList.contains('hidden');
+      modal.classList.add('hidden');
+      if (wasOpen && exportModalTriggerEl && exportModalTriggerEl.isConnected && typeof exportModalTriggerEl.focus === 'function') {
+        exportModalTriggerEl.focus();
+      }
+      exportModalTriggerEl = null;
     }
 
     /**
@@ -1539,7 +2131,7 @@
               <td style="border: 1px solid #000; padding: 4px 8px; vertical-align: top;">
                 <strong>${escapeHtml(st.id || SUB_LETTERS[sIdx])})</strong> ${fmt(st.text)}
               </td>
-              <td style="border: 1px solid #000; padding: 4px 8px; width: 110px; text-align: center; vertical-align: middle;">
+              <td style="border: 1px solid #000; padding: 4px 8px; width: 132px; text-align: center; vertical-align: middle; white-space: nowrap;">
                 &#9744; Đúng &nbsp; &#9744; Sai
               </td>
             </tr>
@@ -1553,7 +2145,7 @@
                 <thead>
                   <tr style="background-color: #f3f4f6;">
                     <th style="border: 1px solid #000; padding: 4px 8px; text-align: left;">Mệnh đề</th>
-                    <th style="border: 1px solid #000; padding: 4px 8px; width: 110px; text-align: center;">Đúng / Sai</th>
+                    <th style="border: 1px solid #000; padding: 4px 8px; width: 132px; text-align: center; white-space: nowrap;">Đúng / Sai</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1702,12 +2294,34 @@
 
     function cleanMathExpr(m) {
       return m
-        .replace(/\\text\{([^}]*)\}/g, '$1')
-        .replace(/\\frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)')
+        .replace(/\\(?:text|mathrm|mathbf|mathbb|textbf)\{([^}]*)\}/g, '$1')
+        .replace(/\\(?:d|t)?frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)')
+        .replace(/\\sqrt\[([^\]]+)\]\{([^}]*)\}/g, '<sup>$1</sup>√($2)')
         .replace(/\\sqrt\{([^}]*)\}/g, '√($1)')
-        .replace(/\\vec\{([^}]*)\}/g, '$1&#8407;')
+        .replace(/\\(?:vec|overrightarrow)\{([^}]*)\}/g, '$1&#8407;')
+        .replace(/\\widehat\{([^}]*)\}/g, '&#8736;$1')
+        .replace(/\\overline\{([^}]*)\}/g, '<span style="text-decoration:overline;">$1</span>')
         .replace(/\^\\circ/g, '&deg;')
         .replace(/\\circ/g, '&deg;')
+        .replace(/\\left\s*([.()[\]|{}]?)/g, (_, d) => (d === '.' ? '' : d))
+        .replace(/\\right\s*([.()[\]|{}]?)/g, (_, d) => (d === '.' ? '' : d))
+        .replace(/\\(sin|cos|tan|cot|arcsin|arccos|arctan|log|ln|lim|max|min|det|deg)\b/g, '$1')
+        .replace(/\\int\b/g, '&int;')
+        .replace(/\\sum\b/g, '&sum;')
+        .replace(/\\infty\b/g, '&infin;')
+        .replace(/\\in\b/g, '&isin;')
+        .replace(/\\notin\b/g, '&notin;')
+        .replace(/\\subset\b/g, '&sub;')
+        .replace(/\\cup\b/g, '&cup;')
+        .replace(/\\cap\b/g, '&cap;')
+        .replace(/\\forall\b/g, '&forall;')
+        .replace(/\\exists\b/g, '&exist;')
+        .replace(/\\pm\b/g, '&plusmn;')
+        .replace(/\\mp\b/g, '&#8723;')
+        .replace(/\\parallel\b/g, '&#8741;')
+        .replace(/\\angle\b/g, '&ang;')
+        .replace(/\\ldots|\\cdots|\\dots/g, '&hellip;')
+        .replace(/\\vdots/g, '&#8942;')
         .replace(/\\Omega/g, '&Omega;')
         .replace(/\\alpha/g, '&alpha;')
         .replace(/\\beta/g, '&beta;')
@@ -1725,18 +2339,30 @@
         .replace(/\\cdot/g, '&middot;')
         .replace(/\\approx/g, '&approx;')
         .replace(/\\neq/g, '&ne;')
-        .replace(/\\leq/g, '&le;')
-        .replace(/\\geq/g, '&ge;')
+        .replace(/\\leq|\\le\b/g, '&le;')
+        .replace(/\\geq|\\ge\b/g, '&ge;')
         .replace(/\\Rightarrow/g, '&rArr;')
         .replace(/\\Leftrightarrow/g, '&hArr;')
+        .replace(/\\rightarrow|\\to\b/g, '&rarr;')
         .replace(/\\perp/g, '&perp;')
-        .replace(/\\,/g, ' ')
-        .replace(/\\left|\\right/g, '')
+        .replace(/\\[,;:! ]/g, ' ')
         .replace(/\^\{([^}]+)\}/g, '<sup>$1</sup>')
         .replace(/\^([0-9a-zA-Z+-])/g, '<sup>$1</sup>')
         .replace(/_\{([^}]+)\}/g, '<sub>$1</sub>')
         .replace(/_([0-9a-zA-Z])/g, '<sub>$1</sub>')
         .replace(/[{}]/g, '');
+    }
+
+    function buildWordExportFilename() {
+      const subjectEl = document.getElementById('export-subject');
+      const rawSubject = (subjectEl?.value || '').trim() || 'Da_Mon';
+      const asciiSlug = rawSubject
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[đĐ]/g, (c) => (c === 'đ' ? 'd' : 'D'))
+        .replace(/[^a-zA-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'Da_Mon';
+      return `De_Thi_${asciiSlug}_DevbyThkc.doc`;
     }
 
     function exportPDF() {
@@ -1753,13 +2379,15 @@
 
     function exportWord() {
       const bodyContent = buildExamPrintHTML(true);
+      const docFilename = buildWordExportFilename();
+      const docTitle = docFilename.replace(/\.doc$/i, '').replace(/_/g, ' ');
       const wordHtml = `
         <html xmlns:o='urn:schemas-microsoft-com:office:office'
               xmlns:w='urn:schemas-microsoft-com:office:word'
               xmlns='http://www.w3.org/TR/REC-html40'>
         <head>
           <meta charset="utf-8" />
-          <title>De Thi Vat Li - Dev by Thkc</title>
+          <title>${escapeHtml(docTitle)}</title>
           <!--[if gte mso 9]>
           <xml>
             <w:WordDocument>
@@ -1796,21 +2424,21 @@
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'De_Thi_Vat_Li_DevbyThkc.doc';
+      link.download = docFilename;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
       closeExportModal();
-      showToast('Đã tải xuống file De_Thi_Vat_Li_DevbyThkc.doc!', 'success');
+      showToast(`Đã tải xuống file ${docFilename}!`, 'success');
     }
 
     // ==================== 7. TOAST HELPER & INIT ====================
     function showToast(message, type = 'info') {
       const container = document.getElementById('toast-container');
       const colors = {
-        success: 'bg-emerald-600 text-white',
+        success: 'bg-emerald-700 text-white',
         error: 'bg-rose-600 text-white',
         info: 'bg-slate-800 text-white'
       };
@@ -1843,7 +2471,7 @@
         if (subjTimeEl && payload.title) {
           subjTimeEl.value = `${payload.title.toUpperCase()} - Thời gian làm bài: ${payload.durationMin || 90} phút`;
         }
-        showToast(`🖨️ Đã nạp sẵn ${state.selectedIds.size} câu từ Trình dựng Ma trận vào Giỏ đề!`, 'success');
+        showToast(`Đã nạp sẵn ${state.selectedIds.size} câu từ Trình dựng Ma trận vào Giỏ đề!`, 'success');
         return true;
       } catch (err) {
         console.warn('[studio] Lỗi nhận dữ liệu Ma trận:', err);

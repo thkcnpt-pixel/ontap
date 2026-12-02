@@ -21,16 +21,20 @@ html {
   -webkit-tap-highlight-color: transparent;
   scroll-behavior: smooth;
   hanging-punctuation: first last;
+  overflow-x: clip;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
+  html { scroll-behavior: auto !important; }
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -48,7 +52,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  overflow-x: clip;
   overscroll-behavior-y: none; /* chặn kéo-để-tải-lại gây mất bài */
   transition: background-color var(--dur-base) var(--ease-out),
               color var(--dur-base) var(--ease-out);
@@ -90,6 +94,7 @@ a {
   text-decoration: none;
   text-underline-offset: 3px;
 }
+a[href] { cursor: pointer; }
 a:hover { text-decoration: underline; }
 
 code, kbd, pre, samp {
@@ -134,6 +139,30 @@ svg {
   max-width: 100%;
 }
 
+/* ---------- Inline SVG UI Icons (Lucide-style) ---------- */
+.ui-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ui-icon--sm {
+  width: 1rem;
+  height: 1rem;
+}
+
+.ui-icon--lg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
 img {
   height: auto;
   object-fit: contain;
@@ -162,8 +191,24 @@ button {
   -webkit-user-select: none;
 }
 
+summary,
+label[for],
+label:has(input:not(:disabled)),
+select:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+input[type="submit"]:not(:disabled),
+input[type="button"]:not(:disabled),
+input[type="reset"]:not(:disabled) {
+  cursor: pointer;
+}
+
 button:disabled,
-input:disabled {
+input:disabled,
+select:disabled,
+textarea:disabled,
+[aria-disabled="true"] {
   cursor: not-allowed;
 }
 
@@ -188,12 +233,23 @@ dialog {
 }
 
 /* ---------- Focus rõ ràng cho bàn phím ---------- */
-:focus { outline: none; }
+:focus:not(:focus-visible) { outline: none; }
 
-:focus-visible {
+:where(:focus-visible) {
+  border-radius: var(--radius-sm);
+}
+
+:focus-visible,
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible,
+[role="button"]:focus-visible {
   outline: 2px solid var(--c-primary);
   outline-offset: 2px;
-  border-radius: var(--radius-sm);
 }
 
 /* ---------- Scrollbar dịu cho nền tối ---------- */
@@ -212,6 +268,8 @@ dialog {
 
 /* ---------- KaTeX: nội dung toán học ---------- */
 .math-content {
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: break-word;
 }
 
@@ -222,6 +280,7 @@ dialog {
 
 /* Công thức block dài: cuộn ngang thay vì tràn màn hình mobile */
 .katex-display {
+  max-width: 100%;
   margin: var(--sp-3) 0;
   padding: var(--sp-2) 0;
   overflow-x: auto;

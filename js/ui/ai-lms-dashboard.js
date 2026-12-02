@@ -47,6 +47,7 @@ import {
   buildExamDraftFromBlueprint,
   swapDraftQuestion,
   fetchTeacherAssignments,
+  deleteAssignment,
   findAssignmentByCode,
   loadQuestionsForAssignment,
   fetchApprovedClassAssignmentsForStudent,
@@ -161,7 +162,20 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
     await triggerAdaptiveRemedialQuiz('toan');
   });
   document.getElementById('btn-run-deep-ai')?.addEventListener('click', async () => {
-    await renderNeuroSymbolicTreeAndReasoning({ forceLlm: true });
+    const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-run-deep-ai'));
+    if (btn?.disabled) return;
+    if (btn) {
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+    }
+    try {
+      await renderNeuroSymbolicTreeAndReasoning({ forceLlm: true });
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+      }
+    }
   });
 
   // 5) Lưu Cloudflare Worker Proxy URL & Gemini API Key (LLM Suy luận)
@@ -715,7 +729,7 @@ export function renderStudentAiDashboard() {
   // Kích hoạt vẽ Cây Tri Thức Đa Tầng & Suy Luận Neuro-Symbolic
   renderNeuroSymbolicTreeAndReasoning({ forceLlm: false });
 
-  // 2) Vẽ Biểu đồ Radar 6 trục bằng SVG
+  // 2) Vẽ Biểu đồ Radar 6 trục bằng SVG & render KaTeX trên mô tả BKT (#screen-ai)
   const radarContainer = document.getElementById('ai-radar-svg-wrap');
   if (radarContainer) {
     const axes = SUBJECT_SKILL_AXES[selectedRadarSubject] || SUBJECT_SKILL_AXES.toan;
@@ -730,6 +744,7 @@ export function renderStudentAiDashboard() {
     });
     radarContainer.innerHTML = buildRadarChartSvg(values);
   }
+  renderKaTeXSafe(document.getElementById('screen-ai'));
 
   // 3) Vẽ Phễu Nhận Thức 4 Mức Độ (NB, TH, VD, VDC) & Phân tích Đứt gãy 4 mệnh đề a, b, c, d
   const cogContainer = document.getElementById('ai-cognitive-bars');
@@ -852,8 +867,8 @@ function buildRadarChartSvg(axesData) {
       const labelPt = getPoint(i, 1.27);
       const anchor = labelPt.x < cx - 10 ? 'end' : labelPt.x > cx + 10 ? 'start' : 'middle';
       return `
-        <circle cx="${pt.x}" cy="${pt.y}" r="4.5" fill="#7aa2f7" stroke="#1e1f24" stroke-width="1.5" />
-        <text x="${labelPt.x}" y="${labelPt.y}" text-anchor="${anchor}" dominant-baseline="middle" fill="#e4e6eb" font-size="11" font-weight="600">
+        <circle cx="${pt.x}" cy="${pt.y}" r="4.5" fill="var(--c-primary, #6ea0ff)" stroke="var(--c-bg-elevated, #192030)" stroke-width="1.5" />
+        <text x="${labelPt.x}" y="${labelPt.y}" text-anchor="${anchor}" dominant-baseline="middle" fill="var(--c-text, #eef2f9)" font-size="11" font-weight="600">
           ${escapeHtml(d.label)} (${d.mastery}%)
         </text>
       `;
@@ -861,13 +876,31 @@ function buildRadarChartSvg(axesData) {
     .join('');
 
   return `
-    <svg viewBox="0 0 ${size} ${size}" width="100%" height="270" role="img" aria-label="Biểu đồ Radar năng lực 6 trục">
+    <svg viewBox="-115 -14 520 318" width="100%" height="270" role="img" aria-label="Biểu đồ Radar năng lực 6 trục">
       ${gridPolygons}
       ${axisLines}
-      <polygon points="${polygonPointsStr}" fill="rgba(122, 162, 247, 0.28)" stroke="#7aa2f7" stroke-width="2.2" />
+      <polygon points="${polygonPointsStr}" fill="rgba(110, 160, 255, 0.25)" stroke="var(--c-primary, #6ea0ff)" stroke-width="2.2" />
       ${dotsAndLabels}
     </svg>
   `;
+}
+
+/**
+ * Render KaTeX an toàn trên một phần tử DOM (không lỗi khi offline/chưa nạp KaTeX).
+ * @param {HTMLElement|null} el
+ */
+function renderKaTeXSafe(el) {
+  if (!el || typeof window.renderMathInElement !== 'function') return;
+  try {
+    window.renderMathInElement(el, {
+      delimiters: [
+        { left: '$$', right: '$$', display: true },
+        { left: '$', right: '$', display: false },
+      ],
+      throwOnError: false,
+      strict: false,
+    });
+  } catch { /* ignore */ }
 }
 
 /* --------------------------------------------------------------------------
@@ -1230,6 +1263,7 @@ function renderBlueprintDraftPreview(warnings = []) {
     card.append(head, textDiv);
     box.appendChild(card);
   });
+  renderKaTeXSafe(box);
 }
 
 async function pushBlueprintDraftToStudio() {
@@ -1424,14 +1458,29 @@ export async function renderTeacherLmsScreen() {
             <strong>📋 ${escapeHtml(ex.title)}${customBadge}</strong>
             <small class="muted">Mã Đề: <strong style="color:#7aa2f7">${escapeHtml(ex.code)}</strong> · ${ex.questionCount} câu · ${ex.durationMin} phút</small>
           </div>
-          <div style="display:flex;gap:6px">
-            <button type="button" class="btn btn--ghost btn--sm btn-view-analytics">📊 Xem thống kê AI</button>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button type="button" class="btn btn--ghost btn--sm btn-view-analytics">Xem thống kê AI</button>
+            <button type="button" class="btn btn--ghost btn--sm btn--danger btn-delete-assignment" aria-label="Xóa đề thi ${escapeHtml(ex.title)}" title="Xóa đề thi này">
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+              <span>Xóa</span>
+            </button>
           </div>
         `;
         item.querySelector('.btn-view-analytics')?.addEventListener('click', async () => {
           activeTeacherExamId = ex.id;
           await renderTeacherLmsScreen();
           activateTeacherTab('analytics');
+        });
+        item.querySelector('.btn-delete-assignment')?.addEventListener('click', async () => {
+          if (!window.confirm(`Xóa đề thi "${ex.title}" (Mã ${ex.code})? Hành động này không thể hoàn tác.`)) return;
+          try {
+            await deleteAssignment(ex.id);
+            if (activeTeacherExamId === ex.id) activeTeacherExamId = null;
+            toastFn(`Đã xóa đề thi "${ex.title}".`, 'success');
+            await renderTeacherLmsScreen();
+          } catch (err) {
+            toastFn(err.message || 'Không thể xóa đề thi.', 'error');
+          }
         });
         examsContainer.appendChild(item);
       });
@@ -1533,6 +1582,7 @@ async function renderCustomIngestPreview() {
     item.append(head, textEl);
     box.appendChild(item);
   });
+  renderKaTeXSafe(box);
 }
 
 async function handleSaveAndPublishCustomExam() {

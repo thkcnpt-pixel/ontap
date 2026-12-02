@@ -1,9 +1,26 @@
 <!DOCTYPE html>
-<html lang="vi">
+<!-- ==========================================================================
+     geogebra.html — Trình xem mô hình hình học tương tác 2D/3D GeoGebra
+     Ứng dụng PWA Ôn Tập Đa Môn & Chẩn Đoán Năng Lực AI (KHKT) — Dev by Thkc
+     ========================================================================== -->
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Xem hình tương tác GeoGebra · Ôn tập THPT</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Xem hình tương tác GeoGebra · Ôn tập THPT | Dev by Thkc</title>
+  <meta name="author" content="Thkc" />
+  <meta name="generator" content="Dev by Thkc" />
+  <meta name="theme-color" content="#111622" />
+  <meta name="color-scheme" content="dark light" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('thkc_theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="css/variables.css" />
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -16,44 +33,75 @@
       font-family: var(--font-sans);
       overflow: hidden;
     }
+    .ui-icon {
+      width: 1.125rem;
+      height: 1.125rem;
+      display: inline-block;
+      flex-shrink: 0;
+      vertical-align: middle;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .ui-icon--sm {
+      width: 1rem;
+      height: 1rem;
+    }
+    .ui-icon--lg {
+      width: 1.25rem;
+      height: 1.25rem;
+    }
     .ggb-shell {
       display: flex;
       flex-direction: column;
       height: 100dvh;
       width: 100vw;
+      min-width: 0;
     }
     .ggb-topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 10px 16px;
-      background: var(--c-bg-elevated);
+      gap: 8px 12px;
+      min-height: calc(52px + var(--safe-top));
+      padding: calc(6px + var(--safe-top)) max(16px, var(--safe-right)) 6px max(16px, var(--safe-left));
+      background: var(--glass-bg);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
       border-bottom: 1px solid var(--c-border);
       flex-shrink: 0;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      z-index: var(--z-header);
     }
     .ggb-topbar__left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       min-width: 0;
-      flex: 1 1 260px;
+      flex: 1 1 0;
     }
     .ggb-badge {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
       padding: 4px 10px;
-      border-radius: 999px;
+      border-radius: var(--radius-full);
+      border: 1px solid var(--c-border);
       background: var(--c-primary-soft);
       color: var(--c-primary);
       font-size: 0.78rem;
       font-weight: 600;
       white-space: nowrap;
     }
+    :root[data-theme="light"] .ggb-badge {
+      color: var(--c-primary-hover);
+    }
     .ggb-title {
       margin: 0;
+      min-width: 0;
       font-size: 0.95rem;
       font-weight: 600;
       color: var(--c-text);
@@ -67,24 +115,40 @@
       gap: 8px;
       flex-shrink: 0;
     }
+    [hidden],
+    .ggb-btn[hidden] {
+      display: none !important;
+    }
     .ggb-btn {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
+      min-height: 36px;
       padding: 7px 12px;
-      border-radius: 8px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--c-border);
       background: var(--c-surface);
       color: var(--c-text);
+      font-family: inherit;
       font-size: 0.85rem;
       font-weight: 500;
+      line-height: 1.2;
       text-decoration: none;
       cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
+      white-space: nowrap;
+      transition: background var(--dur-fast) var(--ease-out),
+                  border-color var(--dur-fast) var(--ease-out),
+                  color var(--dur-fast) var(--ease-out);
     }
     .ggb-btn:hover {
       background: var(--c-surface-hover);
       border-color: var(--c-border-strong);
+    }
+    .ggb-btn--icon {
+      min-width: 40px;
+      min-height: 40px;
+      padding: 8px;
     }
     .ggb-btn--primary {
       background: var(--c-primary);
@@ -96,11 +160,26 @@
       background: var(--c-primary-hover);
       border-color: var(--c-primary-hover);
     }
+    .ggb-btn:focus:not(:focus-visible),
+    .ggb-topbar a:focus:not(:focus-visible),
+    .ggb-status button:focus:not(:focus-visible),
+    .ggb-status a:focus:not(:focus-visible) {
+      outline: none;
+    }
+    .ggb-btn:focus-visible,
+    .ggb-topbar a:focus-visible,
+    .ggb-status button:focus-visible,
+    .ggb-status a:focus-visible {
+      outline: 2px solid var(--c-primary);
+      outline-offset: 2px;
+    }
     .ggb-stage {
       position: relative;
       flex: 1 1 auto;
       width: 100%;
-      background: #ffffff;
+      min-width: 0;
+      min-height: 0;
+      background: var(--c-bg);
       overflow: hidden;
     }
     #ggb-container {
@@ -115,18 +194,36 @@
       align-items: center;
       justify-content: center;
       gap: 12px;
-      padding: 24px;
+      padding: 24px max(24px, var(--safe-right)) max(24px, var(--safe-bottom)) max(24px, var(--safe-left));
       text-align: center;
       background: var(--c-bg);
       color: var(--c-text);
       z-index: 10;
     }
     .ggb-status[hidden] { display: none; }
+    .ggb-status__icon {
+      width: 48px;
+      height: 48px;
+      border-radius: var(--radius-full);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(var(--c-danger-soft), var(--c-danger-soft)), var(--c-bg-elevated);
+      color: var(--c-danger);
+      border: 1px solid var(--c-border-strong);
+    }
     .ggb-status p {
       margin: 0;
       max-width: 480px;
       color: var(--c-text-muted);
       line-height: 1.5;
+    }
+    .ggb-status__actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 4px;
     }
     .ggb-spinner {
       width: 34px;
@@ -138,8 +235,32 @@
     }
     @keyframes ggb-spin { to { transform: rotate(360deg); } }
     @media (max-width: 640px) {
-      .ggb-topbar { padding: 8px 12px; }
-      .ggb-btn span.ggb-btn__text { display: none; }
+      .ggb-topbar {
+        padding: calc(4px + var(--safe-top)) max(10px, var(--safe-right)) 4px max(10px, var(--safe-left));
+        gap: 8px;
+      }
+      .ggb-topbar__left { gap: 6px; }
+      .ggb-topbar__actions { gap: 6px; }
+      .ggb-btn {
+        min-height: var(--tap-min);
+      }
+      .ggb-topbar .ggb-btn__text { display: none; }
+      .ggb-topbar .ggb-btn {
+        min-width: var(--tap-min);
+        padding: 8px;
+        justify-content: center;
+      }
+      .ggb-badge {
+        padding: 4px 8px;
+        font-size: 0.72rem;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ggb-btn { transition-duration: 0.01ms !important; }
+      .ggb-spinner {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+      }
     }
   </style>
 </head>
@@ -147,18 +268,27 @@
   <div class="ggb-shell">
     <header class="ggb-topbar">
       <div class="ggb-topbar__left">
-        <span class="ggb-badge" id="ggb-mode-badge">📐 GeoGebra</span>
+        <span class="ggb-badge" id="ggb-mode-badge">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect x="3" y="14" width="7" height="7" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/></svg>
+          <span>GeoGebra</span>
+        </span>
         <h1 class="ggb-title" id="ggb-title">Đang tải mô hình tương tác...</h1>
       </div>
       <div class="ggb-topbar__actions">
-        <button type="button" class="ggb-btn" id="btn-reset" title="Đặt lại hình ban đầu" hidden>
-          🔄 <span class="ggb-btn__text">Đặt lại</span>
+        <button type="button" class="ggb-btn ggb-btn--icon" data-action="toggle-theme" aria-label="Chuyển sang giao diện Sáng" title="Chuyển sang giao diện Sáng (Paper Study)">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
         </button>
-        <a class="ggb-btn ggb-btn--primary" id="btn-download" href="#" download hidden>
-          ⬇️ <span class="ggb-btn__text">Tải file .ggb</span>
+        <button type="button" class="ggb-btn" id="btn-reset" aria-label="Đặt lại hình ban đầu" title="Đặt lại hình ban đầu" hidden>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+          <span class="ggb-btn__text">Đặt lại</span>
+        </button>
+        <a class="ggb-btn ggb-btn--primary" id="btn-download" href="#" download aria-label="Tải file .ggb" title="Tải file .ggb" hidden>
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="ggb-btn__text">Tải file .ggb</span>
         </a>
-        <button type="button" class="ggb-btn" id="btn-close" title="Đóng cửa sổ">
-          ✕ <span class="ggb-btn__text">Đóng</span>
+        <button type="button" class="ggb-btn" id="btn-close" aria-label="Đóng cửa sổ" title="Đóng cửa sổ">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          <span class="ggb-btn__text">Đóng</span>
         </button>
       </div>
     </header>
@@ -171,11 +301,20 @@
       </div>
 
       <div class="ggb-status" id="ggb-error" hidden>
+        <div class="ggb-status__icon" aria-hidden="true">
+          <svg class="ui-icon ui-icon--lg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        </div>
         <strong>Không thể tải trình xem GeoGebra trực tuyến</strong>
         <p id="ggb-error-msg">Có thể thiết bị đang ngoại tuyến hoặc đường dẫn file không hợp lệ. Bạn vẫn có thể tải file .ggb về để mở bằng ứng dụng GeoGebra.</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-          <a class="ggb-btn ggb-btn--primary" id="btn-error-download" href="#" download hidden>⬇️ Tải file .ggb</a>
-          <button type="button" class="ggb-btn" onclick="location.reload()">↻ Thử lại</button>
+        <div class="ggb-status__actions">
+          <a class="ggb-btn ggb-btn--primary" id="btn-error-download" href="#" download aria-label="Tải file .ggb" title="Tải file .ggb" hidden>
+            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Tải file .ggb</span>
+          </a>
+          <button type="button" class="ggb-btn" id="btn-retry" aria-label="Thử lại tải trình xem GeoGebra" title="Thử lại">
+            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+            <span>Thử lại</span>
+          </button>
         </div>
       </div>
 
@@ -183,28 +322,126 @@
     </main>
   </div>
 
-  <script src="https://www.geogebra.org/apps/deployggb.js"></script>
   <script>
     (function () {
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      const THEME_STORAGE_KEY = 'thkc_theme';
+      const THEME_COLORS = {
+        dark: '#111622',
+        light: '#f4f6fb',
+      };
+
+      const SUN_NODES = [
+        ['circle', { cx: '12', cy: '12', r: '4' }],
+        ['path', { d: 'M12 2v2' }],
+        ['path', { d: 'M12 20v2' }],
+        ['path', { d: 'm4.93 4.93 1.41 1.41' }],
+        ['path', { d: 'm17.66 17.66 1.41 1.41' }],
+        ['path', { d: 'M2 12h2' }],
+        ['path', { d: 'M20 12h2' }],
+        ['path', { d: 'm6.34 17.66-1.41 1.41' }],
+        ['path', { d: 'm19.07 4.93-1.41 1.41' }],
+      ];
+
+      const MOON_NODES = [
+        ['path', { d: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z' }],
+      ];
+
+      const SHAPES_NODES = [
+        ['path', { d: 'M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z' }],
+        ['rect', { x: '3', y: '14', width: '7', height: '7', rx: '1' }],
+        ['circle', { cx: '17.5', cy: '17.5', r: '3.5' }],
+      ];
+
+      const BOX_NODES = [
+        ['path', { d: 'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z' }],
+        ['path', { d: 'm3.3 7 8.7 5 8.7-5' }],
+        ['path', { d: 'M12 22V12' }],
+      ];
+
+      function createLucideSvg(nodes, sizeClass) {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        const sizePx = sizeClass === 'ui-icon--sm' ? '16' : '18';
+        svg.setAttribute('class', sizeClass ? 'ui-icon ' + sizeClass : 'ui-icon');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', sizePx);
+        svg.setAttribute('height', sizePx);
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        for (const [tag, attrs] of nodes) {
+          const el = document.createElementNS(SVG_NS, tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            el.setAttribute(k, v);
+          }
+          svg.appendChild(el);
+        }
+        return svg;
+      }
+
+      function getCurrentTheme() {
+        return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      }
+
+      function syncTheme(theme, persist) {
+        const next = theme === 'light' ? 'light' : 'dark';
+        const isLight = next === 'light';
+        document.documentElement.setAttribute('data-theme', next);
+
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', THEME_COLORS[next]);
+
+        const metaScheme = document.querySelector('meta[name="color-scheme"]');
+        if (metaScheme) metaScheme.setAttribute('content', next);
+
+        document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
+          btn.replaceChildren(createLucideSvg(isLight ? MOON_NODES : SUN_NODES));
+          btn.setAttribute('aria-label', isLight ? 'Chuyển sang giao diện Tối' : 'Chuyển sang giao diện Sáng');
+          btn.setAttribute('title', isLight ? 'Chuyển sang giao diện Tối (Midnight Study)' : 'Chuyển sang giao diện Sáng (Paper Study)');
+        });
+
+        if (persist) {
+          try {
+            localStorage.setItem(THEME_STORAGE_KEY, next);
+          } catch (_) {}
+        }
+      }
+
+      syncTheme(getCurrentTheme(), false);
+
+      document.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-action="toggle-theme"]') : null;
+        if (!btn) return;
+        syncTheme(getCurrentTheme() === 'light' ? 'dark' : 'light', true);
+      });
+
+      window.addEventListener('storage', (e) => {
+        if (e.key === THEME_STORAGE_KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
+          syncTheme(e.newValue, false);
+        }
+      });
+
       const params = new URLSearchParams(window.location.search);
-      const rawFile = params.get('file') || '';
       const rawTitle = params.get('title') || 'Mô hình tương tác GeoGebra';
       const rawApp = params.get('app') === '3d' ? '3d' : 'classic';
 
       const titleEl = document.getElementById('ggb-title');
       const badgeEl = document.getElementById('ggb-mode-badge');
-      const loadingEl = document.getElementById('ggb-loading');
-      const errorEl = document.getElementById('ggb-error');
-      const errorMsgEl = document.getElementById('ggb-error-msg');
-      const btnDownload = document.getElementById('btn-download');
-      const btnErrorDownload = document.getElementById('btn-error-download');
-      const btnReset = document.getElementById('btn-reset');
       const btnClose = document.getElementById('btn-close');
-      const stageEl = document.querySelector('.ggb-stage');
+      const btnRetry = document.getElementById('btn-retry');
 
       titleEl.textContent = rawTitle;
-      document.title = rawTitle + ' · GeoGebra';
-      badgeEl.textContent = rawApp === '3d' ? '🧊 GeoGebra 3D' : '📐 GeoGebra 2D';
+      document.title = rawTitle + ' · GeoGebra | Dev by Thkc';
+
+      const badgeLabel = document.createElement('span');
+      badgeLabel.textContent = rawApp === '3d' ? 'GeoGebra 3D' : 'GeoGebra 2D';
+      badgeEl.replaceChildren(
+        createLucideSvg(rawApp === '3d' ? BOX_NODES : SHAPES_NODES, 'ui-icon--sm'),
+        badgeLabel
+      );
 
       function handleClose() {
         // 1) Đang mở trong modal toàn màn hình của ứng dụng -> đóng modal quay lại đúng bài làm / đáp án
@@ -240,9 +477,28 @@
       }
 
       btnClose.addEventListener('click', handleClose);
+      if (btnRetry) {
+        btnRetry.addEventListener('click', () => window.location.reload());
+      }
       window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') handleClose();
       });
+    })();
+  </script>
+  <script src="https://www.geogebra.org/apps/deployggb.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const rawFile = params.get('file') || '';
+      const rawApp = params.get('app') === '3d' ? '3d' : 'classic';
+
+      const loadingEl = document.getElementById('ggb-loading');
+      const errorEl = document.getElementById('ggb-error');
+      const errorMsgEl = document.getElementById('ggb-error-msg');
+      const btnDownload = document.getElementById('btn-download');
+      const btnErrorDownload = document.getElementById('btn-error-download');
+      const btnReset = document.getElementById('btn-reset');
+      const stageEl = document.querySelector('.ggb-stage');
 
       // Chỉ cho phép đường dẫn nội bộ hợp lệ tới file .ggb
       const isValidPath = /^assets\/geogebra\/[a-zA-Z0-9_\/-]+\.ggb$/.test(rawFile);
@@ -254,12 +510,12 @@
       }
 
       btnDownload.href = rawFile;
-      btnDownload.hidden = false;
       btnErrorDownload.href = rawFile;
-      btnErrorDownload.hidden = false;
 
       if (typeof window.GGBApplet !== 'function') {
         loadingEl.hidden = true;
+        btnDownload.hidden = false;
+        btnErrorDownload.hidden = false;
         errorEl.hidden = false;
         return;
       }
@@ -276,7 +532,13 @@
 
       fetch(rawFile)
         .then((res) => {
-          if (!res.ok) throw new Error('HTTP ' + res.status);
+          if (!res.ok) {
+            const err = new Error('HTTP ' + res.status);
+            err.status = res.status;
+            throw err;
+          }
+          btnDownload.hidden = false;
+          btnErrorDownload.hidden = false;
           return res.arrayBuffer();
         })
         .then((buf) => {
@@ -313,7 +575,13 @@
         })
         .catch((err) => {
           loadingEl.hidden = true;
-          errorMsgEl.textContent = 'Không tải được dữ liệu mô hình (' + err.message + '). Bạn vẫn có thể tải file .ggb bên dưới.';
+          if (err && err.status === 404) {
+            btnDownload.hidden = true;
+            btnErrorDownload.hidden = true;
+            errorMsgEl.textContent = 'Không tìm thấy tệp mô hình trên máy chủ (HTTP 404).';
+          } else {
+            errorMsgEl.textContent = 'Không tải được dữ liệu mô hình (' + err.message + '). Bạn vẫn có thể tải file .ggb bên dưới.';
+          }
           errorEl.hidden = false;
         });
     })();

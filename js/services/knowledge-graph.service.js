@@ -1086,24 +1086,38 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
       : geminiPayload
   );
 
-  const delays = [3000, 5500];
+  const FETCH_TIMEOUT_MS = 8000;
+  const delays = [1500];
   for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: bodyStr,
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyStr,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
 
-    if (res.ok) {
-      const data = await res.json();
-      return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
-    }
+      if (res.ok) {
+        const data = await res.json();
+        return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+      }
 
-    if ((res.status === 429 || res.status === 503) && attempt < delays.length) {
-      await sleep(delays[attempt]);
-      continue;
+      if ((res.status === 429 || res.status === 503) && attempt < delays.length) {
+        await sleep(delays[attempt]);
+        continue;
+      }
+      break;
+    } catch {
+      clearTimeout(timer);
+      if (attempt < delays.length) {
+        await sleep(delays[attempt]);
+        continue;
+      }
+      break;
     }
-    break;
   }
   return null;
 }

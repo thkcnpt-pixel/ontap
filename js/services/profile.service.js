@@ -212,15 +212,19 @@ export async function switchUserRoleMode(targetRole, customDisplayName) {
 
   if (isOnline()) {
     try {
-      await setDoc(
-        userDoc(user.uid),
-        {
-          role: nextRole,
-          viewRole: cleanViewRole,
-          ...(displayName ? { displayName } : {}),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
+      await withTimeout(
+        setDoc(
+          userDoc(user.uid),
+          {
+            role: nextRole,
+            viewRole: cleanViewRole,
+            ...(displayName ? { displayName } : {}),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        WRITE_TIMEOUT_MS,
+        'Lưu chế độ vai trò'
       );
     } catch (err) {
       console.warn('[profile] Không lưu được chế độ vai trò lên Firestore:', err);

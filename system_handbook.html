@@ -6,53 +6,107 @@
      (kèm thống kê live từ data/taxonomy.json & data/catalog.json) để bất kỳ kỹ sư
      hoặc AI Agent nào cũng có thể tiếp nhận toàn bộ dự án ngay lập tức.
      ========================================================================== -->
-<html lang="vi">
+<html lang="vi" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Sổ Tay Hệ Thống &amp; Bàn Giao Kiến Trúc — Dev by Thkc</title>
+  <meta name="theme-color" content="#111622" />
+  <meta name="color-scheme" content="dark light" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('thkc_theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="css/variables.css" />
   <style>
-    :root {
-      --bg: #131722;
-      --surface: #1b2131;
-      --surface-2: #22293d;
-      --border: rgba(148, 163, 184, 0.18);
-      --text: #eef2f9;
-      --muted: #9aa6be;
-      --primary: #6ea0ff;
-      --accent: #a78bfa;
-      --ok: #4ade80;
-      --warn: #fbbf24;
-      --danger: #fb7185;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    * {
+      box-sizing: border-box;
+      scrollbar-width: thin;
+      scrollbar-color: var(--c-border-strong) transparent;
     }
-    * { box-sizing: border-box; }
+    *::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    *::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    *::-webkit-scrollbar-thumb {
+      background: var(--c-border-strong);
+      border-radius: var(--radius-full);
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background: var(--c-text-faint);
+    }
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 16px;
+      overflow-x: clip;
+    }
     body {
       margin: 0;
-      font-family: var(--sans);
-      background-color: var(--bg);
-      background-image: radial-gradient(880px 460px at 14% -6%, rgba(110, 160, 255, 0.14), transparent 62%),
-                        radial-gradient(720px 420px at 90% 8%, rgba(167, 139, 250, 0.11), transparent 60%);
+      font-family: var(--font-sans);
+      background-color: var(--c-bg);
+      background-image: var(--bg-ambient);
       background-attachment: fixed;
-      color: var(--text);
+      color: var(--c-text);
       line-height: 1.65;
-      overflow-x: hidden;
+      overflow-x: clip;
     }
-    a { color: var(--primary); text-decoration: none; }
+    .ui-icon {
+      width: 1.125rem;
+      height: 1.125rem;
+      display: inline-block;
+      flex-shrink: 0;
+      vertical-align: middle;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .ui-icon--sm {
+      width: 1rem;
+      height: 1rem;
+    }
+    .ui-icon--lg {
+      width: 1.25rem;
+      height: 1.25rem;
+    }
+    a {
+      color: var(--c-primary);
+      text-decoration: none;
+    }
+    a[href],
+    button {
+      cursor: pointer;
+    }
     a:hover { text-decoration: underline; }
+    :focus:not(:focus-visible) {
+      outline: none;
+    }
+    :focus-visible,
+    a:focus-visible,
+    button:focus-visible {
+      outline: 2px solid var(--c-primary);
+      outline-offset: 2px;
+      border-radius: var(--radius-sm);
+    }
+    .mobile-header {
+      display: none;
+    }
     .layout {
       display: grid;
-      grid-template-columns: 270px 1fr;
+      grid-template-columns: 270px minmax(0, 1fr);
       min-height: 100vh;
-    }
-    @media (max-width: 960px) {
-      .layout { grid-template-columns: 1fr; }
-      .sidebar { position: static !important; height: auto !important; border-right: none !important; border-bottom: 1px solid var(--border); }
     }
     .sidebar {
       position: sticky;
@@ -60,18 +114,47 @@
       height: 100vh;
       overflow-y: auto;
       padding: 24px 18px;
-      background: #0b1120;
-      border-right: 1px solid var(--border);
+      background: var(--c-bg-elevated);
+      border-right: 1px solid var(--c-border);
+    }
+    .sidebar__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
     }
     .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
       font-weight: 800;
       font-size: 1.05rem;
-      margin-bottom: 4px;
-      color: #fff;
+      color: var(--c-text);
+    }
+    .theme-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--c-border);
+      background: var(--c-surface);
+      color: var(--c-text);
+      transition: background var(--dur-fast) var(--ease-out),
+                  border-color var(--dur-fast) var(--ease-out);
+    }
+    .theme-toggle-btn:hover {
+      background: var(--c-surface-hover);
+      border-color: var(--c-border-strong);
     }
     .brand-sub {
       font-size: 0.78rem;
-      color: var(--muted);
+      color: var(--c-text-muted);
       margin-bottom: 18px;
     }
     .nav-list {
@@ -83,60 +166,75 @@
       gap: 4px;
     }
     .nav-list a {
-      display: block;
+      display: flex;
+      align-items: center;
       padding: 7px 10px;
-      border-radius: 8px;
-      color: #cbd5e1;
+      border-radius: var(--radius-sm);
+      color: var(--c-text-muted);
       font-size: 0.86rem;
+      transition: background var(--dur-fast) var(--ease-out),
+                  color var(--dur-fast) var(--ease-out);
     }
     .nav-list a:hover {
-      background: var(--surface);
-      color: #fff;
+      background: var(--c-surface);
+      color: var(--c-text);
       text-decoration: none;
+    }
+    .nav-list a.is-active {
+      background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated);
+      color: var(--c-primary);
+      font-weight: 600;
     }
     .content {
       min-width: 0;
       width: 100%;
-      padding: 32px clamp(16px, 3.5vw, 48px);
+      padding: 32px clamp(16px, 3.5vw, 48px) clamp(48px, 36vh, 340px);
       max-width: 1120px;
       overflow-x: clip;
     }
-    .content pre,
-    .content table {
-      max-width: 100%;
-      overflow-x: auto;
-    }
     .hero {
-      background: linear-gradient(135deg, rgba(110, 160, 255, 0.14) 0%, rgba(167, 139, 250, 0.10) 48%, var(--surface) 100%);
-      border: 1px solid rgba(110, 160, 255, 0.30);
-      border-radius: 20px;
+      background: linear-gradient(135deg, var(--c-primary-soft) 0%, var(--c-accent-soft) 48%, var(--c-bg-elevated) 100%), var(--c-bg-elevated);
+      border: 1px solid var(--c-border-strong);
+      border-radius: var(--radius-xl);
       padding: 26px 28px;
       margin-bottom: 28px;
-      box-shadow: 0 12px 32px rgba(5, 8, 18, 0.36);
+      box-shadow: var(--shadow-md);
     }
     .badge {
-      display: inline-block;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       padding: 3px 10px;
-      border-radius: 999px;
+      border-radius: var(--radius-full);
       font-size: 0.75rem;
       font-weight: 700;
-      background: rgba(56, 189, 248, 0.15);
-      color: var(--primary);
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated);
+      color: var(--c-primary);
+      border: 1px solid var(--c-border-strong);
+      margin-right: 6px;
+      margin-bottom: 6px;
     }
-    .badge--ok { background: rgba(52, 211, 153, 0.14); color: var(--ok); border-color: rgba(52, 211, 153, 0.35); }
-    .badge--warn { background: rgba(251, 191, 36, 0.14); color: var(--warn); border-color: rgba(251, 191, 36, 0.35); }
-    h1 { margin: 10px 0 8px; font-size: 1.75rem; line-height: 1.25; }
+    .badge--ok {
+      background: linear-gradient(var(--c-success-soft), var(--c-success-soft)), var(--c-bg-elevated);
+      color: var(--c-success);
+      border-color: var(--c-border-strong);
+    }
+    .badge--warn {
+      background: linear-gradient(var(--c-warning-soft), var(--c-warning-soft)), var(--c-bg-elevated);
+      color: var(--c-warning);
+      border-color: var(--c-border-strong);
+    }
+    h1 { margin: 10px 0 8px; font-size: 1.75rem; line-height: 1.25; color: var(--c-text); }
     h2 {
       margin: 36px 0 12px;
       padding-bottom: 8px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--c-border);
       font-size: 1.28rem;
-      color: #fff;
+      color: var(--c-text);
     }
-    h3 { margin: 20px 0 8px; font-size: 1.02rem; color: var(--primary); }
-    p, li { color: #dbeafe; font-size: 0.94rem; }
-    .muted { color: var(--muted); }
+    h3 { margin: 20px 0 8px; font-size: 1.02rem; color: var(--c-primary); }
+    p, li { color: var(--c-text); font-size: 0.94rem; }
+    .muted { color: var(--c-text-muted); }
     .stat-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -144,99 +242,201 @@
       margin-top: 18px;
     }
     .stat-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      background: var(--c-bg-elevated);
+      border: 1px solid var(--c-border);
+      border-radius: var(--radius-md);
       padding: 14px 16px;
+      box-shadow: var(--shadow-sm);
     }
-    .stat-card__val { font-size: 1.5rem; font-weight: 800; color: #fff; }
-    .stat-card__lbl { font-size: 0.78rem; color: var(--muted); }
+    .stat-card__val {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--c-text);
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-card__lbl { font-size: 0.78rem; color: var(--c-text-muted); }
     .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      background: var(--c-bg-elevated);
+      border: 1px solid var(--c-border);
+      border-radius: var(--radius-md);
       padding: 18px 20px;
       margin: 14px 0;
+      box-shadow: var(--shadow-sm);
     }
     .callout {
-      border-left: 4px solid var(--warn);
-      background: rgba(251, 191, 36, 0.08);
+      border-left: 4px solid var(--c-warning);
+      background: linear-gradient(var(--c-warning-soft), var(--c-warning-soft)), var(--c-bg-elevated);
+      color: var(--c-text);
       padding: 14px 18px;
-      border-radius: 8px;
+      border-radius: var(--radius-sm);
       margin: 14px 0;
     }
     .callout--danger {
-      border-left-color: var(--danger);
-      background: rgba(251, 113, 133, 0.08);
+      border-left-color: var(--c-danger);
+      background: linear-gradient(var(--c-danger-soft), var(--c-danger-soft)), var(--c-bg-elevated);
     }
-    table {
+    .table-wrap {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid var(--c-border);
+      border-radius: var(--radius-md);
+      background: var(--c-bg-elevated);
+      margin: 12px 0 20px;
+    }
+    .table-wrap table {
       width: 100%;
       border-collapse: collapse;
-      margin: 12px 0 20px;
+      margin: 0;
       font-size: 0.88rem;
-      background: var(--surface);
-      border-radius: 10px;
-      overflow: hidden;
-      border: 1px solid var(--border);
+      background: var(--c-bg-elevated);
     }
     th, td {
       text-align: left;
       padding: 10px 12px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--c-border);
       vertical-align: top;
+      color: var(--c-text);
     }
-    th { background: var(--surface-2); color: #fff; font-weight: 700; }
+    th {
+      background: var(--c-surface);
+      color: var(--c-text);
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:nth-child(even) { background: var(--c-bg); }
+    .td-num {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
     code {
-      font-family: var(--mono);
+      font-family: var(--font-mono);
       font-size: 0.84em;
-      background: rgba(15, 23, 42, 0.75);
+      background: var(--c-surface);
       padding: 2px 6px;
       border-radius: 5px;
-      color: #bae6fd;
-      border: 1px solid rgba(148, 163, 184, 0.2);
+      color: var(--c-info);
+      border: 1px solid var(--c-border);
+    }
+    li code, p code, td code {
+      overflow-wrap: anywhere;
     }
     pre {
-      background: #090e1a;
-      border: 1px solid var(--border);
-      border-radius: 10px;
+      max-width: 100%;
+      background: var(--c-surface);
+      border: 1px solid var(--c-border);
+      border-radius: var(--radius-md);
       padding: 14px 16px;
       overflow-x: auto;
-      font-family: var(--mono);
+      font-family: var(--font-mono);
       font-size: 0.82rem;
-      color: #e2e8f0;
+      color: var(--c-text);
       line-height: 1.5;
     }
-    pre code { background: none; border: none; padding: 0; color: inherit; }
+    pre code { background: none; border: none; padding: 0; color: inherit; overflow-wrap: normal; }
     .btn-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
     .btn {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 8px 14px;
-      border-radius: 8px;
+      gap: 8px;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
       font-size: 0.85rem;
       font-weight: 600;
-      background: var(--primary);
-      color: #082f49;
+      background: var(--c-primary);
+      color: var(--c-text-invert);
+      border: 1px solid var(--c-primary);
+      transition: background var(--dur-fast) var(--ease-out),
+                  border-color var(--dur-fast) var(--ease-out);
+    }
+    .btn:hover {
+      background: var(--c-primary-hover);
+      border-color: var(--c-primary-hover);
+      text-decoration: none;
     }
     .btn--ghost {
-      background: var(--surface-2);
-      color: var(--text);
-      border: 1px solid var(--border);
+      background: var(--c-surface);
+      color: var(--c-text);
+      border: 1px solid var(--c-border);
+    }
+    .btn--ghost:hover {
+      background: var(--c-surface-hover);
+      border-color: var(--c-border-strong);
     }
     footer {
       margin-top: 48px;
       padding-top: 18px;
-      border-top: 1px solid var(--border);
-      color: var(--muted);
+      border-top: 1px solid var(--c-border);
+      color: var(--c-text-muted);
       font-size: 0.84rem;
+    }
+    @media (max-width: 960px) {
+      html { scroll-padding-top: 68px; }
+      .mobile-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        position: sticky;
+        top: 0;
+        z-index: var(--z-header);
+        background: var(--glass-bg);
+        backdrop-filter: blur(14px) saturate(140%);
+        -webkit-backdrop-filter: blur(14px) saturate(140%);
+        border-bottom: 1px solid var(--c-border);
+        padding: calc(8px + var(--safe-top)) max(16px, var(--safe-right)) 8px max(16px, var(--safe-left));
+      }
+      .mobile-header .theme-toggle-btn {
+        min-width: var(--tap-min);
+        min-height: var(--tap-min);
+      }
+      .sidebar__theme-btn { display: none; }
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      .sidebar {
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--c-border);
+        padding: 18px 16px;
+      }
+      .nav-list a { min-height: var(--tap-min); }
+      .btn-bar .btn { min-height: var(--tap-min); }
+      .hero { padding: 20px 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto !important; }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+      }
     }
   </style>
 </head>
 <body>
+  <header class="mobile-header">
+    <div class="brand">
+      <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+      <span>System Handbook</span>
+    </div>
+    <button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Chuyển sang giao diện Sáng" title="Chuyển sang giao diện Sáng (Paper Study)">
+      <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+    </button>
+  </header>
+
   <div class="layout">
     <aside class="sidebar">
-      <div class="brand">📘 System Handbook</div>
+      <div class="sidebar__head">
+        <div class="brand">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+          <span>System Handbook</span>
+        </div>
+        <button type="button" class="theme-toggle-btn sidebar__theme-btn" data-action="toggle-theme" aria-label="Chuyển sang giao diện Sáng" title="Chuyển sang giao diện Sáng (Paper Study)">
+          <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+        </button>
+      </div>
       <div class="brand-sub">Bàn giao Kiến trúc cho Kỹ sư &amp; AI<br/>Dev by Thkc · v4.2.0</div>
       <ul class="nav-list">
         <li><a href="#overview">1. Tổng quan &amp; Bất biến Dự án</a></li>
@@ -261,10 +461,22 @@
           hệ thống quản lý lớp học LMS và quy tắc an toàn bắt buộc. Đồng bộ đầy đủ với hồ sơ kỹ thuật gốc <code>SYSTEM_HANDOFF.md</code>.
         </p>
         <div class="btn-bar">
-          <a class="btn" href="index.html">🚀 Mở Ứng dụng Chính (index.html)</a>
-          <a class="btn btn--ghost" href="teacher_studio.html">🖨️ Mở Teacher Studio (In PDF/Word)</a>
-          <a class="btn btn--ghost" href="SYSTEM_HANDOFF.md">📑 Mở SYSTEM_HANDOFF.md (Chi tiết cho AI)</a>
-          <a class="btn btn--ghost" href="AI_HANDOFF_TRACKER.md">📄 Xem AI_HANDOFF_TRACKER.md</a>
+          <a class="btn" href="index.html">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>
+            <span>Mở Ứng dụng Chính (index.html)</span>
+          </a>
+          <a class="btn btn--ghost" href="teacher_studio.html">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+            <span>Mở Teacher Studio (In PDF/Word)</span>
+          </a>
+          <a class="btn btn--ghost" href="SYSTEM_HANDOFF.md">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+            <span>Mở SYSTEM_HANDOFF.md (Chi tiết cho AI)</span>
+          </a>
+          <a class="btn btn--ghost" href="AI_HANDOFF_TRACKER.md">
+            <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg>
+            <span>Xem AI_HANDOFF_TRACKER.md</span>
+          </a>
         </div>
 
         <div class="stat-grid">
@@ -305,6 +517,7 @@
       </div>
 
       <h2 id="directory">3. Bản đồ Thư mục &amp; Trách nhiệm Từng Module</h2>
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -375,6 +588,7 @@
           </tr>
         </tbody>
       </table>
+      </div>
 
       <h2 id="question-schema">4. Kiến trúc Ngân hàng Phân mảnh &amp; Schema JSON Chuẩn</h2>
       <div class="card">
@@ -450,6 +664,7 @@
       </div>
 
       <h2 id="lms-firebase">6. Hệ thống Lớp học LMS &amp; Cấu trúc Cơ sở dữ liệu Firestore</h2>
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -480,6 +695,7 @@
           </tr>
         </tbody>
       </table>
+      </div>
 
       <h2 id="pwa-cache">7. Cơ chế Bộ nhớ đệm PWA &amp; Vận hành Offline</h2>
       <ul>
@@ -507,6 +723,234 @@ for f in js/*.js js/*/*.js service-worker.js cloudflare-worker/gemini-proxy.js; 
   </div>
 
   <script>
+    (function initHandbookUi() {
+      const SVG_NS = 'http://www.w3.org/2000/svg';
+      const THEME_STORAGE_KEY = 'thkc_theme';
+      const THEME_COLORS = {
+        dark: '#111622',
+        light: '#f4f6fb',
+      };
+
+      const SUN_NODES = [
+        ['circle', { cx: '12', cy: '12', r: '4' }],
+        ['path', { d: 'M12 2v2' }],
+        ['path', { d: 'M12 20v2' }],
+        ['path', { d: 'm4.93 4.93 1.41 1.41' }],
+        ['path', { d: 'm17.66 17.66 1.41 1.41' }],
+        ['path', { d: 'M2 12h2' }],
+        ['path', { d: 'M20 12h2' }],
+        ['path', { d: 'm6.34 17.66-1.41 1.41' }],
+        ['path', { d: 'm19.07 4.93-1.41 1.41' }],
+      ];
+
+      const MOON_NODES = [
+        ['path', { d: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z' }],
+      ];
+
+      function createLucideSvg(nodes) {
+        const svg = document.createElementNS(SVG_NS, 'svg');
+        svg.setAttribute('class', 'ui-icon');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '18');
+        svg.setAttribute('height', '18');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        for (const [tag, attrs] of nodes) {
+          const el = document.createElementNS(SVG_NS, tag);
+          for (const [k, v] of Object.entries(attrs)) {
+            el.setAttribute(k, v);
+          }
+          svg.appendChild(el);
+        }
+        return svg;
+      }
+
+      function getCurrentTheme() {
+        return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+      }
+
+      function syncTheme(theme, persist) {
+        const next = theme === 'light' ? 'light' : 'dark';
+        const isLight = next === 'light';
+        document.documentElement.setAttribute('data-theme', next);
+
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute('content', THEME_COLORS[next]);
+
+        const metaScheme = document.querySelector('meta[name="color-scheme"]');
+        if (metaScheme) metaScheme.setAttribute('content', next);
+
+        document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
+          btn.replaceChildren(createLucideSvg(isLight ? MOON_NODES : SUN_NODES));
+          btn.setAttribute('aria-label', isLight ? 'Chuyển sang giao diện Tối' : 'Chuyển sang giao diện Sáng');
+          btn.setAttribute('title', isLight ? 'Chuyển sang giao diện Tối (Midnight Study)' : 'Chuyển sang giao diện Sáng (Paper Study)');
+        });
+
+        if (persist) {
+          try {
+            localStorage.setItem(THEME_STORAGE_KEY, next);
+          } catch (_) {}
+        }
+      }
+
+      syncTheme(getCurrentTheme(), false);
+
+      document.addEventListener('click', (e) => {
+        const btn = e.target && e.target.closest ? e.target.closest('[data-action="toggle-theme"]') : null;
+        if (!btn) return;
+        syncTheme(getCurrentTheme() === 'light' ? 'dark' : 'light', true);
+      });
+
+      window.addEventListener('storage', (e) => {
+        if (e.key === THEME_STORAGE_KEY && (e.newValue === 'light' || e.newValue === 'dark')) {
+          syncTheme(e.newValue, false);
+        }
+      });
+
+      const navLinks = Array.from(document.querySelectorAll('.nav-list a[href^="#"]'));
+      const mobileHeader = document.querySelector('.mobile-header');
+      const contentEl = document.querySelector('.content');
+      const trackedSections = navLinks
+        .map((link) => {
+          const id = (link.getAttribute('href') || '').slice(1);
+          const el = id ? document.getElementById(id) : null;
+          return el ? { id, el } : null;
+        })
+        .filter(Boolean);
+
+      let activeNavId = '';
+      const setActiveNav = (id) => {
+        if (!id || id === activeNavId) return;
+        activeNavId = id;
+        navLinks.forEach((link) => {
+          const match = link.getAttribute('href') === '#' + id;
+          link.classList.toggle('is-active', match);
+          if (match) {
+            link.setAttribute('aria-current', 'location');
+          } else {
+            link.removeAttribute('aria-current');
+          }
+        });
+      };
+
+      if (trackedSections.length > 0) {
+        let scrollLock = false;
+        let lockTimeoutId = 0;
+        let maxLockTimeoutId = 0;
+        let settleTimeoutId = 0;
+        let rafId = 0;
+
+        const clearScrollLock = () => {
+          scrollLock = false;
+          if (lockTimeoutId) {
+            clearTimeout(lockTimeoutId);
+            lockTimeoutId = 0;
+          }
+          if (maxLockTimeoutId) {
+            clearTimeout(maxLockTimeoutId);
+            maxLockTimeoutId = 0;
+          }
+          if (settleTimeoutId) {
+            clearTimeout(settleTimeoutId);
+            settleTimeoutId = 0;
+          }
+        };
+
+        const getThreshold = () => {
+          const headerVisible =
+            mobileHeader && window.getComputedStyle(mobileHeader).display !== 'none';
+          const headerHeight = headerVisible ? mobileHeader.getBoundingClientRect().height : 0;
+          return Math.max(180, Math.ceil(headerHeight) + 80);
+        };
+
+        const updateActiveFromScroll = () => {
+          if (scrollLock) return;
+          const docEl = document.documentElement;
+          const maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
+          if (maxScroll > 0 && window.scrollY + window.innerHeight >= docEl.scrollHeight - 4) {
+            setActiveNav(trackedSections[trackedSections.length - 1].id);
+            return;
+          }
+          const threshold = getThreshold();
+          let currentId = trackedSections[0].id;
+          for (let i = 0; i < trackedSections.length; i++) {
+            if (trackedSections[i].el.getBoundingClientRect().top <= threshold) {
+              currentId = trackedSections[i].id;
+            } else {
+              break;
+            }
+          }
+          setActiveNav(currentId);
+        };
+
+        const scheduleScrollSpy = () => {
+          if (scrollLock) {
+            if (lockTimeoutId) {
+              clearTimeout(lockTimeoutId);
+              lockTimeoutId = 0;
+            }
+            if (settleTimeoutId) clearTimeout(settleTimeoutId);
+            settleTimeoutId = setTimeout(clearScrollLock, 350);
+            return;
+          }
+          if (rafId) return;
+          rafId = window.requestAnimationFrame(() => {
+            rafId = 0;
+            updateActiveFromScroll();
+          });
+        };
+
+        const initialId = (window.location.hash || '').slice(1);
+        if (trackedSections.some((s) => s.id === initialId)) {
+          setActiveNav(initialId);
+        } else {
+          updateActiveFromScroll();
+        }
+
+        navLinks.forEach((link) => {
+          link.addEventListener('click', () => {
+            const targetId = (link.getAttribute('href') || '').slice(1);
+            if (!targetId) return;
+            setActiveNav(targetId);
+            scrollLock = true;
+            if (rafId) {
+              window.cancelAnimationFrame(rafId);
+              rafId = 0;
+            }
+            if (settleTimeoutId) {
+              clearTimeout(settleTimeoutId);
+              settleTimeoutId = 0;
+            }
+            if (lockTimeoutId) clearTimeout(lockTimeoutId);
+            if (maxLockTimeoutId) clearTimeout(maxLockTimeoutId);
+            lockTimeoutId = setTimeout(clearScrollLock, 700);
+            maxLockTimeoutId = setTimeout(clearScrollLock, 2200);
+          });
+        });
+
+        window.addEventListener('scroll', scheduleScrollSpy, { passive: true });
+        window.addEventListener('resize', scheduleScrollSpy, { passive: true });
+        window.addEventListener('scrollend', () => {
+          if (scrollLock) clearScrollLock();
+        }, { passive: true });
+        window.addEventListener('wheel', () => {
+          if (scrollLock) clearScrollLock();
+        }, { passive: true });
+        window.addEventListener('touchstart', () => {
+          if (scrollLock) clearScrollLock();
+        }, { passive: true });
+        window.addEventListener('load', scheduleScrollSpy);
+        if (contentEl && typeof window.ResizeObserver === 'function') {
+          const ro = new ResizeObserver(scheduleScrollSpy);
+          ro.observe(contentEl);
+        }
+      }
+    })();
+
     (async function loadLiveCatalog() {
       const wrap = document.getElementById('live-catalog-container');
       try {
@@ -522,46 +966,112 @@ for f in js/*.js js/*/*.js service-worker.js cloudflare-worker/gemini-proxy.js; 
         document.getElementById('stat-total-packs').textContent = Object.keys(cat.packs || {}).length;
         document.getElementById('stat-total-subjects').textContent = (tax.subjects || []).length;
 
-        let html = '';
-        for (const subj of tax.subjects) {
+        const frag = document.createDocumentFragment();
+        const columns = [
+          { label: 'Mã CĐ', width: '95px' },
+          { label: 'Tên chuyên đề & Phạm vi kiến thức', width: '' },
+          { label: 'NB', width: '65px' },
+          { label: 'TH', width: '65px' },
+          { label: 'VD', width: '65px' },
+          { label: 'VDC', width: '65px' },
+          { label: 'Tổng', width: '80px' },
+        ];
+
+        for (const subj of tax.subjects || []) {
           let subjTotal = 0;
-          let rows = '';
-          for (const tp of subj.topics) {
-            const counts = tax.levels.map((lv) => {
+          const tbody = document.createElement('tbody');
+
+          for (const tp of subj.topics || []) {
+            const counts = (tax.levels || []).map((lv) => {
               const p = cat.packs[`${subj.code}-${tp.id}-${lv.id}`];
               return p ? p.n : 0;
             });
             const rowSum = counts.reduce((a, b) => a + b, 0);
             subjTotal += rowSum;
-            rows += `<tr>
-              <td><code>${tp.id}</code></td>
-              <td>${tp.icon || ''} <strong>${tp.name}</strong><br/><span class="muted" style="font-size:0.8rem">${tp.desc || ''}</span></td>
-              <td>${counts[0]}</td>
-              <td>${counts[1]}</td>
-              <td>${counts[2]}</td>
-              <td>${counts[3]}</td>
-              <td><strong>${rowSum}</strong></td>
-            </tr>`;
+
+            const tr = document.createElement('tr');
+
+            const tdCode = document.createElement('td');
+            const codeEl = document.createElement('code');
+            codeEl.textContent = String(tp.id || '');
+            tdCode.appendChild(codeEl);
+            tr.appendChild(tdCode);
+
+            const tdName = document.createElement('td');
+            if (tp.icon) {
+              tdName.appendChild(document.createTextNode(tp.icon + ' '));
+            }
+            const strongName = document.createElement('strong');
+            strongName.textContent = String(tp.name || '');
+            tdName.appendChild(strongName);
+            tdName.appendChild(document.createElement('br'));
+            const descSpan = document.createElement('span');
+            descSpan.className = 'muted';
+            descSpan.style.fontSize = '0.8rem';
+            descSpan.textContent = String(tp.desc || '');
+            tdName.appendChild(descSpan);
+            tr.appendChild(tdName);
+
+            for (let i = 0; i < 4; i++) {
+              const tdCount = document.createElement('td');
+              tdCount.className = 'td-num';
+              tdCount.textContent = String(counts[i] ?? 0);
+              tr.appendChild(tdCount);
+            }
+
+            const tdSum = document.createElement('td');
+            tdSum.className = 'td-num';
+            const strongSum = document.createElement('strong');
+            strongSum.textContent = String(rowSum);
+            tdSum.appendChild(strongSum);
+            tr.appendChild(tdSum);
+
+            tbody.appendChild(tr);
           }
-          html += `<h3>${subj.icon} ${subj.name} — Tổng ${subjTotal.toLocaleString('vi-VN')} câu (Mã tiền tố: <code>${subj.code}</code>)</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th style="width:95px">Mã CĐ</th>
-                  <th>Tên chuyên đề &amp; Phạm vi kiến thức</th>
-                  <th style="width:65px">NB</th>
-                  <th style="width:65px">TH</th>
-                  <th style="width:65px">VD</th>
-                  <th style="width:65px">VDC</th>
-                  <th style="width:80px">Tổng</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>`;
+
+          const heading = document.createElement('h3');
+          const prefix = subj.icon ? subj.icon + ' ' : '';
+          heading.appendChild(
+            document.createTextNode(`${prefix}${subj.name} — Tổng ${subjTotal.toLocaleString('vi-VN')} câu (Mã tiền tố: `)
+          );
+          const subjCodeEl = document.createElement('code');
+          subjCodeEl.textContent = String(subj.code || '');
+          heading.appendChild(subjCodeEl);
+          heading.appendChild(document.createTextNode(')'));
+          frag.appendChild(heading);
+
+          const tableWrap = document.createElement('div');
+          tableWrap.className = 'table-wrap';
+          const table = document.createElement('table');
+          const thead = document.createElement('thead');
+          const headRow = document.createElement('tr');
+          for (const col of columns) {
+            const th = document.createElement('th');
+            if (col.width) th.style.width = col.width;
+            th.textContent = col.label;
+            headRow.appendChild(th);
+          }
+          thead.appendChild(headRow);
+          table.appendChild(thead);
+          table.appendChild(tbody);
+          tableWrap.appendChild(table);
+          frag.appendChild(tableWrap);
         }
-        wrap.innerHTML = html;
+
+        wrap.replaceChildren(frag);
       } catch (e) {
-        wrap.innerHTML = '<p class="muted">Mở trang qua HTTP server (VD: <code>http://localhost:8080/system_handbook.html</code>) để xem bảng thống kê động từ <code>data/catalog.json</code>.</p>';
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.appendChild(document.createTextNode('Mở trang qua HTTP server (VD: '));
+        const c1 = document.createElement('code');
+        c1.textContent = 'http://localhost:8080/system_handbook.html';
+        p.appendChild(c1);
+        p.appendChild(document.createTextNode(') để xem bảng thống kê động từ '));
+        const c2 = document.createElement('code');
+        c2.textContent = 'data/catalog.json';
+        p.appendChild(c2);
+        p.appendChild(document.createTextNode('.'));
+        wrap.replaceChildren(p);
       }
     })();
   </script>

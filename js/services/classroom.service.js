@@ -740,6 +740,36 @@ export async function fetchTeacherAssignments() {
 }
 
 /**
+ * Giáo viên xóa một đề thi đã phát hành (cập nhật cache cục bộ + xóa trên Firestore).
+ * @param {string} assignmentId
+ */
+export async function deleteAssignment(assignmentId) {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập để xóa đề thi.');
+  const cleanId = String(assignmentId || '').trim();
+  if (!cleanId) throw new Error('Thiếu mã định danh đề thi.');
+
+  const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  const nextLocal = localExams.filter((e) => e.id !== cleanId);
+  writeLocalCache(LOCAL_ASSIGNMENTS_KEY, nextLocal);
+
+  if (isOnline()) {
+    try {
+      await withTimeout(
+        deleteDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId)),
+        TIMEOUT_MS,
+        'Xóa đề thi'
+      );
+    } catch (err) {
+      console.warn('[classroom] Xóa đề thi trên Firestore lỗi:', err);
+      throw new Error('Không thể xóa đề thi trên máy chủ lúc này. Vui lòng thử lại khi có mạng.');
+    }
+  }
+
+  return { deletedId: cleanId };
+}
+
+/**
  * Học sinh tra cứu đề thi bằng Mã Đề 6 số (hoặc lấy danh sách đề được giao cho lớp đã được duyệt).
  * Kiểm tra chặt chẽ quyền kiểm duyệt của giáo viên!
  * @param {string} examCode

@@ -14,6 +14,7 @@
 .screen {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 100vh;
   min-height: 100dvh;
   padding-left: var(--safe-left);
@@ -34,6 +35,7 @@
 /* ---------- Container nội dung ---------- */
 .container {
   width: 100%;
+  min-width: 0;
   max-width: var(--container-max);
   margin-inline: auto;
   padding: var(--sp-4);
@@ -46,6 +48,10 @@
   .container { padding: var(--sp-6); gap: var(--sp-5); }
 }
 
+@media (min-width: 1024px) {
+  .container { padding: var(--sp-8) var(--sp-6); gap: var(--sp-6); }
+}
+
 /* ---------- Topbar (Trang chủ, Kết quả) ---------- */
 .topbar {
   position: sticky;
@@ -54,9 +60,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-3);
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
   min-height: calc(var(--topbar-h) + var(--safe-top));
-  padding: var(--safe-top) var(--sp-4) 0;
+  padding: calc(var(--sp-2) + var(--safe-top)) var(--sp-4) var(--sp-2);
   background: var(--glass-bg);
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
@@ -64,9 +71,25 @@
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
+@media (min-width: 768px) {
+  .topbar {
+    flex-wrap: nowrap;
+    padding: calc(var(--sp-2) + var(--safe-top)) var(--sp-6) var(--sp-2);
+  }
+}
+
+@media (min-width: 1024px) {
+  .topbar {
+    padding-inline: var(--sp-8);
+  }
+}
+
 .topbar__info {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  flex: 1 1 180px;
   min-width: 0;
   line-height: var(--lh-tight);
 }
@@ -76,8 +99,10 @@
 .topbar__name-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .topbar__display-name {
@@ -87,7 +112,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 240px;
+  max-width: min(240px, 100%);
 }
 
 .topbar__email {
@@ -96,10 +121,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 260px;
+  max-width: min(260px, 100%);
 }
 
 .topbar__edit-name {
+  position: relative;
   display: inline-grid;
   place-items: center;
   width: 24px;
@@ -111,6 +137,12 @@
   transition: background-color var(--dur-fast), color var(--dur-fast);
 }
 
+.topbar__edit-name::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
 .topbar__edit-name:hover {
   background: var(--c-surface);
   color: var(--c-primary);
@@ -118,6 +150,7 @@
 
 .topbar__user {
   font-size: var(--fs-sm);
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -128,23 +161,60 @@
 .topbar__actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--sp-1);
-  flex-shrink: 0;
+  max-width: 100%;
+}
+
+@media (min-width: 768px) {
+  .topbar__actions {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: var(--sp-2);
+  }
+}
+
+@media (max-width: 767px) {
+  .topbar__edit-name {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    width: var(--tap-min);
+    height: var(--tap-min);
+    margin-block: 0;
+  }
+  .topbar__edit-name::after {
+    inset: 0;
+  }
+  .topbar .btn--sm,
+  .topbar .icon-btn--sm {
+    min-height: var(--tap-min);
+  }
+  .topbar .icon-btn--sm {
+    min-width: var(--tap-min);
+  }
 }
 
 /* ---------- Panel ---------- */
 .panel {
+  min-width: 0;
   background-color: var(--c-bg-elevated);
   background-image: var(--card-sheen);
   border: 1px solid var(--c-border);
   border-radius: var(--radius-lg);
-  padding: var(--sp-5);
+  padding: var(--sp-4);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
   box-shadow: var(--shadow-sm);
   transition: border-color var(--dur-base) var(--ease-out),
               box-shadow var(--dur-base) var(--ease-out);
+}
+
+@media (min-width: 640px) {
+  .panel:not(.panel--compact) {
+    padding: var(--sp-5);
+  }
 }
 
 .panel--compact { padding: var(--sp-3) var(--sp-4); }
@@ -194,8 +264,12 @@
   gap: var(--sp-2);
 }
 
+.action-grid > * {
+  min-width: 0;
+}
+
 @media (min-width: 560px) {
-  .action-grid { grid-template-columns: 2fr 1fr 1fr; }
+  .action-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
 .review-list,
@@ -223,9 +297,9 @@
   right: 0;
   z-index: var(--z-header);
   padding: var(--safe-top) calc(var(--sp-3) + var(--safe-right)) 0 calc(var(--sp-3) + var(--safe-left));
-  background: color-mix(in srgb, var(--c-bg) 92%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid var(--c-border);
   transform: translateY(0);
   transition: transform var(--dur-slow) var(--ease-out),
@@ -273,9 +347,23 @@
 }
 
 .smart-header .progress {
+  width: auto;
   max-width: none;
-  margin-inline: calc(-1 * var(--sp-3));
+  margin-inline: calc(-1 * (var(--sp-3) + var(--safe-left))) calc(-1 * (var(--sp-3) + var(--safe-right)));
   border-radius: 0;
+}
+
+@media (max-width: 767px) {
+  .smart-header .icon-btn--sm {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+  .smart-header__row--tools .switch {
+    min-height: var(--tap-min);
+  }
+  .smart-header__row--tools {
+    padding-bottom: var(--sp-1);
+  }
 }
 
 /* ---------- Vùng câu hỏi ---------- */
@@ -324,10 +412,22 @@
   gap: var(--sp-2);
   margin-inline: calc(-1 * var(--sp-4));
   padding: var(--sp-2) var(--sp-4) calc(var(--sp-2) + var(--safe-bottom));
-  background: color-mix(in srgb, var(--c-bg) 92%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
   border-top: 1px solid var(--c-border);
+}
+
+@media (min-width: 768px) {
+  .quiz-nav {
+    margin-inline: calc(-1 * var(--sp-6));
+    padding-inline: var(--sp-6);
+  }
+}
+
+.quiz-nav .btn {
+  min-height: var(--tap-min);
+  min-width: var(--tap-min);
 }
 
 .quiz-nav__pos {
@@ -361,7 +461,7 @@
   text-align: center;
   font-size: var(--fs-xs);
   letter-spacing: 0.06em;
-  color: var(--c-text-faint);
+  color: var(--c-text-muted);
   user-select: none;
 }
 
@@ -415,7 +515,7 @@
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-4);
   border-radius: var(--radius-full);
-  background: var(--c-warning-soft);
+  background: linear-gradient(var(--c-warning-soft), var(--c-warning-soft)), var(--c-bg-elevated);
   border: 1px solid var(--c-warning);
   color: var(--c-warning);
   font-size: var(--fs-sm);
@@ -425,6 +525,9 @@
   box-shadow: var(--shadow-md);
   animation: slide-up var(--dur-base) var(--ease-out);
   white-space: nowrap;
+  max-width: calc(100vw - var(--sp-6));
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .net-status__dot {
@@ -436,7 +539,7 @@
 
 /* Trạng thái đang đồng bộ / đã có mạng lại */
 .net-status.is-online {
-  background: var(--c-success-soft);
+  background: linear-gradient(var(--c-success-soft), var(--c-success-soft)), var(--c-bg-elevated);
   border-color: var(--c-success);
   color: var(--c-success);
 }

@@ -98,8 +98,9 @@ export function initQuizController({ confirm, toast } = {}) {
     }
   });
 
-  // Nút Thoát bài làm
+  // Nút Thoát bài làm — đưa Wizard về Step 1 gọn gàng
   document.getElementById('btn-quiz-exit')?.addEventListener('click', async () => {
+    patchState('selection', { wizardStep: 1 });
     await navigate('home');
   });
 
