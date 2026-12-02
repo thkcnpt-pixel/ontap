@@ -8,29 +8,39 @@
 
 import { db, COLLECTIONS, collection, addDoc, serverTimestamp } from '../core/firebase.js';
 import { withTimeout } from './offline.service.js';
+import { getSavedAiProxyUrl } from '../core/ai-config.js';
 
-const IP_API = 'https://api.ipify.org?format=json';
+const IP_FALLBACK_API = 'https://api.ipify.org?format=json';
 
-/**
- * Lấy IP public hiện tại. Không bao giờ throw — lỗi trả về 'unknown'
- * (ipify có thể bị AdBlock / mạng trường chặn).
- * @param {number} [timeoutMs=4000]
- * @returns {Promise<string>}
- */
-export async function fetchPublicIp(timeoutMs = 4000) {
+async function fetchIpFromUrl(url, timeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(IP_API, { signal: controller.signal, cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    if (!res.ok) return null;
     const data = await res.json();
-    return typeof data?.ip === 'string' && data.ip ? data.ip : 'unknown';
-  } catch (err) {
-    console.warn('[audit] Không lấy được IP:', err?.message || err);
-    return 'unknown';
+    return typeof data?.ip === 'string' && data.ip ? data.ip : null;
+  } catch {
+    return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Lấy IP public hiện tại: ưu tiên route `/ip` trên Cloudflare Worker (< 40ms, không bị AdBlock chặn),
+ * tự động fallback sang `ipify.org` nếu cần. Không bao giờ throw — lỗi trả về 'unknown'.
+ * @param {number} [timeoutMs=2500]
+ * @returns {Promise<string>}
+ */
+export async function fetchPublicIp(timeoutMs = 2500) {
+  const proxyBase = String(getSavedAiProxyUrl() || '').replace(/\/+$/, '');
+  if (proxyBase) {
+    const cfIp = await fetchIpFromUrl(`${proxyBase}/ip`, timeoutMs);
+    if (cfIp && cfIp !== 'unknown') return cfIp;
+  }
+  const fallbackIp = await fetchIpFromUrl(IP_FALLBACK_API, timeoutMs);
+  return fallbackIp || 'unknown';
 }
 
 /**

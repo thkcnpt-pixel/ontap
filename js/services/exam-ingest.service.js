@@ -28,8 +28,7 @@ import {
 } from '../core/firebase.js';
 import { getState } from '../core/state.js';
 import { getTaxonomySync, loadTopics } from './data.service.js';
-import { getSavedAiProxyUrl } from './knowledge-graph.service.js';
-import { getSavedGeminiKey } from './ai-diagnostic.service.js';
+import { getSavedAiProxyUrl, getSavedGeminiKey } from '../core/ai-config.js';
 
 const LOCAL_TEACHER_EXAMS_KEY = 'thkc_teacher_custom_exams_v1';
 

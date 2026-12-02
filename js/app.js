@@ -22,6 +22,7 @@ import {
   subscribe,
   resetSession,
 } from './core/state.js';
+import { clearSessionCachesOnLogout } from './core/storage.js';
 
 import {
   initRouter,
@@ -362,7 +363,8 @@ function bindAuthEvents() {
 
     try {
       await logout();
-      showToast('Đã đăng xuất.', 'info');
+      clearSessionCachesOnLogout();
+      showToast('Đã đăng xuất và dọn bộ nhớ phiên.', 'info');
     } catch (err) {
       showToast('Không thể đăng xuất. Vui lòng thử lại.', 'error');
     }

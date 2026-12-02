@@ -27,12 +27,15 @@ import {
 } from '../core/firebase.js';
 
 import { getState, setState } from '../core/state.js';
+import {
+  getSavedGeminiKey,
+  saveGeminiKey,
+  invokeGeminiSingleKeyWithRetry,
+} from '../core/ai-config.js';
 import { isOnline, withTimeout } from './offline.service.js';
 import { loadQuestions } from './data.service.js';
-import { updateKnowledgeGraphFromQuiz } from './knowledge-graph.service.js';
 
 const AI_STORAGE_PREFIX = 'thkc_ai_model_';
-const GEMINI_KEY_STORAGE = 'thkc_gemini_api_key';
 
 /* --------------------------------------------------------------------------
    1. BỘ THAM SỐ KHUÔN MẪU ĐÃ HUẤN LUYỆN (PRE-TRAINED BKT & IRT PRIORS)
@@ -556,6 +559,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
 
   // 5) Cập nhật Hồ sơ Xuyên suốt (Longitudinal StudentProfile), IRT 3PL cố định & Sổ theo dõi nhận thức (Cognitive Watchlist)
   try {
+    const { updateKnowledgeGraphFromQuiz } = await import('./knowledge-graph.service.js');
     await updateKnowledgeGraphFromQuiz(fullResult, model, inferCognitiveLevel);
   } catch (err) {
     console.warn('[ai] Cập nhật Longitudinal Knowledge Graph lỗi:', err);
@@ -748,21 +752,7 @@ export async function generateAdaptiveRemedialQuiz(preferredSubjectId = 'toan', 
    7. GIA SƯ AI SOCRATIC & CHẨN ĐOÁN SÂU (LAZY LOADING + CLOUDFLARE KV CACHE)
    -------------------------------------------------------------------------- */
 
-export function getSavedGeminiKey() {
-  try {
-    return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveGeminiKey(apiKey) {
-  try {
-    const clean = String(apiKey || '').trim();
-    if (clean) localStorage.setItem(GEMINI_KEY_STORAGE, clean);
-    else localStorage.removeItem(GEMINI_KEY_STORAGE);
-  } catch { /* ignore */ }
-}
+export { getSavedGeminiKey, saveGeminiKey };
 
 /**
  * Phân tích sâu 1 câu hỏi học sinh làm sai (Lazy-loaded Socratic Tutor):
@@ -804,8 +794,7 @@ export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
     if (localHit) return localHit;
   } catch { /* ignore */ }
 
-  // 2) Gọi qua Cloudflare Worker (có KV Cache dùng chung cho cả lớp) hoặc 1 Gemini Free Key duy nhất (có Simple Retry)
-  const { invokeGeminiSingleKeyWithRetry } = await import('./knowledge-graph.service.js');
+  // 2) Gọi qua Cloudflare Worker (có Edge + KV Cache dùng chung cho cả lớp) hoặc 1 Gemini Free Key duy nhất
   const prompt = [
     'Bạn là Gia sư AI Sư phạm THPT chuyên sâu chương trình GDPT 2018.',
     `Câu hỏi (${levelInfo.label}): ${question.question}`,

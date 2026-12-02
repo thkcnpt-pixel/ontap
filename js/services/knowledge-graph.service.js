@@ -24,12 +24,15 @@
 
 import { auth } from '../core/firebase.js';
 import { getState } from '../core/state.js';
+import {
+  getSavedAiProxyUrl,
+  saveAiProxyUrl,
+  invokeGeminiSingleKeyWithRetry,
+} from '../core/ai-config.js';
 import { isOnline } from './offline.service.js';
 
 const NEURAL_WEIGHTS_URL = 'data/ai-neural-weights.json';
 const USER_WEIGHTS_PREFIX = 'thkc_mlp_weights_';
-const PROXY_URL_STORAGE = 'thkc_ai_proxy_url';
-const GEMINI_KEY_STORAGE = 'thkc_gemini_api_key';
 const ATTEMPT_REPORT_CACHE_PREFIX = 'thkc_attempt_ai_report_';
 const LOCAL_EXPLAIN_CACHE_PREFIX = 'thkc_explain_cache_';
 
@@ -842,6 +845,25 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
   };
   const scoreDiff = Math.round((currScore10 - prevAvgScore) * 100) / 100;
 
+  // Cắt tỉa Sổ theo dõi nhận thức (tối đa 20 mục / nhóm) để document `users/{uid}` luôn gọn < 30KB
+  const pruneBucket = (bucket, limit = 20) => {
+    if (!bucket || typeof bucket !== 'object') return {};
+    const entries = Object.entries(bucket);
+    if (entries.length <= limit) return bucket;
+    entries.sort((a, b) => {
+      const aRes = a[1]?.status === 'RESOLVED' ? 1 : 0;
+      const bRes = b[1]?.status === 'RESOLVED' ? 1 : 0;
+      if (aRes !== bRes) return aRes - bRes;
+      return (Number(b[1]?.lastSeenAt || b[1]?.detectedAt) || 0) - (Number(a[1]?.lastSeenAt || a[1]?.detectedAt) || 0);
+    });
+    return Object.fromEntries(entries.slice(0, limit));
+  };
+  if (longProfile.watchlist) {
+    longProfile.watchlist.slips = pruneBucket(longProfile.watchlist.slips, 18);
+    longProfile.watchlist.luckyGuesses = pruneBucket(longProfile.watchlist.luckyGuesses, 16);
+    longProfile.watchlist.prerequisites = pruneBucket(longProfile.watchlist.prerequisites, 16);
+  }
+
   longProfile.lastSessionDiff = {
     attemptId: `att_${fullResult.createdAt || now}`,
     previous_summary: previousWatchlistSummary,
@@ -875,31 +897,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
 
 let baseWeightsCache = null;
 
-const DEFAULT_AI_PROXY_URL = 'https://thkc-gemini-proxy.thkc-ontap.workers.dev';
-
-export function getSavedAiProxyUrl() {
-  try {
-    return localStorage.getItem(PROXY_URL_STORAGE) || DEFAULT_AI_PROXY_URL;
-  } catch {
-    return DEFAULT_AI_PROXY_URL;
-  }
-}
-
-export function saveAiProxyUrl(url) {
-  try {
-    const clean = String(url || '').trim();
-    if (clean) localStorage.setItem(PROXY_URL_STORAGE, clean);
-    else localStorage.removeItem(PROXY_URL_STORAGE);
-  } catch { /* ignore */ }
-}
-
-function getDirectGeminiKey() {
-  try {
-    return localStorage.getItem(GEMINI_KEY_STORAGE) || '';
-  } catch {
-    return '';
-  }
-}
+export { getSavedAiProxyUrl, saveAiProxyUrl, invokeGeminiSingleKeyWithRetry };
 
 export async function loadNeuralWeights() {
   const uid = auth.currentUser?.uid || getState('user')?.uid;
@@ -1059,70 +1057,8 @@ export function buildEvaluatedKnowledgeTree(aiModel) {
 }
 
 /* --------------------------------------------------------------------------
-   8. GỌI GEMINI 2.5 FLASH THEO LAZY LOADING + SIMPLE RETRY & TÁCH CACHE
+   8. ĐÁNH GIÁ TIẾN TRÌNH DÀI HẠN (DÙNG CHUNG `invokeGeminiSingleKeyWithRetry` TỪ `ai-config.js`)
    -------------------------------------------------------------------------- */
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
-
-/**
- * Gọi Gemini (qua Cloudflare Worker Proxy hoặc 1 Direct Key duy nhất) kèm Simple Retry khi gặp 429.
- * @param {'explain-question'|'analyze-progress'} action
- * @param {Object} geminiPayload
- * @param {string} [cacheKey='']
- */
-export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cacheKey = '') {
-  const proxyUrl = getSavedAiProxyUrl();
-  const apiKey = getDirectGeminiKey();
-  if (!proxyUrl && !apiKey) return null;
-  if (!isOnline()) return null;
-
-  const endpoint = proxyUrl
-    ? proxyUrl
-    : `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const bodyStr = JSON.stringify(
-    proxyUrl
-      ? { action, cacheKey, model: DEFAULT_GEMINI_MODEL, payload: geminiPayload }
-      : geminiPayload
-  );
-
-  const FETCH_TIMEOUT_MS = 8000;
-  const delays = [1500];
-  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: bodyStr,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      if (res.ok) {
-        const data = await res.json();
-        return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
-      }
-
-      if ((res.status === 429 || res.status === 503) && attempt < delays.length) {
-        await sleep(delays[attempt]);
-        continue;
-      }
-      break;
-    } catch {
-      clearTimeout(timer);
-      if (attempt < delays.length) {
-        await sleep(delays[attempt]);
-        continue;
-      }
-      break;
-    }
-  }
-  return null;
-}
 
 /**
  * Đánh giá Tiến trình Dài hạn (Longitudinal Evaluation):

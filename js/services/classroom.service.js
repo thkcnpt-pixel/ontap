@@ -33,11 +33,10 @@ import {
 } from '../core/firebase.js';
 
 import { getState } from '../core/state.js';
-import { isOnline, withTimeout } from './offline.service.js';
+import { readJson, writeJson, scopedKey } from '../core/storage.js';
+import { isOnline, withTimeout, enqueue, registerFlusher } from './offline.service.js';
 import { loadQuestions, loadQuestionsByKeys } from './data.service.js';
 import { inferCognitiveLevel, inferSkillAxisId } from './ai-diagnostic.service.js';
-import { loadCustomTeacherExamQuestions } from './exam-ingest.service.js';
-import { evaluateAndHarvestExamCandidates } from './question-harvester.service.js';
 
 const TIMEOUT_MS = 8000;
 const LOCAL_CLASSES_KEY = 'thkc_lms_classes_cache';
@@ -57,19 +56,16 @@ function generateShortCode(length = 6, digitsOnly = false) {
   return out;
 }
 
+function currentCacheUid() {
+  return getState('user')?.uid || auth.currentUser?.uid || 'anon';
+}
+
 function readLocalCache(key, fallback = []) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
+  return readJson(scopedKey(key, currentCacheUid()), fallback);
 }
 
 function writeLocalCache(key, data) {
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
-  } catch { /* ignore */ }
+  writeJson(scopedKey(key, currentCacheUid()), data);
 }
 
 /* --------------------------------------------------------------------------
@@ -908,6 +904,7 @@ export async function findAssignmentByCode(examCode) {
 export async function loadQuestionsForAssignment(exam) {
   if (!exam) return [];
   if (exam.isCustomTeacherExam || String(exam.id || '').startsWith('texam_')) {
+    const { loadCustomTeacherExamQuestions } = await import('./exam-ingest.service.js');
     const customQs = await loadCustomTeacherExamQuestions(exam.customExamRef || exam.id);
     if (customQs.length > 0) return customQs;
   }
@@ -950,8 +947,28 @@ export async function fetchApprovedClassAssignmentsForStudent() {
    -------------------------------------------------------------------------- */
 
 /**
+ * Ghi bài nộp vào `assignments/{assignmentId}/submissions/{uid}` (dùng chung cho nộp trực tiếp & offline flusher).
+ */
+async function writeAssignmentSubmissionRemote({ assignmentId, submission }, uid) {
+  const targetUid = uid || submission?.studentUid;
+  if (!assignmentId || !targetUid || !submission) return;
+  await setDoc(
+    doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, targetUid),
+    {
+      ...submission,
+      syncedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+}
+
+// Tự động đẩy bài nộp lớp lên Firestore khi học sinh có mạng trở lại (chống mất bài trên bảng điểm lớp)
+registerFlusher('assignment_submission', writeAssignmentSubmissionRemote);
+
+/**
  * Lưu bài nộp của học sinh vào `assignments/{examId}/submissions/{studentUid}`
  * (Sub-document riêng biệt giúp 10.000 học sinh nộp cùng lúc không bị nghẽn Firestore).
+ * Nếu rớt mạng hoặc timeout, tự động xếp vào hàng đợi `offline.service.js` để đẩy lại khi có mạng.
  * @param {string} assignmentId
  * @param {Object} fullResult
  * @param {Object} sessionDiagnosis
@@ -989,23 +1006,28 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
   allSubs[assignmentId][user.uid] = submission;
   writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubs);
 
+  const queueSubmission = () => {
+    enqueue({
+      type: 'assignment_submission',
+      uid: user.uid,
+      payload: { assignmentId, submission },
+      dedupeKey: `assignment_submission:${assignmentId}:${user.uid}`,
+    });
+  };
+
   if (isOnline()) {
     try {
       await withTimeout(
-        setDoc(
-          doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, user.uid),
-          {
-            ...submission,
-            syncedAt: serverTimestamp(),
-          },
-          { merge: true }
-        ),
+        writeAssignmentSubmissionRemote({ assignmentId, submission }, user.uid),
         TIMEOUT_MS,
         'Nộp bài kiểm tra lớp'
       );
     } catch (err) {
-      console.warn('[classroom] Lưu bài nộp lớp lên Firestore lỗi:', err);
+      console.warn('[classroom] Lưu bài nộp lớp lên Firestore lỗi, đã xếp hàng đợi tự đồng bộ:', err);
+      queueSubmission();
     }
+  } else {
+    queueSubmission();
   }
 
   return submission;
@@ -1044,6 +1066,7 @@ export async function fetchSubmissionsAndAnalyzeClass(assignmentId, assignmentDo
   let harvestSummary = null;
   if (assignmentDoc?.allowSelectiveHarvest && submissions.length >= 10) {
     try {
+      const { evaluateAndHarvestExamCandidates } = await import('./question-harvester.service.js');
       harvestSummary = await evaluateAndHarvestExamCandidates(assignmentId, submissions);
     } catch (err) {
       console.warn('[classroom] Lỗi kiểm định thăng hạng câu hỏi:', err);

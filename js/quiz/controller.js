@@ -17,10 +17,13 @@ import {
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
 import { submitAssignmentResult } from '../services/classroom.service.js';
-import {
-  submitQuestionErrataReport,
-  REPORT_ISSUE_TYPES,
-} from '../services/question-harvester.service.js';
+
+const ERRATA_ISSUE_TYPES = Object.freeze([
+  { id: 'wrong_topic', label: 'Sai chuyên đề (topic)' },
+  { id: 'wrong_level', label: 'Độ khó chưa sát (NB/TH/VD/VDC)' },
+  { id: 'formula_display', label: 'Lỗi hiển thị công thức / hình vẽ' },
+  { id: 'wrong_answer', label: 'Nghi ngờ đáp án / lời giải' },
+]);
 import { prepareQuizQuestions } from './shuffle.js';
 import { gradeQuestion, gradeQuiz, isAnswered } from './grader.js';
 import {
@@ -187,6 +190,39 @@ export async function startQuiz({
   const durationSec = Math.max(0, limitMin || 0) * 60;
   lastInteractionAt = Date.now();
 
+  // Tự động kiểm tra & khôi phục bản nháp nếu học sinh lỡ F5 / tụt pin giữa giờ (trong 4 giờ)
+  const uid = getState('user')?.uid || 'anon';
+  const draftScope = assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}`;
+  const draftKey = `thkc_quiz_draft_v1_${uid}_${draftScope}`;
+  let restoredAnswers = {};
+  let restoredTimeMap = {};
+  let restoredTabSwitches = 0;
+  let restoredStartedAt = Date.now();
+  let restoredCount = 0;
+
+  if (!isRetry && !isRemedial) {
+    const draft = loadQuizDraft(draftKey);
+    if (draft && draft.answers && typeof draft.answers === 'object') {
+      const validKeys = new Set(prepared.map((q) => q.key));
+      Object.entries(draft.answers).forEach(([k, v]) => {
+        if (validKeys.has(k)) {
+          restoredAnswers[k] = v;
+          restoredCount += 1;
+        }
+      });
+      if (restoredCount > 0) {
+        restoredTimeMap = draft.timePerQuestion && typeof draft.timePerQuestion === 'object' ? { ...draft.timePerQuestion } : {};
+        restoredTabSwitches = Number(draft.tabSwitches) || 0;
+        if (durationSec > 0 && Number(draft.startedAt) > 0) {
+          // Bảo toàn thời gian đã trôi qua, nhưng đảm bảo còn ít nhất 60s để kịp nộp
+          const elapsed = Math.floor((Date.now() - Number(draft.startedAt)) / 1000);
+          const safeElapsed = Math.max(0, Math.min(elapsed, Math.max(0, durationSec - 60)));
+          restoredStartedAt = Date.now() - safeElapsed * 1000;
+        }
+      }
+    }
+  }
+
   setState('quiz', {
     subjectId,
     subjectName,
@@ -194,13 +230,14 @@ export async function startQuiz({
     levelId: levelId || null,
     assignmentId: assignmentId || null,
     analyticsTier: analyticsTier === 'basic' ? 'basic' : 'deep',
+    draftKey,
     questions: prepared,
-    answers: {},
+    answers: restoredAnswers,
     checked: {},
-    timePerQuestion: {},
-    tabSwitches: 0,
+    timePerQuestion: restoredTimeMap,
+    tabSwitches: restoredTabSwitches,
     currentIndex: 0,
-    startedAt: Date.now(),
+    startedAt: restoredStartedAt,
     durationSec,
     submitted: false,
     isRetry,
@@ -209,6 +246,10 @@ export async function startQuiz({
 
   renderQuizScreen();
   await navigate('quiz', { force: true });
+
+  if (restoredCount > 0) {
+    toastFn?.(`♻️ Đã tự động khôi phục ${restoredCount} câu bạn đã chọn trước khi tải lại trang.`, 'info');
+  }
 
   // Đặt bảo vệ rời màn hình khi đang làm dở
   setLeaveGuard(async () => {
@@ -253,6 +294,7 @@ function renderQuizScreen() {
 
   quiz.questions.forEach((q, idx) => {
     const card = createQuestionCard(q, idx, {
+      userAnswer: quiz.answers?.[q.key],
       onAnswer: handleUserAnswer,
     });
     cardMap.set(q.key, card);
@@ -297,6 +339,7 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
   quiz.timePerQuestion[questionKey] = (Number(quiz.timePerQuestion[questionKey]) || 0) + deltaSec;
 
   quiz.answers[questionKey] = value;
+  saveQuizDraft(quiz);
 
   const explainMode = getState('settings').explainMode;
   const shouldInstantCheck =
@@ -562,6 +605,7 @@ export async function submitQuiz(opts = {}) {
   if (quiz.submitted) return;
 
   quiz.submitted = true;
+  clearQuizDraft(quiz.draftKey);
   stopTimer();
   setLeaveGuard(null);
 
@@ -820,7 +864,7 @@ function renderResultScreen(result) {
 
     const selectEl = document.createElement('select');
     selectEl.className = 'input';
-    REPORT_ISSUE_TYPES.forEach((it) => {
+    ERRATA_ISSUE_TYPES.forEach((it) => {
       const opt = document.createElement('option');
       opt.value = it.id;
       opt.textContent = it.label;
@@ -844,6 +888,7 @@ function renderResultScreen(result) {
     sendBtn.addEventListener('click', async () => {
       sendBtn.disabled = true;
       try {
+        const { submitQuestionErrataReport } = await import('../services/question-harvester.service.js');
         await submitQuestionErrataReport({
           question: q,
           issueType: selectEl.value,
@@ -911,4 +956,52 @@ function retryAllQuestions() {
     questions: last.questions,
     isRetry: false,
   });
+}
+
+/* --------------------------------------------------------------------------
+   Tự động lưu & khôi phục bản nháp bài làm (chống mất bài khi F5 / tụt pin)
+   -------------------------------------------------------------------------- */
+
+const DRAFT_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 giờ
+
+function loadQuizDraft(draftKey) {
+  if (!draftKey) return null;
+  try {
+    const raw = localStorage.getItem(draftKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.savedAt || Date.now() - Number(parsed.savedAt) > DRAFT_MAX_AGE_MS) {
+      localStorage.removeItem(draftKey);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveQuizDraft(quiz) {
+  if (!quiz?.draftKey || quiz.submitted || quiz.isRetry || quiz.isRemedial) return;
+  try {
+    const answers = quiz.answers || {};
+    if (Object.keys(answers).length === 0) return;
+    localStorage.setItem(
+      quiz.draftKey,
+      JSON.stringify({
+        answers,
+        timePerQuestion: quiz.timePerQuestion || {},
+        tabSwitches: Number(quiz.tabSwitches) || 0,
+        startedAt: quiz.startedAt || Date.now(),
+        durationSec: quiz.durationSec || 0,
+        savedAt: Date.now(),
+      })
+    );
+  } catch { /* ignore quota errors */ }
+}
+
+function clearQuizDraft(draftKey) {
+  if (!draftKey) return;
+  try {
+    localStorage.removeItem(draftKey);
+  } catch { /* ignore */ }
 }

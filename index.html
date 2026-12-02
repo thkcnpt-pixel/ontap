@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://thkc-gemini-proxy.thkc-ontap.workers.dev https://api.ipify.org https://cdn.jsdelivr.net; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.geogebra.org; object-src 'none'; base-uri 'self';"
+  />
 
   <!-- ===================== SEO & BRANDING ===================== -->
   <title>Ôn Tập Trắc Nghiệm Đa Môn | Dev by Thkc</title>
@@ -46,13 +50,35 @@
   </script>
 
   <!-- Font tiếng Việt thân thiện (Be Vietnam Pro, tự rơi về system-ui khi offline) -->
+  <!-- ===================== Preconnect CDN & Firebase ===================== -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" />
-
-  <!-- ===================== KaTeX (CDN) ===================== -->
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+
+  <!-- ===================== Google Fonts (Non-blocking) ===================== -->
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap"
+    media="print"
+    onload="this.media='all'"
+  />
+  <noscript>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" />
+  </noscript>
+
+  <!-- ===================== KaTeX (Non-blocking CSS + defer JS) ===================== -->
+  <link
+    rel="stylesheet"
+    href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+    crossorigin="anonymous"
+    media="print"
+    onload="this.media='all'"
+  />
+  <noscript>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  </noscript>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
 
@@ -64,6 +90,36 @@
 </head>
 
 <body>
+  <svg id="ui-icon-sprite" hidden aria-hidden="true">
+    <symbol id="ic-1" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+    <symbol id="ic-2" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="ic-3" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></symbol>
+    <symbol id="ic-4" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
+    <symbol id="ic-5" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+    <symbol id="ic-6" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="ic-7" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></symbol>
+    <symbol id="ic-8" viewBox="0 0 24 24"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></symbol>
+    <symbol id="ic-9" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="ic-10" viewBox="0 0 24 24"><path d="M14 22v-4a2 2 0 1 0-4 0v4"/><path d="m18 10 4 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8l4-2"/><path d="M18 5v17"/><path d="m4 6 8-4 8 4"/><path d="M6 5v17"/><circle cx="12" cy="9" r="2"/></symbol>
+    <symbol id="ic-11" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+    <symbol id="ic-12" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></symbol>
+    <symbol id="ic-13" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="ic-14" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="ic-15" viewBox="0 0 24 24"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></symbol>
+    <symbol id="ic-16" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="ic-17" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+    <symbol id="ic-18" viewBox="0 0 24 24"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></symbol>
+    <symbol id="ic-19" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></symbol>
+    <symbol id="ic-20" viewBox="0 0 24 24"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M3 15h6"/><path d="M6 12v6"/></symbol>
+    <symbol id="ic-21" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="ic-22" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+    <symbol id="ic-23" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></symbol>
+    <symbol id="ic-24" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></symbol>
+    <symbol id="ic-25" viewBox="0 0 24 24"><path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/></symbol>
+    <symbol id="ic-26" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
+    <symbol id="ic-27" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+  </svg>
+
   <noscript>
     <div class="noscript">Ứng dụng cần bật JavaScript để hoạt động.</div>
   </noscript>
@@ -87,7 +143,7 @@
          ========================================================= -->
     <section id="screen-login" class="screen screen--center" data-screen="login" hidden>
       <button type="button" class="theme-toggle-btn login-theme-float" data-action="toggle-theme"
-              aria-label="Chuyển sang giao diện Sáng" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
+              aria-label="Chuyển sang giao diện Sáng" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-1"/></svg></button>
       <div class="auth-card">
         <div class="auth-card__brand">
           <img src="icons/icon-192.png" alt="" width="64" height="64" class="auth-card__logo" />
@@ -123,7 +179,7 @@
               <input id="login-password" name="password" type="password" class="input"
                      placeholder="••••••••" autocomplete="current-password" minlength="6" required />
               <button type="button" id="btn-toggle-password" class="input-wrap__action"
-                      aria-label="Hiện mật khẩu" title="Hiện / ẩn mật khẩu" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg></button>
+                      aria-label="Hiện mật khẩu" title="Hiện / ẩn mật khẩu" aria-pressed="false"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-2"/></svg></button>
             </div>
           </div>
 
@@ -149,19 +205,19 @@
         <div class="topbar__info">
           <div class="topbar__name-row">
             <strong id="user-display-name" class="topbar__display-name">Học sinh</strong>
-            <button type="button" class="topbar__edit-name" data-action="edit-display-name" title="Đặt / đổi tên hiển thị" aria-label="Đổi tên hiển thị"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+            <button type="button" class="topbar__edit-name" data-action="edit-display-name" title="Đặt / đổi tên hiển thị" aria-label="Đổi tên hiển thị"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-3"/></svg></button>
             <span id="user-role-badge" class="badge badge--info"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg> Học sinh</span>
           </div>
           <span id="user-email" class="topbar__email">...</span>
         </div>
         <div class="topbar__actions">
           <span id="pending-badge" class="badge badge--warn" title="Bài làm chờ đồng bộ" hidden>0</span>
-          <button type="button" id="btn-switch-role" class="btn btn--ghost btn--sm" title="Chuyển sang không gian Giáo viên" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg> Giáo viên</button>
+          <button type="button" id="btn-switch-role" class="btn btn--ghost btn--sm" title="Chuyển sang không gian Giáo viên" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-4"/></svg> Giáo viên</button>
           <button type="button" id="btn-request-teacher" class="btn btn--ghost btn--sm" title="Gửi yêu cầu 1 chạm xin cấp quyền Giáo viên (Admin duyệt)" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg> <span id="btn-request-teacher-label">Xin quyền GV</span></button>
-          <button type="button" class="btn btn--ghost btn--sm" data-action="open-guide" data-guide-mode="student" title="Hướng dẫn sử dụng cho Học sinh"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg> Hướng dẫn</button>
-          <button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
-          <button type="button" class="icon-btn" data-action="open-settings" aria-label="Cài đặt" title="Cài đặt"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
-          <button type="button" id="btn-logout" class="icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg></button>
+          <button type="button" class="btn btn--ghost btn--sm" data-action="open-guide" data-guide-mode="student" title="Hướng dẫn sử dụng cho Học sinh"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-5"/></svg> Hướng dẫn</button>
+          <button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-1"/></svg></button>
+          <button type="button" class="icon-btn" data-action="open-settings" aria-label="Cài đặt" title="Cài đặt"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-6"/></svg></button>
+          <button type="button" id="btn-logout" class="icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-7"/></svg></button>
         </div>
       </header>
 
@@ -191,7 +247,7 @@
           <section class="panel ai-hero-banner" aria-labelledby="h-ai-hero">
             <div class="ai-hero-banner__main">
               <div>
-                <span class="badge badge--info"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg> Phân Tích Năng Lực AI</span>
+                <span class="badge badge--info"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-8"/></svg> Phân Tích Năng Lực AI</span>
                 <h2 id="h-ai-hero" class="ai-hero-banner__title">Hồ Sơ Năng Lực &amp; Dự Đoán Điểm Thi</h2>
                 <p id="home-ai-primary-gap" class="muted small">Làm 1 bài luyện tập để AI bắt đầu phân tích điểm mạnh và lỗ hổng kiến thức của bạn.</p>
               </div>
@@ -212,20 +268,20 @@
             </div>
             <div class="ai-hero-banner__actions">
               <button type="button" id="btn-open-ai-screen" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> Xem Hồ Sơ Năng Lực AI</button>
-              <button type="button" id="btn-home-quick-remedial" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg> Luyện Đề AI Lấp Lỗ Hổng (12 câu)</button>
+              <button type="button" id="btn-home-quick-remedial" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg> Luyện Đề AI Lấp Lỗ Hổng (12 câu)</button>
             </div>
           </section>
 
           <!-- Khu vực Lớp học & Nhập Mã Đề Thi Online -->
           <section class="panel" aria-labelledby="h-classroom-student">
             <div class="panel__head">
-              <h2 id="h-classroom-student" class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 22v-4a2 2 0 1 0-4 0v4"/><path d="m18 10 4 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8l4-2"/><path d="M18 5v17"/><path d="m4 6 8-4 8 4"/><path d="M6 5v17"/><circle cx="12" cy="9" r="2"/></svg><span>Lớp Học &amp; Đề Thi Giáo Viên Giao</span></h2>
+              <h2 id="h-classroom-student" class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-10"/></svg><span>Lớp Học &amp; Đề Thi Giáo Viên Giao</span></h2>
             </div>
 
             <div class="lms-dual-grid">
               <!-- Ô 1: Nhập Mã Đề 6 số để thi ngay -->
               <form id="form-enter-exam-code" class="lms-box" autocomplete="off">
-                <label for="input-exam-code" class="form__label"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg> Nhập Mã Đề Thi (6 số)</label>
+                <label for="input-exam-code" class="form__label"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-11"/></svg> Nhập Mã Đề Thi (6 số)</label>
                 <div class="lms-inline-form">
                   <input id="input-exam-code" type="text" class="input" placeholder="VD: 849201" maxlength="10" />
                   <button type="submit" id="btn-submit-exam-code" class="btn btn--primary btn--sm">Vào thi</button>
@@ -275,7 +331,7 @@
         <div id="wizard-step-2" class="wizard-pane" data-wizard-step="2" hidden>
           <div class="wizard-Subhead">
             <button type="button" id="btn-back-step-2" class="btn btn--ghost btn--sm">
-              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Quay lại chọn môn
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-12"/></svg> Quay lại chọn môn
             </button>
             <div class="chip-list">
               <span id="step2-subject-badge" class="badge badge--info"></span>
@@ -295,7 +351,7 @@
         <div id="wizard-step-3" class="wizard-pane" data-wizard-step="3" hidden>
           <div class="wizard-Subhead">
             <button type="button" id="btn-back-step-3" class="btn btn--ghost btn--sm">
-              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Quay lại
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-12"/></svg> Quay lại
             </button>
             <div class="chip-list">
               <span id="step3-subject-badge" class="badge badge--info"></span>
@@ -315,7 +371,7 @@
             <div id="part-filter-list" class="part-list">
               <label class="part-card">
                 <input type="checkbox" name="quizPart" value="1" checked />
-                <span class="part-card__check" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
+                <span class="part-card__check" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-13"/></svg></span>
                 <span class="part-card__body">
                   <strong>Phần 1: Trắc nghiệm nhiều lựa chọn</strong>
                   <small class="muted">Câu hỏi 4 phương án A, B, C, D</small>
@@ -325,7 +381,7 @@
 
               <label class="part-card">
                 <input type="checkbox" name="quizPart" value="2" checked />
-                <span class="part-card__check" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
+                <span class="part-card__check" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-13"/></svg></span>
                 <span class="part-card__body">
                   <strong>Phần 2: Trắc nghiệm Đúng/Sai</strong>
                   <small class="muted">Xác định mệnh đề Đúng hoặc Sai</small>
@@ -335,7 +391,7 @@
 
               <label class="part-card">
                 <input type="checkbox" name="quizPart" value="3" checked />
-                <span class="part-card__check" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span>
+                <span class="part-card__check" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-13"/></svg></span>
                 <span class="part-card__body">
                   <strong>Phần 3: Trắc nghiệm Trả lời ngắn</strong>
                   <small class="muted">Điền kết quả / từ khóa ngắn gọn</small>
@@ -353,7 +409,7 @@
           <section id="step3-settings-panel" class="panel panel--compact" aria-labelledby="h-inline-settings">
             <div class="panel__head">
               <h2 id="h-inline-settings" class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg><span>Tùy chỉnh làm bài</span></h2>
-              <button type="button" id="btn-toggle-step3-settings" class="btn btn--ghost btn--sm" aria-expanded="false" aria-controls="step3-settings-body">Mở rộng <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <button type="button" id="btn-toggle-step3-settings" class="btn btn--ghost btn--sm" aria-expanded="false" aria-controls="step3-settings-body">Mở rộng <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-14"/></svg></button>
             </div>
 
             <div id="step3-settings-body" class="step3-settings-body" hidden>
@@ -423,7 +479,7 @@
 
           <!-- Nút Bắt đầu làm bài thật nổi bật ở cuối Màn hình 3 -->
           <button type="button" id="btn-start" class="btn btn--primary btn--block btn--cta" disabled>
-            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg> Bắt đầu làm bài ngay
+            <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-15"/></svg> Bắt đầu làm bài ngay
           </button>
         </div>
       </main>
@@ -438,7 +494,7 @@
       <!-- Header thông minh: tự ẩn khi cuộn xuống, hiện lại khi cuộn lên -->
       <header id="quiz-header" class="smart-header">
         <div class="smart-header__row">
-          <button type="button" id="btn-quiz-exit" class="icon-btn" aria-label="Thoát bài làm" title="Thoát bài làm"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+          <button type="button" id="btn-quiz-exit" class="icon-btn" aria-label="Thoát bài làm" title="Thoát bài làm"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
 
           <div class="smart-header__title">
             <strong id="quiz-subject">Môn học</strong>
@@ -456,7 +512,7 @@
             <span class="switch__track"><span class="switch__thumb"></span></span>
             <span class="switch__label">Từng câu</span>
           </label>
-          <button type="button" class="icon-btn icon-btn--sm" data-action="open-settings" aria-label="Cài đặt" title="Cài đặt"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          <button type="button" class="icon-btn icon-btn--sm" data-action="open-settings" aria-label="Cài đặt" title="Cài đặt"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-6"/></svg></button>
         </div>
 
         <div class="progress" role="progressbar" aria-label="Tiến độ làm bài"
@@ -523,7 +579,7 @@
 
         <div class="action-grid">
           <button type="button" id="btn-retry-wrong" class="btn btn--primary">Chỉ làm lại những câu sai</button>
-          <button type="button" id="btn-result-remedial-ai" class="btn btn--ghost"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg> Sinh đề AI lấp lỗ hổng (12 câu)</button>
+          <button type="button" id="btn-result-remedial-ai" class="btn btn--ghost"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg> Sinh đề AI lấp lỗ hổng (12 câu)</button>
           <button type="button" id="btn-retry-all" class="btn btn--ghost">Làm lại toàn bộ</button>
           <button type="button" id="btn-result-home" class="btn btn--ghost">Về trang chủ</button>
         </div>
@@ -551,11 +607,11 @@
     <section id="screen-ai" class="screen" data-screen="ai" hidden>
       <header class="topbar">
         <div class="topbar__info">
-          <button type="button" id="btn-ai-back-home" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg> Trang chủ</button>
-          <strong class="topbar__user"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg> AI Đánh Giá Năng Lực &amp; Lỗ Hổng Kiến Thức</strong>
+          <button type="button" id="btn-ai-back-home" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-12"/></svg> Trang chủ</button>
+          <strong class="topbar__user"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-8"/></svg> AI Đánh Giá Năng Lực &amp; Lỗ Hổng Kiến Thức</strong>
         </div>
         <div class="topbar__actions">
-          <button type="button" id="btn-start-ai-remedial" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg> Sinh Đề AI Lấp Lỗ Hổng</button>
+          <button type="button" id="btn-start-ai-remedial" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg> Sinh Đề AI Lấp Lỗ Hổng</button>
         </div>
       </header>
 
@@ -563,7 +619,7 @@
         <!-- Chỉ số tổng quan mô hình BKT & IRT -->
         <section class="panel">
           <div class="panel__head">
-            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>Mô Hình Dự Đoán Năng Lực (Bayesian Knowledge Tracing &amp; IRT)</span></h2>
+            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg><span>Mô Hình Dự Đoán Năng Lực (Bayesian Knowledge Tracing &amp; IRT)</span></h2>
             <span class="badge badge--info">Tự động cập nhật sau mỗi bài làm</span>
           </div>
           <p class="muted small">
@@ -619,7 +675,7 @@
         <section class="panel">
           <div class="panel__head">
             <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg><span>Phân Tích Lỗ Hổng Kiến Thức Chuyên Sâu</span></h2>
-            <button type="button" id="btn-run-deep-ai" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/><path d="M17.599 6.5a3 3 0 0 0 .399-1.375"/><path d="M6.003 5.125A3 3 0 0 0 6.401 6.5"/><path d="M3.477 10.896a4 4 0 0 1 .585-.396"/><path d="M19.938 10.5a4 4 0 0 1 .585.396"/><path d="M6 18a4 4 0 0 1-1.967-.516"/><path d="M19.967 17.484A4 4 0 0 1 18 18"/></svg> Chạy Phân Tích AI</button>
+            <button type="button" id="btn-run-deep-ai" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-8"/></svg> Chạy Phân Tích AI</button>
           </div>
 
           <div id="ai-neuro-reasoning-box" style="margin-top:12px"></div>
@@ -629,7 +685,7 @@
         <!-- Các nhóm lỗi thường gặp -->
         <section class="panel">
           <div class="panel__head">
-            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span>Nhóm Lỗi Thường Gặp</span></h2>
+            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg><span>Nhóm Lỗi Thường Gặp</span></h2>
           </div>
           <div id="ai-archetypes-grid" class="ai-archetypes-grid"></div>
         </section>
@@ -658,35 +714,35 @@
         <div class="topbar__info">
           <div class="topbar__name-row">
             <strong id="teacher-display-name" class="topbar__display-name">Giáo viên</strong>
-            <button type="button" class="topbar__edit-name" data-action="edit-display-name" title="Đặt / đổi tên hiển thị" aria-label="Đổi tên hiển thị"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg></button>
+            <button type="button" class="topbar__edit-name" data-action="edit-display-name" title="Đặt / đổi tên hiển thị" aria-label="Đổi tên hiển thị"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-3"/></svg></button>
             <span class="badge badge--warn"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg> Giáo viên</span>
           </div>
           <span id="teacher-user-email" class="topbar__email">...</span>
         </div>
         <div class="topbar__actions">
-          <button type="button" id="btn-teacher-switch-student" class="btn btn--ghost btn--sm" title="Chuyển sang giao diện Học sinh"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg> Học sinh</button>
-          <a href="teacher_studio.html" class="btn btn--ghost btn--sm" title="Mở công cụ trộn và in đề A4"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg> Teacher Studio</a>
-          <button type="button" class="btn btn--ghost btn--sm" data-action="open-guide" data-guide-mode="teacher" title="Hướng dẫn sử dụng cho Giáo viên"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg> Hướng dẫn</button>
-          <button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>
-          <button type="button" id="btn-teacher-logout" class="icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/></svg></button>
+          <button type="button" id="btn-teacher-switch-student" class="btn btn--ghost btn--sm" title="Chuyển sang giao diện Học sinh"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-4"/></svg> Học sinh</button>
+          <a href="teacher_studio.html" class="btn btn--ghost btn--sm" title="Mở công cụ trộn và in đề A4"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-18"/></svg> Teacher Studio</a>
+          <button type="button" class="btn btn--ghost btn--sm" data-action="open-guide" data-guide-mode="teacher" title="Hướng dẫn sử dụng cho Giáo viên"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-5"/></svg> Hướng dẫn</button>
+          <button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-1"/></svg></button>
+          <button type="button" id="btn-teacher-logout" class="icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-7"/></svg></button>
         </div>
       </header>
 
       <main class="container">
         <!-- Thanh điều hướng Tab chuyên biệt cho Giáo viên -->
         <nav class="teacher-tabs" role="tablist" aria-label="Chức năng Giáo viên">
-          <button type="button" class="teacher-tab is-active" role="tab" aria-selected="true" data-teacher-tab="classes"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 22v-4a2 2 0 1 0-4 0v4"/><path d="m18 10 4 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8l4-2"/><path d="M18 5v17"/><path d="m4 6 8-4 8 4"/><path d="M6 5v17"/><circle cx="12" cy="9" r="2"/></svg> Lớp học</button>
-          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="blueprint"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg> Tạo đề Ma trận</button>
-          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="ingest"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M3 15h6"/><path d="M6 12v6"/></svg> Đưa đề riêng</button>
-          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="analytics"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg> Thống kê &amp; Kiểm duyệt</button>
-          <button type="button" id="tab-admin-teachers" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="admin-teachers" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg> Duyệt Giáo viên <span id="admin-teacher-req-badge" class="badge badge--warn" hidden>0</span></button>
+          <button type="button" class="teacher-tab is-active" role="tab" aria-selected="true" data-teacher-tab="classes"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-10"/></svg> Lớp học</button>
+          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="blueprint"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-19"/></svg> Tạo đề Ma trận</button>
+          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="ingest"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-20"/></svg> Đưa đề riêng</button>
+          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="analytics"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg> Thống kê &amp; Kiểm duyệt</button>
+          <button type="button" id="tab-admin-teachers" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="admin-teachers" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg> Duyệt Giáo viên <span id="admin-teacher-req-badge" class="badge badge--warn" hidden>0</span></button>
         </nav>
 
         <!-- TAB 1: QUẢN LÝ LỚP HỌC & DUYỆT HỌC SINH (TỐI ĐA 5 LỚP) -->
         <div class="teacher-tab-pane" data-teacher-pane="classes">
           <section class="panel">
             <div class="panel__head">
-              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 22v-4a2 2 0 1 0-4 0v4"/><path d="m18 10 4 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8l4-2"/><path d="M18 5v17"/><path d="m4 6 8-4 8 4"/><path d="M6 5v17"/><circle cx="12" cy="9" r="2"/></svg><span>Quản Lý Lớp Học &amp; Kiểm Duyệt Học Sinh</span></h2>
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-10"/></svg><span>Quản Lý Lớp Học &amp; Kiểm Duyệt Học Sinh</span></h2>
               <span id="teacher-class-quota-badge" class="badge badge--info">0 / 5 lớp</span>
             </div>
 
@@ -713,7 +769,7 @@
         <!-- TAB 2: TẠO ĐỀ THI THEO MA TRẬN & CẤP MÃ ĐỀ 6 SỐ -->
         <div class="teacher-tab-pane" data-teacher-pane="blueprint" hidden>
           <section class="panel">
-            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg><span>Tạo Đề Thi Theo Ma Trận</span></h2>
+            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-19"/></svg><span>Tạo Đề Thi Theo Ma Trận</span></h2>
 
             <form id="form-create-assignment" class="form">
               <div class="form__group">
@@ -742,9 +798,9 @@
               <!-- Bộ Mẫu cấu trúc nhanh -->
               <div class="blueprint-presets">
                 <span class="small muted">Mẫu nhanh:</span>
-                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="thpt_toan"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg> THPT Toán (12-4-6 · 90p)</button>
-                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="thpt_khtn"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg> THPT Lý/Tin (18-4-6 · 50p)</button>
-                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="kt_45p"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg> 45 phút (12-2-4)</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="thpt_toan"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg> THPT Toán (12-4-6 · 90p)</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="thpt_khtn"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-11"/></svg> THPT Lý/Tin (18-4-6 · 50p)</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="kt_45p"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-22"/></svg> 45 phút (12-2-4)</button>
                 <button type="button" class="btn btn--ghost btn--sm" data-blueprint-preset="kt_15p"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></svg> 15 phút (8-1-1)</button>
               </div>
 
@@ -779,7 +835,7 @@
 
               <div class="blueprint-draft-actions">
                 <button type="button" id="btn-generate-draft" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/></svg> Sinh &amp; Xem Trước Bộ Câu Hỏi</button>
-                <button type="button" id="btn-send-draft-studio" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg> Đẩy Sang Teacher Studio (In PDF/Word)</button>
+                <button type="button" id="btn-send-draft-studio" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-18"/></svg> Đẩy Sang Teacher Studio (In PDF/Word)</button>
               </div>
 
               <div id="blueprint-draft-preview" class="blueprint-draft-box" hidden></div>
@@ -789,7 +845,7 @@
                 <span>Chỉ học sinh đã được duyệt trong lớp mới được mở đề</span>
               </label>
 
-              <button type="submit" id="btn-publish-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg> Phát Hành Đề Online &amp; Lấy Mã Đề 6 Số</button>
+              <button type="submit" id="btn-publish-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-15"/></svg> Phát Hành Đề Online &amp; Lấy Mã Đề 6 Số</button>
             </form>
 
             <h3 class="small" style="margin:14px 0 8px;color:var(--c-text-muted)">Danh sách đề đã phát hành:</h3>
@@ -801,14 +857,14 @@
         <div class="teacher-tab-pane" data-teacher-pane="ingest" hidden>
           <section class="panel">
             <div class="panel__head">
-              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M3 15h6"/><path d="M6 12v6"/></svg><span>Đưa Đề Riêng Lên Web</span></h2>
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-20"/></svg><span>Đưa Đề Riêng Lên Web</span></h2>
               <button type="button" id="btn-add-manual-question" class="btn btn--ghost btn--sm">+ Thêm câu thủ công</button>
             </div>
 
             <!-- Hộp gợi ý đưa đề có đáp án chuẩn nhất + Form mẫu & Prompt Gemini sao chép nhanh -->
             <details class="ingest-tip-box">
               <summary class="ingest-tip-box__summary">
-                <span><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg> Mẹo đưa đề có đáp án chuẩn nhất (Mẫu 3 dạng &amp; Gợi ý dùng Gemini)</span>
+                <span><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-23"/></svg> Mẹo đưa đề có đáp án chuẩn nhất (Mẫu 3 dạng &amp; Gợi ý dùng Gemini)</span>
               </summary>
               <div class="ingest-tip-box__body">
                 <p class="small muted">
@@ -816,8 +872,8 @@
                 </p>
                 <div class="ingest-tip-actions">
                   <button type="button" id="btn-copy-exam-template" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M16 4h2a2 2 0 0 1 2 2v4"/><path d="M21 14H11"/><path d="m15 10-4 4 4 4"/></svg> Sao chép mẫu đề 3 dạng</button>
-                  <button type="button" id="btn-fill-exam-template" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg> Điền mẫu vào ô nhập</button>
-                  <button type="button" id="btn-copy-gemini-prompt" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg> Sao chép Prompt gợi ý Gemini</button>
+                  <button type="button" id="btn-fill-exam-template" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-11"/></svg> Điền mẫu vào ô nhập</button>
+                  <button type="button" id="btn-copy-gemini-prompt" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-24"/></svg> Sao chép Prompt gợi ý Gemini</button>
                   <a href="https://gemini.google.com" target="_blank" rel="noopener noreferrer" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg> Mở Gemini</a>
                 </div>
                 <pre id="ingest-template-preview" class="ingest-sample-pre"></pre>
@@ -851,7 +907,7 @@
               <!-- Khu vực tải trực tiếp file Word (.docx) hoặc .json (không gửi PDF lên máy chủ) -->
               <div class="ingest-upload-strip">
                 <label class="btn btn--primary btn--sm" style="cursor:pointer">
-                  <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg> Tải file Word (.docx) — Tự rút công thức &amp; ảnh
+                  <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-22"/></svg> Tải file Word (.docx) — Tự rút công thức &amp; ảnh
                   <input id="custom-exam-docx-file" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
                 </label>
                 <label class="btn btn--ghost btn--sm" style="cursor:pointer">
@@ -866,8 +922,8 @@
               </div>
 
               <div class="blueprint-toolbar">
-                <button type="button" id="btn-parse-word-offline" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg> Bóc Tách Nhanh</button>
-                <button type="button" id="btn-parse-word-gemini" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg> Bóc Tách Bằng AI</button>
+                <button type="button" id="btn-parse-word-offline" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-11"/></svg> Bóc Tách Nhanh</button>
+                <button type="button" id="btn-parse-word-gemini" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-24"/></svg> Bóc Tách Bằng AI</button>
               </div>
 
               <div id="custom-exam-parsed-preview" class="blueprint-draft-box" hidden></div>
@@ -875,14 +931,14 @@
               <div class="form__group" style="gap:4px">
                 <label class="checkbox small">
                   <input type="checkbox" id="custom-exam-allow-harvest" checked />
-                  <span><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/></svg> Cho phép đóng góp câu hỏi từ đề này vào ngân hàng chung</span>
+                  <span><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-25"/></svg> Cho phép đóng góp câu hỏi từ đề này vào ngân hàng chung</span>
                 </label>
                 <p class="form__hint" style="text-align:left;margin-left:26px">
-                  <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg> Nếu bạn cho phép đóng góp, hệ thống sẽ tự động phân loại câu hỏi và đánh giá năng lực học sinh chính xác, chuyên sâu hơn. (Nếu không chọn, đề chỉ hiển thị thống kê điểm số cơ bản.)
+                  <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-23"/></svg> Nếu bạn cho phép đóng góp, hệ thống sẽ tự động phân loại câu hỏi và đánh giá năng lực học sinh chính xác, chuyên sâu hơn. (Nếu không chọn, đề chỉ hiển thị thống kê điểm số cơ bản.)
                 </p>
               </div>
 
-              <button type="button" id="btn-save-publish-custom-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Lưu Đề &amp; Phát Hành Mã Đề 6 Số</button>
+              <button type="button" id="btn-save-publish-custom-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-26"/></svg> Lưu Đề &amp; Phát Hành Mã Đề 6 Số</button>
             </div>
           </section>
         </div>
@@ -891,8 +947,8 @@
         <div class="teacher-tab-pane" data-teacher-pane="analytics" hidden>
           <section class="panel">
             <div class="panel__head">
-              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg><span>Thống Kê Kết Quả &amp; Phân Tích Lớp Học</span></h2>
-              <button type="button" id="btn-export-khkt-csv" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Tải CSV</button>
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg><span>Thống Kê Kết Quả &amp; Phân Tích Lớp Học</span></h2>
+              <button type="button" id="btn-export-khkt-csv" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Tải CSV</button>
             </div>
 
             <!-- Thanh chọn đề & lọc trực tiếp ngay trên web -->
@@ -919,11 +975,11 @@
 
           <section class="panel">
             <div class="panel__head">
-              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><span>Duyệt Câu Hỏi &amp; Xử Lý Báo Lỗi</span></h2>
-              <button type="button" id="btn-export-overlay-json" class="btn btn--ghost btn--sm" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Xuất gói cập nhật</button>
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg><span>Duyệt Câu Hỏi &amp; Xử Lý Báo Lỗi</span></h2>
+              <button type="button" id="btn-export-overlay-json" class="btn btn--ghost btn--sm" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Xuất gói cập nhật</button>
             </div>
 
-            <h3 class="small" style="margin:6px 0;color:var(--c-text-muted)"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/></svg> Câu hỏi ứng viên đóng góp:</h3>
+            <h3 class="small" style="margin:6px 0;color:var(--c-text-muted)"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-25"/></svg> Câu hỏi ứng viên đóng góp:</h3>
             <div id="teacher-candidates-list" class="blueprint-draft-box" style="max-height:220px"></div>
 
             <h3 class="small" style="margin:12px 0 6px;color:var(--c-text-muted)"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg> Báo lỗi câu hỏi:</h3>
@@ -935,7 +991,7 @@
         <div class="teacher-tab-pane" data-teacher-pane="admin-teachers" hidden>
           <section class="panel">
             <div class="panel__head">
-              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><span>Phê Duyệt Quyền Giáo Viên (Admin)</span></h2>
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg><span>Phê Duyệt Quyền Giáo Viên (Admin)</span></h2>
               <button type="button" id="btn-refresh-teacher-requests" class="btn btn--ghost btn--sm">↻ Làm mới</button>
             </div>
             <p class="small muted" style="margin:0 0 12px">Chỉ tài khoản Admin mới có quyền chấp nhận, từ chối hoặc thu hồi quyền Giáo viên. Mọi tài khoản mới mặc định là Học sinh.</p>
@@ -955,7 +1011,7 @@
     <form id="qeditor-form" class="modal__content modal__content--wide" method="dialog">
       <header class="modal__header">
         <h2 id="qeditor-title">Chỉnh sửa câu hỏi</h2>
-        <button type="button" class="icon-btn" data-action="close-qeditor" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button type="button" class="icon-btn" data-action="close-qeditor" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
       </header>
       <div class="modal__body qeditor-body">
         <div class="lms-inline-form">
@@ -1000,7 +1056,7 @@
               <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 5h6"/><path d="M19 2v6"/><path d="M21 11.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7.5"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/><circle cx="9" cy="9" r="2"/></svg> Thêm ảnh câu hỏi
               <input id="qe-question-img-input" type="file" accept="image/*" hidden />
             </label>
-            <button type="button" id="qe-question-img-clear" class="btn btn--ghost btn--sm" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg> Xóa ảnh</button>
+            <button type="button" id="qe-question-img-clear" class="btn btn--ghost btn--sm" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg> Xóa ảnh</button>
           </div>
           <img id="qe-question-img-preview" class="qe-img-preview" alt="Xem trước ảnh câu hỏi" hidden />
         </div>
@@ -1028,13 +1084,13 @@
 
         <!-- Khung Xem trước công thức KaTeX sống -->
         <div class="qe-live-preview">
-          <small class="muted"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg> Xem trước hiển thị (KaTeX):</small>
+          <small class="muted"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-2"/></svg> Xem trước hiển thị (KaTeX):</small>
           <div id="qe-math-preview" class="math-content"></div>
         </div>
       </div>
       <footer class="modal__footer">
         <button type="button" class="btn btn--ghost btn--sm" data-action="close-qeditor">Hủy</button>
-        <button type="submit" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg> Lưu câu hỏi</button>
+        <button type="submit" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-26"/></svg> Lưu câu hỏi</button>
       </footer>
     </form>
   </dialog>
@@ -1049,7 +1105,7 @@
           <h2 id="student-detail-title">Chi tiết bài làm</h2>
           <p id="student-detail-sub" class="muted xsmall"></p>
         </div>
-        <button type="button" class="icon-btn" data-action="close-student-detail" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button type="button" class="icon-btn" data-action="close-student-detail" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
       </header>
       <div id="student-detail-body" class="modal__body"></div>
       <footer class="modal__footer">
@@ -1065,7 +1121,7 @@
     <form id="rename-form" class="modal__content" method="dialog">
       <header class="modal__header">
         <h2 id="rename-modal-title">Đặt tên hiển thị</h2>
-        <button type="button" class="icon-btn" data-action="close-rename" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button type="button" class="icon-btn" data-action="close-rename" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
       </header>
       <div class="modal__body">
         <div class="form__group">
@@ -1091,7 +1147,7 @@
           <h2 id="guide-modal-title">Hướng dẫn sử dụng</h2>
           <p id="guide-modal-subtitle" class="muted xsmall" style="margin-top:2px"></p>
         </div>
-        <button type="button" class="icon-btn" data-action="close-guide" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button type="button" class="icon-btn" data-action="close-guide" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
       </header>
       <div id="guide-modal-body" class="modal__body guide-sections"></div>
       <footer class="modal__footer">
@@ -1107,7 +1163,7 @@
     <form id="settings-form" class="modal__content" method="dialog">
       <header class="modal__header">
         <h2 id="settings-title">Cài đặt làm bài</h2>
-        <button type="button" class="icon-btn" data-action="close-settings" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+        <button type="button" class="icon-btn" data-action="close-settings" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
       </header>
 
       <div class="modal__body">
@@ -1242,8 +1298,8 @@
       <!-- Lời giải dạng Accordion -->
       <div class="accordion" hidden>
         <button type="button" class="accordion__trigger" aria-expanded="false">
-          <span class="accordion__title"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg> Xem lời giải</span>
-          <span class="accordion__chevron" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+          <span class="accordion__title"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-23"/></svg> Xem lời giải</span>
+          <span class="accordion__chevron" aria-hidden="true"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-14"/></svg></span>
         </button>
         <div class="accordion__panel" role="region">
           <div class="accordion__inner">
@@ -1253,7 +1309,7 @@
                 <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg> Xem &amp; tương tác trên GeoGebra
               </a>
               <a class="btn btn--ghost btn--sm geogebra-download" href="#" download>
-                <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Tải .ggb
+                <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Tải .ggb
               </a>
             </div>
           </div>

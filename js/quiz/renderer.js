@@ -5,6 +5,7 @@
    ========================================================================== */
 
 import { gradeQuestion, isAnswered } from './grader.js';
+import { scheduleMathRender } from '../core/dom.js';
 
 const TYPE_BADGES = {
   mcq: 'Phần 1 · Trắc nghiệm',
@@ -264,7 +265,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
     locked,
   });
 
-  renderMath(card);
+  scheduleMathRender(card, { immediate: displayIndex < 4 });
   return card;
 }
 

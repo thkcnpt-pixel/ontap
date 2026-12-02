@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v4.8.0';
+const CACHE_VERSION = 'thkc-quiz-v4.9.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -24,8 +24,6 @@ const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const PRECACHE_ASSETS = [
   './',
   './index.html',
-  './geogebra.html',
-  './teacher_studio.html',
   './manifest.json',
 
   // CSS
@@ -39,6 +37,9 @@ const PRECACHE_ASSETS = [
   './js/core/firebase.js',
   './js/core/router.js',
   './js/core/state.js',
+  './js/core/ai-config.js',
+  './js/core/storage.js',
+  './js/core/dom.js',
 
   // JS Services
   './js/services/auth.service.js',
@@ -48,10 +49,7 @@ const PRECACHE_ASSETS = [
   './js/services/offline.service.js',
   './js/services/data.service.js',
   './js/services/ai-diagnostic.service.js',
-  './js/services/knowledge-graph.service.js',
   './js/services/classroom.service.js',
-  './js/services/exam-ingest.service.js',
-  './js/services/question-harvester.service.js',
 
   // JS Quiz
   './js/quiz/shuffle.js',
