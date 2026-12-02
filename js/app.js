@@ -31,7 +31,7 @@ import {
   currentScreen,
 } from './core/router.js';
 
-import { login, logout, watchAuth } from './services/auth.service.js';
+import { login, loginWithGoogle, completeRedirectLogin, logout, watchAuth } from './services/auth.service.js';
 import { logLogin } from './services/audit.service.js';
 import { loadUserProfile, touchLastLogin, saveDisplayName } from './services/profile.service.js';
 import {
@@ -195,7 +195,11 @@ async function handleAuthStateChange(fbUser) {
     return;
   }
 
-  const user = { uid: fbUser.uid, email: fbUser.email || '' };
+  const user = {
+    uid: fbUser.uid,
+    email: fbUser.email || '',
+    displayName: fbUser.displayName || '',
+  };
   setState('user', user);
 
   const emailEl = document.getElementById('user-email');
@@ -269,7 +273,15 @@ function bindAuthEvents() {
   const togglePassBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-toggle-password'));
   const errorEl = /** @type {HTMLElement} */ (document.getElementById('login-error'));
   const loginBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-login'));
+  const googleBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-login-google'));
   const logoutBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-logout'));
+
+  // Kiểm tra trường hợp vừa quay lại từ luồng Google Redirect (trên điện thoại/PWA chặn popup)
+  completeRedirectLogin().then((redirectUser) => {
+    if (redirectUser) {
+      explicitLoginPending = true;
+    }
+  });
 
   // Ẩn/hiện mật khẩu
   togglePassBtn?.addEventListener('click', () => {
@@ -279,7 +291,28 @@ function bindAuthEvents() {
     togglePassBtn.setAttribute('aria-label', isPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
   });
 
-  // Submit form Đăng nhập
+  // Đăng nhập bằng tài khoản Google
+  googleBtn?.addEventListener('click', async () => {
+    if (errorEl) errorEl.hidden = true;
+    googleBtn.disabled = true;
+    googleBtn.classList.add('is-loading');
+    explicitLoginPending = true;
+
+    try {
+      await loginWithGoogle();
+    } catch (err) {
+      explicitLoginPending = false;
+      if (errorEl) {
+        errorEl.textContent = err.message || 'Đăng nhập Google thất bại.';
+        errorEl.hidden = false;
+      }
+    } finally {
+      googleBtn.disabled = false;
+      googleBtn.classList.remove('is-loading');
+    }
+  });
+
+  // Đăng nhập bằng Email / Mật khẩu do Admin cấp
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (errorEl) errorEl.hidden = true;

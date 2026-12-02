@@ -11,6 +11,10 @@ import {
   setPersistence,
   browserLocalPersistence,
   signInWithEmailAndPassword,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js';
@@ -93,6 +97,10 @@ export const authReady = setPersistence(auth, browserLocalPersistence).catch((er
 export {
   // Auth
   signInWithEmailAndPassword,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged,
   // Firestore

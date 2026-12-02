@@ -2662,6 +2662,68 @@ body.has-ggb-modal {
   letter-spacing: -0.02em;
 }
 
+.btn--google {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  min-height: 48px;
+  padding: 0.75rem 1.25rem;
+  background: #ffffff;
+  color: #1f2937;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  border-radius: var(--radius-md);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-md);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+  transition: transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), background var(--dur-fast);
+}
+
+.btn--google:hover:not(:disabled) {
+  background: #f8fafc;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+
+.btn--google:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.btn--google:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.btn--google .btn-google__icon {
+  flex-shrink: 0;
+}
+
+.btn--google.is-loading .btn-google__icon {
+  display: none;
+}
+
+.btn--google .btn__spinner {
+  border-color: rgba(31, 41, 55, 0.25);
+  border-top-color: #1f2937;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: var(--sp-3) 0 var(--sp-2);
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--c-border);
+}
+
 /* ---------- Thanh tiến trình làm bài sinh động ---------- */
 .progress {
   height: 5px;

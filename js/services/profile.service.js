@@ -106,7 +106,7 @@ export async function loadUserProfile(user) {
   patchState('user', {
     role: initialRole,
     viewRole: initialRole === 'admin' || initialRole === 'teacher' ? 'teacher' : 'student',
-    displayName: cachedName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
+    displayName: cachedName || String(user.displayName || '').trim() || (user.email ? user.email.split('@')[0] : 'Học sinh'),
   });
 
   if (!isOnline()) {
@@ -136,7 +136,7 @@ export async function loadUserProfile(user) {
       }
 
       const role = resolveUserRole(user.email, data.role);
-      const displayName = String(data.displayName || cachedName || (user.email ? user.email.split('@')[0] : 'Học sinh')).trim();
+      const displayName = String(data.displayName || cachedName || user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh')).trim();
       const savedViewRole = data.viewRole === 'teacher' || data.viewRole === 'student'
         ? data.viewRole
         : (role === 'admin' || role === 'teacher' ? 'teacher' : 'student');
@@ -155,7 +155,7 @@ export async function loadUserProfile(user) {
     } else {
       // Lần đầu đăng nhập: khởi tạo document hồ sơ
       const defaultRole = resolveUserRole(user.email, null);
-      const defaultName = user.email ? user.email.split('@')[0] : 'Học sinh';
+      const defaultName = String(user.displayName || '').trim() || (user.email ? user.email.split('@')[0] : 'Học sinh');
       await withTimeout(
         setDoc(
           userDoc(uid),

@@ -83,7 +83,7 @@
   <div id="app" class="app">
 
     <!-- =========================================================
-         SCREEN 1: ĐĂNG NHẬP (không có Đăng ký - tài khoản do Admin cấp)
+         SCREEN 1: ĐĂNG NHẬP BẰNG TÀI KHOẢN GOOGLE
          ========================================================= -->
     <section id="screen-login" class="screen screen--center" data-screen="login" hidden>
       <button type="button" class="theme-toggle-btn login-theme-float" data-action="toggle-theme"
@@ -92,7 +92,22 @@
         <div class="auth-card__brand">
           <img src="icons/icon-192.png" alt="" width="64" height="64" class="auth-card__logo" />
           <h1 class="auth-card__title">Ôn Tập Trắc Nghiệm</h1>
-          <p class="auth-card__subtitle">Đăng nhập bằng tài khoản được cấp</p>
+          <p class="auth-card__subtitle">Đăng nhập nhanh bằng tài khoản Google của bạn</p>
+        </div>
+
+        <div class="form">
+          <button type="button" id="btn-login-google" class="btn btn--google btn--block">
+            <svg class="btn-google__icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.88c2.27-2.09 3.54-5.17 3.54-8.87z"/>
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.86l-3.88-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.27v3.09A12 12 0 0 0 12 24z"/>
+              <path fill="#FBBC05" d="M5.28 14.33A7.2 7.2 0 0 1 4.9 12c0-.81.14-1.6.38-2.33V6.58H1.27A12 12 0 0 0 0 12c0 1.94.46 3.77 1.27 5.42l4.01-3.09z"/>
+              <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.27 6.58l4.01 3.09c.95-2.85 3.6-4.92 6.72-4.92z"/>
+            </svg>
+            <span class="btn__text">Đăng nhập bằng Google</span>
+            <span class="btn__spinner" aria-hidden="true"></span>
+          </button>
+
+          <div class="auth-divider" role="separator"><span>hoặc tài khoản được cấp</span></div>
         </div>
 
         <form id="login-form" class="form" novalidate autocomplete="on">
@@ -119,7 +134,7 @@
             <span class="btn__spinner" aria-hidden="true"></span>
           </button>
 
-          <p class="form__hint">Chưa có tài khoản? Vui lòng liên hệ quản trị viên để được cấp.</p>
+          <p class="form__hint">Dùng Gmail đăng nhập ngay, hoặc nhập tài khoản được quản trị viên cấp.</p>
         </form>
       </div>
 

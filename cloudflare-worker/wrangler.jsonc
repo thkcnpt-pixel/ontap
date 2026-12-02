@@ -10,10 +10,12 @@
     "traces": {
       "enabled": true
     }
-  }
-  // Gắn secret GEMINI_API_KEY bằng lệnh: npx wrangler secret put GEMINI_API_KEY
-  // Nếu bật cache KV chung cho giải thích câu sai, bỏ comment và điền ID thật:
-  // "kv_namespaces": [
-  //   { "binding": "AI_CACHE_KV", "id": "<YOUR_KV_NAMESPACE_ID>" }
-  // ]
+  },
+  "kv_namespaces": [
+    {
+      "binding": "AI_CACHE_KV",
+      "id": "e3a00a37b0c147d9942b779766b15184"
+    }
+  ]
+  // Secret GEMINI_API_KEY đã được cấu hình trên Worker thkc-gemini-proxy
 }
