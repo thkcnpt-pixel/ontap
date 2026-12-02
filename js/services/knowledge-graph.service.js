@@ -1064,6 +1064,8 @@ export function buildEvaluatedKnowledgeTree(aiModel) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
 /**
  * Gọi Gemini (qua Cloudflare Worker Proxy hoặc 1 Direct Key duy nhất) kèm Simple Retry khi gặp 429.
  * @param {'explain-question'|'analyze-progress'} action
@@ -1078,11 +1080,11 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
 
   const endpoint = proxyUrl
     ? proxyUrl
-    : `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    : `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const bodyStr = JSON.stringify(
     proxyUrl
-      ? { action, cacheKey, model: 'gemini-3.8-flash', payload: geminiPayload }
+      ? { action, cacheKey, model: DEFAULT_GEMINI_MODEL, payload: geminiPayload }
       : geminiPayload
   );
 

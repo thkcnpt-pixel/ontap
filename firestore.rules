@@ -1,19 +1,71 @@
 rules_version = '2';
 
 // ============================================================================
-// Firestore Security Rules — Web App Ôn Tập Trắc Nghiệm Đa Môn
+// Firestore Security Rules — Web App Ôn Tập Trắc Nghiệm Đa Môn (thkc-project)
 // Dev by Thkc
 //
 // Hướng dẫn sử dụng:
 // Sao chép toàn bộ nội dung file này vào Firebase Console -> Firestore Database
-// -> tab "Rules" -> bấm "Publish".
+// -> tab "Rules" -> bấm "Publish" (hoặc chạy `firebase deploy --only firestore:rules`).
+// ============================================================================
+//
+// ============================================================================
+// Assumed Data Model (Cấu trúc dữ liệu giả định)
+// ============================================================================
+// 1. users/{userId}
+//    - email: string|null (<= 200)
+//    - role: 'student' | 'teacher' | 'admin' (non-admin không thể tự đặt 'admin')
+//    - viewRole: 'student' | 'teacher'
+//    - displayName: string (<= 100)
+//    - settings: map (<= 40 keys), settingsUpdatedAt: timestamp
+//    - progressSummary: map (<= 500 keys), progressUpdatedAt: timestamp
+//    - aiModel: map (<= 50 keys), aiUpdatedAt: timestamp
+//    - createdAt (immutable), updatedAt, lastLoginAt: timestamp
+//
+// 2. users/{userId}/history/{historyId}
+//    - subjectId, subjectName, topicId, levelId, assignmentId
+//    - score (0..10), correct, wrong, unanswered, total, durationSec
+//    - wrongIds: list (<= 300), isRetry: bool
+//    - createdAt: timestamp, syncedAt: timestamp
+//
+// 3. login_logs/{logId}
+//    - uid (== request.auth.uid), email, timestamp, clientTime, userAgent, ip
+//    - Chỉ tạo mới, cấm cập nhật và xóa (append-only audit log)
+//
+// 4. classes/{classId}
+//    - id, code, name, subjectId, grade, teacherId (immutable trừ Admin)
+//    - teacherEmail, teacherName, requireApproval: bool
+//    - approvedStudentIds: list (<= 500), pendingStudentIds: list (<= 500)
+//    - membersMap: map (<= 500), createdAt, updatedAt
+//
+// 5. assignments/{examId} & submissions/{studentUid}
+//    - Assignment: id, code, title, subjectId, topicId, levelId, blueprintRows,
+//      classId, teacherId (immutable trừ Admin), teacherName, durationMin,
+//      questionKeys, questionCount, requireApproval, status, isCustomTeacherExam,
+//      customExamRef, allowSelectiveHarvest, analyticsTier, createdAt, updatedAt
+//    - Submission: id, assignmentId, studentUid (== studentUid, immutable),
+//      studentEmail, studentName, score, earnedPoints, total, correct, wrong,
+//      unanswered, durationSec, tabSwitches, wrongIds, timePerQuestion,
+//      aiHeadline, aiArchetypes, predictedScore10, approvalStatus, submittedAt, syncedAt
+//
+// 6. system_meta/{docId} & question_packs_overlay/{packId}
+//    - Delta-Sync manifest & lớp phủ ngân hàng câu hỏi (chỉ Giáo viên/Admin ghi)
+//
+// 7. teacher_exams/{examId}
+//    - Đề riêng giáo viên nguyên khối 1 document (teacherId immutable trừ Admin)
+//
+// 8. candidate_questions/{qId}
+//    - Kho câu hỏi ứng viên chờ kiểm định (contributorUid immutable trừ Admin)
+//
+// 9. question_reports/{reportId}
+//    - Báo lỗi câu hỏi & hiệu chỉnh nhãn (reporterUid immutable trừ Admin)
 // ============================================================================
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
     // ------------------------------------------------------------------------
-    // Hàm phụ trợ dùng chung
+    // Hàm phụ trợ xác thực, phân quyền & kiểm tra dữ liệu dùng chung
     // ------------------------------------------------------------------------
 
     // Người dùng đã đăng nhập qua Firebase Authentication
@@ -21,72 +73,445 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Kiểm tra người dùng hiện tại có phải chủ sở hữu của tài liệu {userId}
+    // Kiểm tra người dùng hiện tại có phải chủ sở hữu tài liệu {userId}
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
 
-    // Kiểm tra tài khoản Admin duy nhất (thkcnpt@gmail.com)
+    // Kiểm tra tài khoản Admin duy nhất (bắt buộc email đã xác minh)
     function isAdmin() {
       return isSignedIn()
         && request.auth.token.email != null
+        && request.auth.token.email_verified == true
         && request.auth.token.email == 'thkcnpt@gmail.com';
+    }
+
+    // Kiểm tra vai trò Giáo viên hoặc Admin dựa trên hồ sơ `users/{uid}`
+    function isTeacher() {
+      return isSignedIn() && (
+        isAdmin() ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['teacher', 'admin'])
+      );
+    }
+
+    // Kiểm tra danh sách trường cho phép (chống schema pollution)
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Kiểm tra sự tồn tại của các trường bắt buộc
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Kiểm tra danh sách (list) và giới hạn số phần tử (chống DoS)
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // Kiểm tra chuỗi tùy chọn kèm giới hạn độ dài
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Kiểm tra chuỗi có thể null kèm giới hạn độ dài
+    function isValidNullableString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // ------------------------------------------------------------------------
+    // Bộ hàm kiểm định cấu trúc dữ liệu (Domain Validators — dùng cho cả create & update)
+    // ------------------------------------------------------------------------
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields([
+          'email', 'role', 'viewRole', 'displayName',
+          'settings', 'settingsUpdatedAt',
+          'progressSummary', 'progressUpdatedAt',
+          'aiModel', 'aiUpdatedAt',
+          'createdAt', 'updatedAt', 'lastLoginAt'
+        ])
+        && isValidNullableString(data, 'email', 200)
+        && (!('role' in data) || data.role in ['student', 'teacher', 'admin'])
+        && (!('viewRole' in data) || data.viewRole in ['student', 'teacher'])
+        && isValidOptionalString(data, 'displayName', 100)
+        && (!('settings' in data) || (data.settings is map && data.settings.size() <= 40))
+        && (!('progressSummary' in data) || (data.progressSummary is map && data.progressSummary.size() <= 500))
+        && (!('aiModel' in data) || (data.aiModel is map && data.aiModel.size() <= 50));
+    }
+
+    function isValidHistory(data) {
+      return hasOnlyAllowedFields([
+          'subjectId', 'subjectName', 'topicId', 'levelId', 'assignmentId',
+          'score', 'correct', 'wrong', 'unanswered', 'total',
+          'durationSec', 'wrongIds', 'isRetry', 'createdAt', 'syncedAt'
+        ])
+        && hasRequiredFields(['subjectId', 'score', 'correct', 'wrong', 'unanswered', 'total', 'durationSec', 'createdAt'])
+        && data.subjectId is string && data.subjectId.size() <= 50
+        && isValidOptionalString(data, 'subjectName', 100)
+        && isValidNullableString(data, 'topicId', 60)
+        && isValidNullableString(data, 'levelId', 30)
+        && isValidNullableString(data, 'assignmentId', 100)
+        && data.score is number && data.score >= 0 && data.score <= 10
+        && data.correct is number && data.correct >= 0 && data.correct <= 500
+        && data.wrong is number && data.wrong >= 0 && data.wrong <= 500
+        && data.unanswered is number && data.unanswered >= 0 && data.unanswered <= 500
+        && data.total is number && data.total >= 0 && data.total <= 500
+        && data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400
+        && (!('wrongIds' in data) || isValidList(data.wrongIds, 300))
+        && (!('isRetry' in data) || data.isRetry is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLoginLog(data) {
+      return hasOnlyAllowedFields(['timestamp', 'clientTime', 'userAgent', 'ip', 'uid', 'email'])
+        && hasRequiredFields(['timestamp', 'userAgent', 'ip', 'uid'])
+        && data.uid == request.auth.uid
+        && data.timestamp is timestamp
+        && data.userAgent is string && data.userAgent.size() <= 500
+        && data.ip is string && data.ip.size() <= 100
+        && isValidOptionalString(data, 'clientTime', 60)
+        && isValidNullableString(data, 'email', 200);
+    }
+
+    function isValidClass(data) {
+      return hasOnlyAllowedFields([
+          'id', 'code', 'name', 'subjectId', 'grade',
+          'teacherId', 'teacherEmail', 'teacherName',
+          'requireApproval', 'approvedStudentIds', 'pendingStudentIds',
+          'membersMap', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(['code', 'name', 'subjectId', 'teacherId'])
+        && isValidOptionalString(data, 'id', 100)
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 16
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 120
+        && data.subjectId is string && data.subjectId.size() <= 50
+        && isValidOptionalString(data, 'grade', 20)
+        && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
+        && isValidOptionalString(data, 'teacherEmail', 200)
+        && isValidOptionalString(data, 'teacherName', 100)
+        && (!('requireApproval' in data) || data.requireApproval is bool)
+        && (!('approvedStudentIds' in data) || isValidList(data.approvedStudentIds, 500))
+        && (!('pendingStudentIds' in data) || isValidList(data.pendingStudentIds, 500))
+        && (!('membersMap' in data) || (data.membersMap is map && data.membersMap.size() <= 500))
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+    }
+
+    // Kiểm tra 1 bản ghi thành viên học sinh trong `membersMap[uid]`
+    function isValidMemberEntry(entry, expectedUid) {
+      return entry is map
+        && entry.keys().hasOnly(['uid', 'email', 'name', 'studentClass', 'studentCode', 'status', 'joinedAt', 'approvedAt'])
+        && entry.uid == expectedUid
+        && entry.name is string && entry.name.size() > 0 && entry.name.size() <= 100
+        && isValidOptionalString(entry, 'email', 200)
+        && isValidOptionalString(entry, 'studentClass', 50)
+        && isValidOptionalString(entry, 'studentCode', 50)
+        && entry.status in ['pending', 'approved'];
+    }
+
+    // Kiểm tra mảng ID học sinh chỉ giữ nguyên phần tử cũ và tối đa thêm đúng UID của chính mình
+    function isOnlySelfAppended(oldList, newList, selfUid) {
+      return newList is list
+        && newList.size() <= 500
+        && newList.hasAll(oldList)
+        && (
+          newList.size() == oldList.size() ||
+          (newList.size() == oldList.size() + 1 && selfUid in newList)
+        );
+    }
+
+    // Kiểm tra luồng học sinh gửi yêu cầu xin vào lớp (`requestJoinClassByCode`)
+    function isValidStudentJoinClass() {
+      let uid = request.auth.uid;
+      let changedKeys = request.resource.data.diff(resource.data).affectedKeys();
+      let oldMembers = ('membersMap' in resource.data && resource.data.membersMap is map)
+        ? resource.data.membersMap : {};
+      let newMembers = request.resource.data.membersMap;
+      let oldApproved = ('approvedStudentIds' in resource.data && resource.data.approvedStudentIds is list)
+        ? resource.data.approvedStudentIds : [];
+      let oldPending = ('pendingStudentIds' in resource.data && resource.data.pendingStudentIds is list)
+        ? resource.data.pendingStudentIds : [];
+
+      return newMembers is map
+        && uid in newMembers
+        && newMembers.diff(oldMembers).affectedKeys().hasOnly([uid])
+        && isValidMemberEntry(newMembers[uid], uid)
+        && (
+          // Trường hợp 1: Lớp KHÔNG yêu cầu duyệt -> chỉ được cập nhật membersMap, approvedStudentIds, updatedAt
+          (
+            resource.data.requireApproval == false
+            && changedKeys.hasOnly(['membersMap', 'approvedStudentIds', 'updatedAt'])
+            && newMembers[uid].status == 'approved'
+            && isOnlySelfAppended(oldApproved, request.resource.data.approvedStudentIds, uid)
+          )
+          ||
+          // Trường hợp 2: Lớp CÓ yêu cầu duyệt -> bắt buộc status == 'pending', chỉ được cập nhật pendingStudentIds
+          (
+            resource.data.requireApproval != false
+            && changedKeys.hasOnly(['membersMap', 'pendingStudentIds', 'updatedAt'])
+            && newMembers[uid].status == 'pending'
+            && isOnlySelfAppended(oldPending, request.resource.data.pendingStudentIds, uid)
+          )
+        );
+    }
+
+    function isValidAssignment(data) {
+      return hasOnlyAllowedFields([
+          'id', 'code', 'title', 'subjectId', 'topicId', 'levelId',
+          'blueprintRows', 'classId', 'teacherId', 'teacherName',
+          'durationMin', 'questionKeys', 'questionCount',
+          'requireApproval', 'status',
+          'isCustomTeacherExam', 'customExamRef', 'allowSelectiveHarvest', 'analyticsTier',
+          'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(['code', 'title', 'subjectId', 'teacherId'])
+        && isValidOptionalString(data, 'id', 100)
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 16
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.subjectId is string && data.subjectId.size() <= 50
+        && isValidNullableString(data, 'topicId', 60)
+        && isValidNullableString(data, 'levelId', 30)
+        && (!('blueprintRows' in data) || data.blueprintRows == null || isValidList(data.blueprintRows, 50))
+        && isValidNullableString(data, 'classId', 100)
+        && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
+        && isValidOptionalString(data, 'teacherName', 100)
+        && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 300))
+        && (!('questionKeys' in data) || isValidList(data.questionKeys, 300))
+        && (!('questionCount' in data) || (data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 300))
+        && (!('requireApproval' in data) || data.requireApproval is bool)
+        && (!('status' in data) || data.status in ['open', 'closed'])
+        && (!('isCustomTeacherExam' in data) || data.isCustomTeacherExam is bool)
+        && isValidNullableString(data, 'customExamRef', 100)
+        && (!('allowSelectiveHarvest' in data) || data.allowSelectiveHarvest is bool)
+        && isValidOptionalString(data, 'analyticsTier', 30)
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+    }
+
+    function isValidSubmission(data, studentUid) {
+      return hasOnlyAllowedFields([
+          'id', 'assignmentId', 'studentUid', 'studentEmail', 'studentName',
+          'score', 'earnedPoints', 'total', 'correct', 'wrong', 'unanswered',
+          'durationSec', 'tabSwitches', 'wrongIds', 'timePerQuestion',
+          'aiHeadline', 'aiArchetypes', 'predictedScore10',
+          'approvalStatus', 'submittedAt', 'syncedAt'
+        ])
+        && hasRequiredFields(['studentUid', 'score'])
+        && data.studentUid == studentUid
+        && (!('id' in data) || data.id == studentUid)
+        && isValidOptionalString(data, 'assignmentId', 100)
+        && isValidOptionalString(data, 'studentEmail', 200)
+        && isValidOptionalString(data, 'studentName', 100)
+        && data.score is number && data.score >= 0 && data.score <= 10
+        && (!('earnedPoints' in data) || (data.earnedPoints is number && data.earnedPoints >= 0 && data.earnedPoints <= 500))
+        && (!('total' in data) || (data.total is number && data.total >= 0 && data.total <= 500))
+        && (!('correct' in data) || (data.correct is number && data.correct >= 0 && data.correct <= 500))
+        && (!('wrong' in data) || (data.wrong is number && data.wrong >= 0 && data.wrong <= 500))
+        && (!('unanswered' in data) || (data.unanswered is number && data.unanswered >= 0 && data.unanswered <= 500))
+        && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
+        && (!('tabSwitches' in data) || (data.tabSwitches is number && data.tabSwitches >= 0 && data.tabSwitches <= 10000))
+        && (!('wrongIds' in data) || isValidList(data.wrongIds, 300))
+        && (!('timePerQuestion' in data) || (data.timePerQuestion is map && data.timePerQuestion.size() <= 300))
+        && isValidOptionalString(data, 'aiHeadline', 500)
+        && (!('aiArchetypes' in data) || isValidList(data.aiArchetypes, 20))
+        && (!('predictedScore10' in data) || (data.predictedScore10 is number && data.predictedScore10 >= 0 && data.predictedScore10 <= 10))
+        && (!('approvalStatus' in data) || data.approvalStatus in ['approved', 'rejected', 'flagged', 'pending'])
+        && (!('submittedAt' in data) || data.submittedAt is number || data.submittedAt is timestamp);
+    }
+
+    function isValidSystemMeta(data) {
+      return hasOnlyAllowedFields(['packs', 'updatedAt', 'serverUpdatedAt'])
+        && hasRequiredFields(['packs'])
+        && data.packs is map && data.packs.size() <= 500
+        && (!('updatedAt' in data) || data.updatedAt is number || data.updatedAt is timestamp);
+    }
+
+    function isValidPackOverlay(data, packId) {
+      return hasOnlyAllowedFields(['packId', 'v', 'questions', 'updatedAt', 'serverUpdatedAt'])
+        && hasRequiredFields(['packId', 'v', 'questions'])
+        && data.packId == packId && data.packId is string && data.packId.size() <= 80
+        && data.v is string && data.v.size() <= 80
+        && isValidList(data.questions, 500)
+        && (!('updatedAt' in data) || data.updatedAt is number || data.updatedAt is timestamp);
+    }
+
+    function isValidTeacherExam(data) {
+      return hasOnlyAllowedFields([
+          'id', 'code', 'isCustomTeacherExam', 'title', 'subjectId',
+          'durationMin', 'classId', 'requireApproval', 'allowSelectiveHarvest',
+          'analyticsTier', 'teacherId', 'teacherName',
+          'questionCount', 'questionKeys', 'questions',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(['title', 'subjectId', 'teacherId', 'questions'])
+        && isValidOptionalString(data, 'id', 100)
+        && isValidOptionalString(data, 'code', 16)
+        && (!('isCustomTeacherExam' in data) || data.isCustomTeacherExam is bool)
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.subjectId is string && data.subjectId.size() <= 50
+        && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 300))
+        && isValidNullableString(data, 'classId', 100)
+        && (!('requireApproval' in data) || data.requireApproval is bool)
+        && (!('allowSelectiveHarvest' in data) || data.allowSelectiveHarvest is bool)
+        && isValidOptionalString(data, 'analyticsTier', 30)
+        && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
+        && isValidOptionalString(data, 'teacherName', 100)
+        && (!('questionCount' in data) || (data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 300))
+        && (!('questionKeys' in data) || isValidList(data.questionKeys, 300))
+        && data.questions is list && data.questions.size() > 0 && data.questions.size() <= 300
+        && (!('status' in data) || data.status in ['open', 'closed'])
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+    }
+
+    function isValidCandidateQuestion(data) {
+      return hasOnlyAllowedFields([
+          'id', 'examId', 'examTitle', 'subjectId', 'topicId', 'levelId',
+          'targetPackId', 'simHash', 'maxSimilarity', 'duplicateOfId',
+          'status', 'rejectReason', 'decisionNote', 'metrics',
+          'contributorUid', 'contributorName', 'questionData',
+          'createdAt', 'evaluatedAt', 'updatedAt'
+        ])
+        && hasRequiredFields(['contributorUid', 'status'])
+        && isValidOptionalString(data, 'id', 100)
+        && isValidOptionalString(data, 'examId', 100)
+        && isValidOptionalString(data, 'examTitle', 200)
+        && isValidOptionalString(data, 'subjectId', 50)
+        && isValidOptionalString(data, 'topicId', 60)
+        && isValidOptionalString(data, 'levelId', 30)
+        && isValidOptionalString(data, 'targetPackId', 80)
+        && isValidOptionalString(data, 'simHash', 32)
+        && (!('maxSimilarity' in data) || (data.maxSimilarity is number && data.maxSimilarity >= 0 && data.maxSimilarity <= 1))
+        && isValidNullableString(data, 'duplicateOfId', 100)
+        && data.status in ['candidate', 'promoted', 'review_needed', 'rejected_duplicate', 'rejected_low_rpb', 'rejected_manual']
+        && isValidNullableString(data, 'rejectReason', 500)
+        && isValidNullableString(data, 'decisionNote', 500)
+        && (!('metrics' in data) || (data.metrics is map && data.metrics.size() <= 20))
+        && data.contributorUid is string && data.contributorUid.size() > 0 && data.contributorUid.size() <= 128
+        && isValidOptionalString(data, 'contributorName', 100)
+        && (!('questionData' in data) || (data.questionData is map && data.questionData.size() <= 40))
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp)
+        && (!('evaluatedAt' in data) || data.evaluatedAt is number || data.evaluatedAt is timestamp);
+    }
+
+    function isValidQuestionReport(data) {
+      return hasOnlyAllowedFields([
+          'id', 'questionId', 'subjectId',
+          'currentTopicId', 'currentLevelId', 'suggestedTopicId', 'suggestedLevelId',
+          'issueType', 'note', 'questionSnapshot',
+          'reporterUid', 'reporterEmail', 'status',
+          'createdAt', 'resolvedAt', 'updatedAt'
+        ])
+        && hasRequiredFields(['questionId', 'issueType', 'reporterUid', 'status'])
+        && isValidOptionalString(data, 'id', 100)
+        && data.questionId is string && data.questionId.size() > 0 && data.questionId.size() <= 100
+        && isValidOptionalString(data, 'subjectId', 50)
+        && isValidOptionalString(data, 'currentTopicId', 60)
+        && isValidOptionalString(data, 'currentLevelId', 30)
+        && isValidOptionalString(data, 'suggestedTopicId', 60)
+        && isValidOptionalString(data, 'suggestedLevelId', 30)
+        && data.issueType in ['wrong_topic', 'wrong_level', 'formula_display', 'wrong_answer']
+        && isValidOptionalString(data, 'note', 1000)
+        && (!('questionSnapshot' in data) || (data.questionSnapshot is map && data.questionSnapshot.size() <= 30))
+        && data.reporterUid is string && data.reporterUid.size() > 0 && data.reporterUid.size() <= 128
+        && isValidOptionalString(data, 'reporterEmail', 200)
+        && data.status in ['open', 'resolved', 'dismissed']
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp)
+        && (!('resolvedAt' in data) || data.resolvedAt is number || data.resolvedAt is timestamp);
     }
 
     // ------------------------------------------------------------------------
     // 1. Collection `users/{userId}` và sub-collection `history/{historyId}`
-    //    Học sinh CHỈ được quyền read/write các document mang UID của chính họ.
+    //    - Chỉ chủ sở hữu (hoặc Admin) được đọc/ghi hồ sơ của chính họ (bảo vệ PII).
+    //    - Cấm người dùng thường tự đặt `role == 'admin'`.
     // ------------------------------------------------------------------------
     match /users/{userId} {
-      allow read, write: if isOwner(userId);
+      allow read: if isOwner(userId) || isAdmin();
+
+      allow create: if isOwner(userId)
+        && isValidUser(request.resource.data)
+        && (!('role' in request.resource.data) || request.resource.data.role in ['student', 'teacher'] || isAdmin());
+
+      allow update: if (isOwner(userId) || isAdmin())
+        && isValidUser(request.resource.data)
+        && (!('role' in request.resource.data) || request.resource.data.role in ['student', 'teacher'] || isAdmin())
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+
+      allow delete: if isOwner(userId) || isAdmin();
 
       match /history/{historyId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId) || isAdmin();
+        allow create, update: if isOwner(userId) && isValidHistory(request.resource.data);
       }
     }
 
     // ------------------------------------------------------------------------
     // 2. Collection `login_logs/{logId}` (Audit Log truy cập)
-    //    - READ:   Chỉ cấp quyền đọc duy nhất cho email admin `thkcnpt@gmail.com`.
-    //    - CREATE: Cho phép người dùng vừa đăng nhập ghi đúng bản ghi log của
-    //              chính họ (đủ 3 trường cốt lõi: timestamp, userAgent, ip).
-    //    - UPDATE / DELETE: Cấm tuyệt đối để bảo toàn tính toàn vẹn của nhật ký.
+    //    - READ: Chỉ cấp quyền đọc duy nhất cho Admin đã xác minh email.
+    //    - CREATE: Người dùng vừa đăng nhập chỉ được ghi đúng log của chính họ.
+    //    - UPDATE / DELETE: Cấm tuyệt đối để bảo toàn tính toàn vẹn nhật ký.
     // ------------------------------------------------------------------------
     match /login_logs/{logId} {
       allow read: if isAdmin();
-
-      allow create: if isSignedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasAll(['timestamp', 'userAgent', 'ip'])
-        && request.resource.data.userAgent is string
-        && request.resource.data.ip is string;
-
+      allow create: if isSignedIn() && isValidLoginLog(request.resource.data);
       allow update, delete: if false;
     }
 
     // ------------------------------------------------------------------------
     // 3. Collection `classes/{classId}` (Quản lý lớp học & Kiểm duyệt học sinh)
-    //    - Đọc: Mọi người dùng đã đăng nhập (để tìm lớp bằng Mã Lớp 6 ký tự).
-    //    - Tạo: Người dùng đã đăng nhập (teacherId phải khớp uid).
-    //    - Cập nhật: Giáo viên chủ nhiệm lớp, Admin, hoặc Học sinh gửi yêu cầu xin vào lớp.
+    //    - READ: Người dùng đã đăng nhập (để tra cứu lớp theo Mã Lớp 6 ký tự).
+    //    - CREATE: Giáo viên tạo lớp với `teacherId == request.auth.uid`.
+    //    - UPDATE:
+    //      + Giáo viên chủ nhiệm (giữ nguyên `teacherId`) hoặc Admin.
+    //      + Học sinh xin vào lớp qua `requestJoinClassByCode`: CHỈ được sửa khóa
+    //        `membersMap[uid]` của chính mình và thêm UID vào `pendingStudentIds`
+    //        (hoặc `approvedStudentIds` CHỈ KHI `requireApproval == false`).
+    //    - DELETE: Giáo viên chủ nhiệm lớp hoặc Admin.
     // ------------------------------------------------------------------------
     match /classes/{classId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.teacherId == request.auth.uid;
-      allow update: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidClass(request.resource.data);
+
+      allow update: if isSignedIn()
+        && isValidClass(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            resource.data.teacherId == request.auth.uid
+            && request.resource.data.teacherId == resource.data.teacherId
+          )
+          || isValidStudentJoinClass()
+        );
+
       allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
     }
 
     // ------------------------------------------------------------------------
     // 4. Collection `assignments/{examId}` & sub-collection `submissions/{studentUid}`
-    //    - Đề thi online: Giáo viên tạo đề, học sinh tra cứu bằng Mã Đề 6 số.
-    //    - Bài nộp (`submissions/{studentUid}`): Học sinh chỉ ghi được bài nộp của
-    //      chính mình; Giáo viên ra đề và chính học sinh đó được quyền đọc.
+    //    - Đề thi online: `teacherId` bất biến khi cập nhật (trừ Admin).
+    //    - Bài nộp (`submissions/{studentUid}`): Xác thực chặt `studentUid` thuộc
+    //      đúng học sinh nộp bài; chỉ học sinh đó, giáo viên ra đề hoặc Admin được đọc/ghi.
     // ------------------------------------------------------------------------
     match /assignments/{examId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.teacherId == request.auth.uid;
-      allow update, delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidAssignment(request.resource.data);
+
+      allow update: if isSignedIn()
+        && isValidAssignment(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            resource.data.teacherId == request.auth.uid
+            && request.resource.data.teacherId == resource.data.teacherId
+          )
+        );
+
+      allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
 
       match /submissions/{studentUid} {
         allow read: if isSignedIn() && (
@@ -94,55 +519,121 @@ service cloud.firestore {
           get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
           isAdmin()
         );
-        allow create, update: if isSignedIn() && (
-          request.auth.uid == studentUid ||
-          get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
-          isAdmin()
-        );
+
+        allow create: if isSignedIn()
+          && isValidSubmission(request.resource.data, studentUid)
+          && (
+            (request.auth.uid == studentUid && request.resource.data.studentUid == request.auth.uid) ||
+            get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
+            isAdmin()
+          );
+
+        allow update: if isSignedIn()
+          && isValidSubmission(request.resource.data, studentUid)
+          && request.resource.data.studentUid == resource.data.studentUid
+          && (
+            (request.auth.uid == studentUid && resource.data.studentUid == request.auth.uid) ||
+            get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
+            isAdmin()
+          );
+
         allow delete: if isAdmin();
       }
     }
 
     // ------------------------------------------------------------------------
     // 5. Lớp phủ Ngân hàng Câu hỏi Delta-Sync (`system_meta` & `question_packs_overlay`)
-    //    - Đọc: Mọi người dùng đã đăng nhập (chỉ đọc 1 doc manifest ~5KB mỗi phiên).
-    //    - Ghi: Giáo viên/Hệ thống thăng hạng câu hỏi đạt chuẩn thực nghiệm hoặc Admin sửa nóng.
+    //    - READ: Mọi người dùng đã đăng nhập.
+    //    - CREATE / UPDATE: Chỉ Giáo viên (`users/{uid}.role in ['teacher', 'admin']`) hoặc Admin.
+    //    - DELETE: Chỉ duy nhất Admin.
     // ------------------------------------------------------------------------
     match /system_meta/{docId} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn();
+      allow create, update: if (isAdmin() || isTeacher()) && isValidSystemMeta(request.resource.data);
+      allow delete: if isAdmin();
     }
 
     match /question_packs_overlay/{packId} {
       allow read: if isSignedIn();
-      allow write: if isSignedIn();
+      allow create, update: if (isAdmin() || isTeacher()) && isValidPackOverlay(request.resource.data, packId);
+      allow delete: if isAdmin();
     }
 
     // ------------------------------------------------------------------------
     // 6. Đề riêng Giáo viên (`teacher_exams/{examId}`) — 1 document nguyên khối / đề
+    //    - `teacherId` bất biến khi cập nhật (trừ Admin).
     // ------------------------------------------------------------------------
     match /teacher_exams/{examId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.teacherId == request.auth.uid;
-      allow update, delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidTeacherExam(request.resource.data);
+
+      allow update: if isSignedIn()
+        && isValidTeacherExam(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            resource.data.teacherId == request.auth.uid
+            && request.resource.data.teacherId == resource.data.teacherId
+          )
+        );
+
+      allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
     }
 
     // ------------------------------------------------------------------------
     // 7. Kho ứng viên thu nhận có chọn lọc (`candidate_questions/{qId}`)
+    //    - CREATE: Chỉ Giáo viên/Admin và `contributorUid == request.auth.uid`.
+    //    - UPDATE: Chỉ tác giả (`contributorUid` bất biến) hoặc Admin.
+    //    - DELETE: Chỉ Admin.
     // ------------------------------------------------------------------------
     match /candidate_questions/{qId} {
       allow read: if isSignedIn();
-      allow create, update: if isSignedIn();
+
+      allow create: if (isAdmin() || isTeacher())
+        && request.resource.data.contributorUid == request.auth.uid
+        && isValidCandidateQuestion(request.resource.data);
+
+      allow update: if isSignedIn()
+        && isValidCandidateQuestion(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            resource.data.contributorUid == request.auth.uid
+            && request.resource.data.contributorUid == resource.data.contributorUid
+          )
+        );
+
       allow delete: if isAdmin();
     }
 
     // ------------------------------------------------------------------------
     // 8. Báo lỗi câu hỏi & hiệu chỉnh nhãn (`question_reports/{reportId}`)
+    //    - CREATE: Người dùng đã đăng nhập báo lỗi với `reporterUid == request.auth.uid`.
+    //    - UPDATE: Chỉ người báo lỗi (giữ nguyên `reporterUid`) hoặc Admin.
+    //    - DELETE: Chỉ người báo lỗi hoặc Admin.
     // ------------------------------------------------------------------------
     match /question_reports/{reportId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.reporterUid == request.auth.uid;
-      allow update, delete: if isAdmin() || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.status == 'open'
+        && isValidQuestionReport(request.resource.data);
+
+      allow update: if isSignedIn()
+        && isValidQuestionReport(request.resource.data)
+        && (
+          isAdmin()
+          || (
+            resource.data.reporterUid == request.auth.uid
+            && request.resource.data.reporterUid == resource.data.reporterUid
+          )
+        );
+
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
     }
 
     // Mặc định từ chối mọi đường dẫn khác

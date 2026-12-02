@@ -2,8 +2,12 @@
  * cloudflare-worker/gemini-proxy.js
  * Proxy tối giản trên Cloudflare Workers cho quy mô Lớp học / Nhà trường:
  * 1. Chỉ sử dụng 1 Google Gemini Free API Key duy nhất (`env.GEMINI_API_KEY`).
- * 2. Cơ chế Simple Retry (đợi 3s -> 6s nếu chạm giới hạn 15 RPM / HTTP 429).
- * 3. Tách rõ phạm vi Cache:
+ * 2. Cơ chế Simple Retry (đợi 3.2s -> 6s nếu chạm giới hạn 15 RPM / HTTP 429).
+ * 3. Bảo mật lớp ứng dụng:
+ *    - Giới hạn Origin hợp lệ (production domain + localhost/127.0.0.1 khi phát triển).
+ *    - Chỉ chấp nhận model nằm trong danh sách cho phép (`ALLOWED_MODELS`) và action hợp lệ.
+ *    - Giới hạn kích thước payload (`MAX_BODY_BYTES`) và chuẩn hóa `cacheKey` chống đầu độc KV.
+ * 4. Tách rõ phạm vi Cache:
  *    - Cloudflare KV (`env.AI_CACHE_KV`, nếu gắn binding) CHỈ dùng để cache chung cho
  *      tác vụ giải thích câu hỏi sai (`action === 'explain-question'`, key: `explain:${qKey}:${wrongOption}`)
  *      để cả lớp dùng chung, tiết kiệm tuyệt đối quota.
@@ -13,11 +17,56 @@
  * Dev by Thkc
  */
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+const DEFAULT_MODEL = 'gemini-2.5-flash';
+const ALLOWED_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+]);
+const ALLOWED_ACTIONS = new Set([
+  'explain-question',
+  'analyze-progress',
+  'parse-exam',
+  'general',
+]);
+const ALLOWED_ORIGINS = new Set([
+  'https://onluyendevbythkc.click',
+  'https://www.onluyendevbythkc.click',
+]);
+const MAX_BODY_BYTES = 64 * 1024; // 64 KB
+const CACHE_KEY_RE = /^explain:[A-Za-z0-9_.:-]{1,120}$/;
+
+function isAllowedOrigin(origin, env) {
+  if (!origin) return false;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+  const extra = typeof env?.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS : '';
+  if (extra) {
+    const list = extra.split(',').map((s) => s.trim()).filter(Boolean);
+    if (list.includes(origin)) return true;
+  }
+  return false;
+}
+
+function buildCorsHeaders(origin, allowed) {
+  return {
+    'Access-Control-Allow-Origin': allowed ? origin : 'https://onluyendevbythkc.click',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Vary': 'Origin',
+  };
+}
+
+function jsonResponse(data, status, corsHeaders, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      ...corsHeaders,
+      'Content-Type': 'application/json',
+      ...extraHeaders,
+    },
+  });
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -49,36 +98,55 @@ async function callGeminiWithSimpleRetry(geminiUrl, payload) {
 
 export default {
   async fetch(request, env) {
+    const origin = request.headers.get('Origin') || '';
+    const originOk = isAllowedOrigin(origin, env);
+    const corsHeaders = buildCorsHeaders(origin, originOk);
+
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: originOk ? 204 : 403, headers: corsHeaders });
     }
 
     if (request.method !== 'POST') {
-      return new Response(JSON.stringify({ error: 'Method Not Allowed' }), {
-        status: 405,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonResponse({ error: 'Method Not Allowed' }, 405, corsHeaders);
+    }
+
+    if (!originOk) {
+      return jsonResponse({ error: 'Origin không được phép truy cập proxy này.' }, 403, corsHeaders);
     }
 
     const apiKey = env.GEMINI_API_KEY;
     if (!apiKey) {
-      return new Response(JSON.stringify({ error: 'Chưa cấu hình GEMINI_API_KEY trên Worker.' }), {
-        status: 500,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonResponse({ error: 'Chưa cấu hình GEMINI_API_KEY trên Worker.' }, 500, corsHeaders);
     }
 
     try {
-      const body = await request.json();
-      const action = body.action || 'general'; // 'explain-question' | 'analyze-progress' | 'parse-exam'
-      const cacheKey = typeof body.cacheKey === 'string' ? body.cacheKey.trim() : '';
-      const model = body.model || 'gemini-3.8-flash';
-      const payload = body.payload || body;
+      const contentLength = Number(request.headers.get('content-length') || 0);
+      if (contentLength > MAX_BODY_BYTES) {
+        return jsonResponse({ error: 'Payload vượt quá giới hạn cho phép (64 KB).' }, 413, corsHeaders);
+      }
 
-      // 1) Chỉ đọc/ghi Cloudflare KV cho `explain-question` có khóa `explain:qKey:wrongOption`
+      const rawText = await request.text();
+      if (rawText.length > MAX_BODY_BYTES) {
+        return jsonResponse({ error: 'Payload vượt quá giới hạn cho phép (64 KB).' }, 413, corsHeaders);
+      }
+
+      const body = JSON.parse(rawText);
+      const action = typeof body.action === 'string' && ALLOWED_ACTIONS.has(body.action)
+        ? body.action
+        : 'general';
+      const cacheKey = typeof body.cacheKey === 'string' ? body.cacheKey.trim() : '';
+      const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+      const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
+      const payload = body.payload && typeof body.payload === 'object' ? body.payload : null;
+
+      if (!payload || !Array.isArray(payload.contents) || payload.contents.length === 0) {
+        return jsonResponse({ error: 'Thiếu trường payload.contents hợp lệ.' }, 400, corsHeaders);
+      }
+
+      // 1) Chỉ đọc/ghi Cloudflare KV cho `explain-question` có khóa khớp định dạng `explain:...`
       const canUseSharedKv =
         action === 'explain-question' &&
-        cacheKey.startsWith('explain:') &&
+        CACHE_KEY_RE.test(cacheKey) &&
         env.AI_CACHE_KV &&
         typeof env.AI_CACHE_KV.get === 'function';
 
@@ -89,7 +157,7 @@ export default {
             return new Response(cachedText, {
               status: 200,
               headers: {
-                ...CORS_HEADERS,
+                ...corsHeaders,
                 'Content-Type': 'application/json',
                 'X-AI-Cache': 'HIT-KV',
               },
@@ -117,16 +185,13 @@ export default {
       return new Response(responseText, {
         status: upstream.status,
         headers: {
-          ...CORS_HEADERS,
+          ...corsHeaders,
           'Content-Type': 'application/json',
           'X-AI-Cache': 'MISS',
         },
       });
     } catch (err) {
-      return new Response(JSON.stringify({ error: err.message || 'Proxy error' }), {
-        status: 500,
-        headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
-      });
+      return jsonResponse({ error: err.message || 'Proxy error' }, 500, corsHeaders);
     }
   },
 };

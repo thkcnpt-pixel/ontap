@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v4.7.7';
+const CACHE_VERSION = 'thkc-quiz-v4.7.8';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -88,10 +88,12 @@ const PRECACHE_ASSETS = [
   'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js',
 ];
 
-/** Các tên miền CDN tĩnh được phép áp dụng Cache-First (KaTeX fonts, Firebase SDK). */
+/** Các tên miền CDN tĩnh được phép áp dụng Cache-First (KaTeX fonts, Firebase SDK, Google Fonts). */
 const CACHEABLE_CDN_HOSTS = new Set([
   'cdn.jsdelivr.net',
   'www.gstatic.com',
+  'fonts.googleapis.com',
+  'fonts.gstatic.com',
 ]);
 
 /** Các tên miền API động tuyệt đối KHÔNG lưu cache trong Service Worker. */

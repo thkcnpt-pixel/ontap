@@ -379,6 +379,7 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
     },
   };
 
+  const geminiModel = 'gemini-2.5-flash';
   let res;
   if (proxyUrl) {
     res = await fetch(proxyUrl, {
@@ -386,12 +387,12 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'parse-exam',
-        model: 'gemini-3.8-flash',
+        model: geminiModel,
         payload: geminiPayload,
       }),
     });
   } else {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(directKey)}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${encodeURIComponent(directKey)}`;
     res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

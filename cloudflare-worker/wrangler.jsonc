@@ -1,0 +1,19 @@
+// cloudflare-worker/wrangler.jsonc
+// Cấu hình triển khai Cloudflare Worker cho Gemini Proxy — Dev by Thkc
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "thkc-gemini-proxy",
+  "main": "gemini-proxy.js",
+  "compatibility_date": "2026-12-02",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  }
+  // Gắn secret GEMINI_API_KEY bằng lệnh: npx wrangler secret put GEMINI_API_KEY
+  // Nếu bật cache KV chung cho giải thích câu sai, bỏ comment và điền ID thật:
+  // "kv_namespaces": [
+  //   { "binding": "AI_CACHE_KV", "id": "<YOUR_KV_NAMESPACE_ID>" }
+  // ]
+}
