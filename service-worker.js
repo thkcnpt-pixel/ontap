@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v4.9.1';
+const CACHE_VERSION = 'thkc-quiz-v5.1.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -31,6 +31,7 @@ const PRECACHE_ASSETS = [
   './css/base.css',
   './css/layout.css',
   './css/components.css',
+  './css/teacher.css',
 
   // JS Core
   './js/app.js',
@@ -50,6 +51,9 @@ const PRECACHE_ASSETS = [
   './js/services/data.service.js',
   './js/services/ai-diagnostic.service.js',
   './js/services/classroom.service.js',
+  './js/services/exam-ingest.service.js',
+  './js/services/exam-print.service.js',
+  './js/services/question-harvester.service.js',
 
   // JS Quiz
   './js/quiz/shuffle.js',
@@ -64,6 +68,7 @@ const PRECACHE_ASSETS = [
   './js/ui/settings-modal.js',
   './js/ui/geogebra-modal.js',
   './js/ui/ai-lms-dashboard.js',
+  './js/ui/ai-lms-heavy.js',
   './js/ui/theme.js',
   './js/ui/guide-modal.js',
 

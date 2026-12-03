@@ -137,7 +137,7 @@
 
 .form__hint {
   font-size: var(--fs-xs);
-  color: var(--c-text-faint);
+  color: var(--c-text-muted);
   text-align: center;
 }
 
@@ -178,22 +178,22 @@
 }
 
 .input-wrap { position: relative; }
-.input-wrap .input { padding-right: calc(var(--tap-min) + var(--sp-1)); }
+.input-wrap .input { padding-right: 52px; }
 
 .input-wrap__action {
   position: absolute;
   top: 50%;
-  right: 2px;
+  right: 0;
   transform: translateY(-50%);
   display: inline-grid;
   place-items: center;
-  width: var(--tap-min);
-  height: calc(var(--tap-min) - 4px);
+  width: 48px;
+  height: 48px;
   border-radius: var(--radius-sm);
   color: var(--c-text-muted);
-  opacity: 0.7;
+  opacity: 0.85;
 }
-.input-wrap__action[aria-pressed="true"] { opacity: 1; color: var(--c-primary); }
+.input-wrap__action[aria-pressed="true"] { opacity: 1; color: var(--c-primary-text); }
 
 .fieldset {
   display: flex;
@@ -289,7 +289,7 @@
 .badge--warn { background: linear-gradient(var(--c-warning-soft), var(--c-warning-soft)), var(--c-bg-elevated); color: var(--c-warning); }
 .badge--ok   { background: linear-gradient(var(--c-success-soft), var(--c-success-soft)), var(--c-bg-elevated); color: var(--c-success); }
 .badge--bad  { background: linear-gradient(var(--c-danger-soft),  var(--c-danger-soft)),  var(--c-bg-elevated); color: var(--c-danger); }
-.badge--info { background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated); color: var(--c-primary); }
+.badge--info { background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated); color: var(--c-primary-text); }
 
 .settings-summary {
   display: flex;
@@ -347,7 +347,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 38px;
+  min-height: 44px;
   padding: var(--sp-1) var(--sp-2);
   border-radius: var(--radius-sm);
   font-size: var(--fs-sm);
@@ -361,7 +361,7 @@
 
 .segmented__item input:checked + span {
   background: var(--c-bg-elevated);
-  color: var(--c-primary);
+  color: var(--c-primary-text);
   box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--c-primary-ring);
 }
 
@@ -450,6 +450,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
+  min-height: var(--tap-min);
   padding: var(--sp-3) 0;
   border-bottom: 1px solid var(--c-border);
   cursor: pointer;
@@ -479,18 +480,23 @@
 .progress__bar {
   width: 0%;
   height: 100%;
-  background: linear-gradient(90deg, var(--c-primary), var(--c-info));
+  background: var(--grad-primary);
   border-radius: inherit;
   transition: width var(--dur-slow) var(--ease-out);
 }
 
 .timer {
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 76px;
+  min-height: 36px;
   padding: var(--sp-1) var(--sp-3);
   border-radius: var(--radius-md);
   background: var(--c-surface);
   border: 1px solid var(--c-border);
+  color: var(--c-text);
   font-family: var(--font-mono);
   font-size: var(--fs-base);
   font-weight: var(--fw-semi);
@@ -589,21 +595,42 @@
   padding: var(--sp-4);
   background: var(--c-bg-elevated);
   border: 1px solid var(--c-border);
-  border-left: 3px solid var(--c-border);
+  border-left: 4px solid var(--c-border);
   border-radius: var(--radius-lg);
-  scroll-margin-top: calc(var(--sp-4) + var(--safe-top));
-  transition: border-color var(--dur-base);
+  scroll-margin-top: calc(var(--smart-header-h) + var(--sp-3) + var(--safe-top));
+  transition: border-color var(--dur-base), box-shadow var(--dur-base);
 }
 
 @media (min-width: 768px) {
   .question-card { padding: var(--sp-5) var(--sp-6); }
 }
 
-/* Viền trái thể hiện trạng thái */
-.question-card[data-state="answered"] { border-left-color: var(--c-primary); }
-.question-card[data-state="correct"]  { border-left-color: var(--c-success); }
-.question-card[data-state="wrong"]    { border-left-color: var(--c-danger); }
-.question-card[data-state="skipped"]  { border-left-color: var(--c-text-faint); }
+/* Viền & nền nhấn thể hiện trạng thái */
+.question-card[data-state="answered"] {
+  border-width: 1.5px;
+  border-left-width: 4px;
+  border-color: var(--c-primary-ring);
+  border-left-color: var(--c-primary);
+  background-image: linear-gradient(180deg, rgba(16, 185, 129, 0.07) 0%, transparent 40%), var(--card-sheen);
+}
+.question-card[data-state="correct"] {
+  border-width: 1.5px;
+  border-left-width: 4px;
+  border-color: var(--c-success-border);
+  border-left-color: var(--c-success);
+  background-image: linear-gradient(180deg, var(--c-success-soft) 0%, transparent 32%), var(--card-sheen);
+}
+.question-card[data-state="wrong"] {
+  border-width: 1.5px;
+  border-left-width: 4px;
+  border-color: var(--c-danger-border);
+  border-left-color: var(--c-danger);
+  background-image: linear-gradient(180deg, var(--c-danger-soft) 0%, transparent 32%), var(--card-sheen);
+}
+.question-card[data-state="skipped"] {
+  border-left-width: 4px;
+  border-left-color: var(--c-text-faint);
+}
 
 /* Highlight ngắn khi nhảy tới từ bảng câu hỏi */
 .question-card.is-flash { animation: flash 0.9s var(--ease-out); }
@@ -624,7 +651,30 @@
 .question-card__index {
   font-size: var(--fs-sm);
   font-weight: var(--fw-bold);
-  color: var(--c-primary);
+  color: var(--c-primary-text);
+}
+
+.question-card__type {
+  border: 1px solid transparent;
+  font-weight: var(--fw-semi);
+}
+
+.question-card[data-type="mcq"] .question-card__type {
+  background: var(--c-primary-soft);
+  border-color: var(--c-primary-ring);
+  color: var(--c-primary-text);
+}
+
+.question-card[data-type="truefalse"] .question-card__type {
+  background: var(--c-info-soft);
+  border-color: rgba(56, 189, 248, 0.36);
+  color: var(--c-info);
+}
+
+.question-card[data-type="short"] .question-card__type {
+  background: var(--c-warning-soft);
+  border-color: rgba(251, 191, 36, 0.36);
+  color: var(--c-warning);
 }
 
 .question-card__body {
@@ -634,12 +684,13 @@
 
 .question-card__body p + p { margin-top: var(--sp-2); }
 
-/* Ảnh minh họa: responsive, không méo, không quá cao trên mobile */
+/* Ảnh minh họa: responsive, không méo, bảo vệ nét đen trên nền tối */
 .question-card__figure {
   display: flex;
   justify-content: center;
-  padding: var(--sp-2);
-  background: var(--c-surface);
+  padding: 8px;
+  background: var(--c-figure-bg);
+  border: 1px solid var(--c-border);
   border-radius: var(--radius-md);
   overflow: hidden;
 }
@@ -657,9 +708,9 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-2-5, 10px);
   margin-top: var(--sp-3);
-  padding-top: var(--sp-2);
+  padding-top: var(--sp-3);
   border-top: 1px dashed var(--c-border);
 }
 
@@ -667,20 +718,32 @@
   display: none;
 }
 
+.geogebra-link,
+.geogebra-download {
+  min-height: 40px;
+}
+
 .geogebra-link {
   border-color: var(--c-primary-ring);
   background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated);
-  color: var(--c-primary);
-  font-weight: var(--fw-medium);
+  color: var(--c-primary-text);
+  font-weight: var(--fw-semi);
 }
 
 .geogebra-link:hover {
-  background: var(--c-bg-elevated);
-  border-color: var(--c-primary);
+  background: var(--c-primary-soft);
+  border-color: var(--c-primary-hover);
+  color: var(--c-text);
 }
 
 .geogebra-download {
-  color: var(--c-text-muted);
+  color: var(--c-text);
+  border-color: var(--c-border-strong);
+}
+
+.geogebra-download:hover {
+  border-color: var(--c-primary-ring);
+  color: var(--c-primary-text);
 }
 
 .ggb-modal {
@@ -711,14 +774,14 @@ body.has-ggb-modal {
 .question-card__options {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: var(--option-gap);
 }
 
 /* Câu Đúng/Sai 4 mệnh đề (a, b, c, d): gọn gàng, trực quan trên 1 khung câu hỏi */
 .question-card[data-type="truefalse"] .question-card__options {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 12px;
 }
 
 .tf-row {
@@ -726,29 +789,27 @@ body.has-ggb-modal {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3);
   background: var(--c-surface);
-  border: 1px solid var(--c-border);
+  border: 1.5px solid var(--c-border);
   border-radius: var(--radius-md);
   transition: background-color var(--dur-fast), border-color var(--dur-fast);
 }
 
-@media (max-width: 520px) {
-  .tf-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--sp-2);
-  }
+.tf-row:has(.tf-btn.is-selected):not(.is-correct):not(.is-wrong),
+.tf-row:has(.tf-btn[aria-checked="true"]):not(.is-correct):not(.is-wrong) {
+  background: var(--c-primary-soft);
+  border-color: var(--c-primary-hover);
 }
 
 .tf-row.is-correct {
   background: var(--c-success-soft);
-  border-color: var(--c-success);
+  border-color: var(--c-success-border);
 }
 
 .tf-row.is-wrong {
   background: var(--c-danger-soft);
-  border-color: var(--c-danger);
+  border-color: var(--c-danger-border);
 }
 
 .tf-row__content {
@@ -763,27 +824,27 @@ body.has-ggb-modal {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   margin-top: 1px;
   border-radius: 50%;
   background: var(--c-bg-elevated);
   border: 1px solid var(--c-border-strong);
   font-size: var(--fs-xs);
   font-weight: var(--fw-bold);
-  color: var(--c-primary);
+  color: var(--c-primary-text);
 }
 
 .tf-row.is-correct .tf-row__label {
-  background: var(--c-success);
-  border-color: var(--c-success);
+  background: var(--c-success-solid);
+  border-color: var(--c-success-solid);
   color: var(--c-text-invert);
 }
 
 .tf-row.is-wrong .tf-row__label {
-  background: var(--c-danger);
-  border-color: var(--c-danger);
-  color: var(--c-text-invert);
+  background: var(--c-danger-solid);
+  border-color: var(--c-danger-solid);
+  color: #ffffff;
 }
 
 .tf-row__text {
@@ -798,38 +859,41 @@ body.has-ggb-modal {
 .tf-row__actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
+  gap: 10px;
   flex-shrink: 0;
 }
 
-@media (max-width: 520px) {
+@media (max-width: 560px) {
+  .tf-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-3);
+  }
   .tf-row__actions {
-    justify-content: flex-end;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    width: 100%;
   }
 }
 
 .tf-btn {
-  min-width: 64px;
-  min-height: 34px;
-  padding: 4px var(--sp-3);
+  min-width: 78px;
+  min-height: 48px;
+  padding: 6px var(--sp-3);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--c-border-strong);
+  border: 1.5px solid var(--c-border-strong);
   background: var(--c-bg-elevated);
   color: var(--c-text-muted);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-bold);
   cursor: pointer;
   transition: background-color var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast), transform var(--dur-fast);
 }
 
-@media (max-width: 767px) {
-  .tf-btn {
-    min-height: var(--tap-min);
-  }
-}
-
 .tf-btn:hover:not(:disabled) {
   background: var(--c-surface-hover);
+  border-color: var(--c-primary-ring);
   color: var(--c-text);
 }
 
@@ -837,47 +901,79 @@ body.has-ggb-modal {
   transform: scale(0.97);
 }
 
-.tf-btn.is-selected {
+.tf-btn.is-selected,
+.tf-btn[aria-checked="true"] {
   background: var(--c-primary);
-  border-color: var(--c-primary);
+  border-color: var(--c-primary-hover);
   color: var(--c-text-invert);
 }
 
 .tf-btn.is-correct {
-  background: var(--c-success);
-  border-color: var(--c-success);
+  background: var(--c-success-solid);
+  border-color: var(--c-success-border);
   color: var(--c-text-invert);
 }
 
 .tf-btn.is-wrong {
-  background: var(--c-danger);
-  border-color: var(--c-danger);
-  color: var(--c-text-invert);
+  background: var(--c-danger-solid);
+  border-color: var(--c-danger-border);
+  color: #ffffff;
 }
 
 .tf-btn:disabled {
   cursor: default;
 }
 
-.tf-btn:disabled:not(.is-selected):not(.is-correct):not(.is-wrong) {
+.tf-btn:disabled:not(.is-selected):not([aria-checked="true"]):not(.is-correct):not(.is-wrong) {
   opacity: 0.55;
 }
 
 /* Trả lời ngắn */
 .question-card__short {
   display: flex;
-  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px;
 }
 
-.question-card__short .input { flex: 1; min-width: 0; }
+.question-card__short .input,
+.question-card__short .short-input {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 48px;
+  font-size: var(--fs-base);
+}
+
+.question-card__short .btn,
+.question-card__short .btn.btn--sm {
+  min-height: 48px;
+  padding: var(--sp-2) var(--sp-4);
+  font-size: var(--fs-base);
+  flex-shrink: 0;
+}
+
+@media (max-width: 380px) {
+  .question-card__short .btn,
+  .question-card__short .btn.btn--sm {
+    width: 100%;
+  }
+}
+
+.question-card[data-state="answered"] .short-input {
+  border-width: 1.5px;
+  border-color: var(--c-primary-hover);
+  background: var(--c-primary-soft);
+}
 
 .question-card[data-state="correct"] .short-input {
-  border-color: var(--c-success);
+  border-width: 1.5px;
+  border-color: var(--c-success-border);
   background: var(--c-success-soft);
 }
 
 .question-card[data-state="wrong"] .short-input {
-  border-color: var(--c-danger);
+  border-width: 1.5px;
+  border-color: var(--c-danger-border);
   background: var(--c-danger-soft);
 }
 
@@ -887,13 +983,22 @@ body.has-ggb-modal {
 .question-card__feedback {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-md);
+  border: 1px solid transparent;
   font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
   animation: fade-in var(--dur-base) var(--ease-out);
 }
 
-.question-card__feedback.is-correct { background: var(--c-success-soft); color: var(--c-success); }
-.question-card__feedback.is-wrong   { background: var(--c-danger-soft);  color: var(--c-danger); }
+.question-card__feedback.is-correct {
+  background: var(--c-success-soft);
+  border-color: var(--c-success-border);
+  color: var(--c-success);
+}
+.question-card__feedback.is-wrong {
+  background: var(--c-danger-soft);
+  border-color: var(--c-danger-border);
+  color: var(--c-danger);
+}
 
 /* ==========================================================================
    OPTION (nút đáp án)
@@ -904,14 +1009,14 @@ body.has-ggb-modal {
   gap: var(--sp-3);
   width: 100%;
   min-height: 52px;
-  padding: var(--sp-3);
+  padding: 12px 14px;
   background: var(--c-surface);
-  border: 1px solid var(--c-border);
+  border: 1.5px solid var(--c-border);
   border-radius: var(--radius-md);
   text-align: left;
   user-select: text;
   -webkit-user-select: text;
-  transition: background-color var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast);
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast), box-shadow var(--dur-fast);
 }
 
 .option:hover:not(:disabled)  { background: var(--c-surface-hover); border-color: var(--c-border-strong); }
@@ -921,8 +1026,8 @@ body.has-ggb-modal {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--c-bg-elevated);
   border: 1px solid var(--c-border-strong);
@@ -941,11 +1046,14 @@ body.has-ggb-modal {
 }
 
 /* Đang chọn */
-.option[aria-checked="true"] {
+.option[aria-checked="true"],
+.option.is-selected {
   background: var(--c-primary-soft);
-  border-color: var(--c-primary);
+  border-color: var(--c-primary-hover);
+  box-shadow: 0 0 0 1px var(--c-primary-ring);
 }
-.option[aria-checked="true"] .option__label {
+.option[aria-checked="true"] .option__label,
+.option.is-selected .option__label {
   background: var(--c-primary);
   border-color: var(--c-primary);
   color: var(--c-text-invert);
@@ -954,29 +1062,31 @@ body.has-ggb-modal {
 /* Đã chấm: đáp án đúng */
 .option.is-correct {
   background: var(--c-success-soft);
-  border-color: var(--c-success);
+  border-color: var(--c-success-border);
+  box-shadow: 0 0 0 1px var(--c-success-border);
 }
 .option.is-correct .option__label {
-  background: var(--c-success);
-  border-color: var(--c-success);
+  background: var(--c-success-solid);
+  border-color: var(--c-success-solid);
   color: var(--c-text-invert);
 }
 
 /* Đã chấm: lựa chọn sai của người dùng */
 .option.is-wrong {
   background: var(--c-danger-soft);
-  border-color: var(--c-danger);
+  border-color: var(--c-danger-border);
+  box-shadow: 0 0 0 1px var(--c-danger-border);
   animation: shake 0.35s var(--ease-in-out);
 }
 .option.is-wrong .option__label {
-  background: var(--c-danger);
-  border-color: var(--c-danger);
-  color: var(--c-text-invert);
+  background: var(--c-danger-solid);
+  border-color: var(--c-danger-solid);
+  color: #ffffff;
 }
 
 /* Khóa sau khi chấm */
 .option:disabled { cursor: default; opacity: 1; }
-.option:disabled:not(.is-correct):not(.is-wrong):not([aria-checked="true"]) { opacity: 0.6; }
+.option:disabled:not(.is-correct):not(.is-wrong):not([aria-checked="true"]):not(.is-selected) { opacity: 0.6; }
 
 /* ==========================================================================
    ACCORDION (lời giải) — trượt mượt bằng grid-template-rows
@@ -995,13 +1105,16 @@ body.has-ggb-modal {
   justify-content: space-between;
   gap: var(--sp-2);
   width: 100%;
-  min-height: var(--tap-min);
-  padding: var(--sp-2) var(--sp-3);
+  min-height: 48px;
+  padding: 12px 16px;
   background: var(--c-bg-elevated);
   font-size: var(--fs-sm);
   font-weight: var(--fw-semi);
-  color: var(--c-warning);
+  color: var(--c-primary-text);
   text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out),
+              color var(--dur-fast) var(--ease-out);
 }
 
 .accordion__trigger:hover { background: var(--c-surface-hover); color: var(--c-text); }
@@ -1014,6 +1127,9 @@ body.has-ggb-modal {
 }
 
 .accordion__chevron {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
   transition: transform var(--dur-base) var(--ease-out);
 }
 
@@ -1032,20 +1148,28 @@ body.has-ggb-modal {
 }
 
 .accordion__inner {
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
-  padding: 0 var(--sp-3);
+  padding: 0 16px;
   font-size: var(--fs-base);
-  line-height: var(--lh-loose);
+  line-height: 1.8;
   color: var(--c-text);
   opacity: 0;
   transition: opacity var(--dur-base) var(--ease-out), padding var(--dur-slow) var(--ease-out);
 }
 
 .accordion__trigger[aria-expanded="true"] + .accordion__panel .accordion__inner {
-  padding: var(--sp-1) var(--sp-3) var(--sp-3);
+  padding: 14px 16px;
+  line-height: 1.8;
+  color: var(--c-text);
   opacity: 1;
   border-top: 1px dashed var(--c-border);
+}
+
+.accordion__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ==========================================================================
@@ -1089,15 +1213,16 @@ body.has-ggb-modal {
 
 .palette__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
-  gap: var(--sp-2);
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 8px;
   padding: 0 var(--sp-4) var(--sp-4);
 }
 
 .palette__item {
   display: grid;
   place-items: center;
-  height: 40px;
+  height: 44px;
+  min-height: 44px;
   border-radius: var(--radius-sm);
   background: var(--c-surface);
   border: 1px solid var(--c-border);
@@ -1105,15 +1230,20 @@ body.has-ggb-modal {
   font-weight: var(--fw-semi);
   font-variant-numeric: tabular-nums;
   color: var(--c-text-muted);
-  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+  transition: background-color var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast);
 }
 
 .palette__item:hover { background: var(--c-surface-hover); }
 
-.palette__item.is-answered { background: var(--c-primary-soft); border-color: var(--c-primary); color: var(--c-primary); }
-.palette__item.is-correct  { background: var(--c-success-soft); border-color: var(--c-success); color: var(--c-success); }
-.palette__item.is-wrong    { background: var(--c-danger-soft);  border-color: var(--c-danger);  color: var(--c-danger); }
-.palette__item.is-current  { box-shadow: 0 0 0 2px var(--c-text); }
+.palette__item.is-answered { background: var(--c-primary-soft); border-color: var(--c-primary); color: var(--c-primary-text); }
+.palette__item.is-correct  { background: var(--c-success-soft); border-color: var(--c-success-border); color: var(--c-success); }
+.palette__item.is-wrong    { background: var(--c-danger-soft);  border-color: var(--c-danger-border);  color: var(--c-danger); }
+.palette__item.is-current  {
+  border-width: 1.5px;
+  border-color: var(--c-primary-hover);
+  box-shadow: 0 0 0 2px var(--c-primary-ring);
+  color: var(--c-text);
+}
 
 /* ==========================================================================
    KẾT QUẢ: vòng điểm, thống kê, trạng thái đồng bộ
@@ -1124,15 +1254,15 @@ body.has-ggb-modal {
   position: relative;
   display: grid;
   place-items: center;
-  width: 152px;
-  height: 152px;
+  width: 160px;
+  height: 160px;
   border-radius: 50%;
   background: conic-gradient(var(--ring-color) calc(var(--percent) * 1%), var(--c-surface) 0);
-  transition: background var(--dur-slow) var(--ease-out);
+  transition: background var(--dur-slow) var(--ease-out), box-shadow var(--dur-slow) var(--ease-out);
 }
 
 /* JS gắn theo mức điểm */
-.score-ring.is-good { --ring-color: var(--c-success); }
+.score-ring.is-good { --ring-color: var(--c-success); box-shadow: var(--shadow-glow); }
 .score-ring.is-mid  { --ring-color: var(--c-warning); }
 .score-ring.is-low  { --ring-color: var(--c-danger); }
 
@@ -1163,15 +1293,15 @@ body.has-ggb-modal {
 
 .stat-list {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: var(--sp-2);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
   width: 100%;
   margin-top: var(--sp-3);
 }
 
-@media (min-width: 420px) {
+@media (min-width: 480px) {
   .stat-list {
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -1180,9 +1310,10 @@ body.has-ggb-modal {
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  padding: var(--sp-3) var(--sp-1);
+  min-width: 0;
+  padding: var(--sp-3) var(--sp-2);
   border-radius: var(--radius-md);
-  background: var(--c-bg-elevated);
+  background: var(--c-surface);
   border: 1px solid var(--c-border);
 }
 
@@ -1234,7 +1365,7 @@ body.has-ggb-modal {
   grid-area: score;
   font-weight: var(--fw-bold);
   font-variant-numeric: tabular-nums;
-  color: var(--c-primary-hover);
+  color: var(--c-primary-text);
 }
 
 .history-item.is-pending .history-item__score::after {
@@ -1275,15 +1406,22 @@ body.has-ggb-modal {
   to   { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-/* Mobile: popup Cài đặt dạng bottom-sheet */
+/* Mobile: đồng bộ popup dạng bottom-sheet */
 @media (max-width: 560px) {
-  #settings-dialog {
+  dialog.modal,
+  #settings-dialog,
+  #guide-dialog {
     margin: auto 0 0;
     width: 100%;
     max-width: 100%;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
   }
-  #settings-dialog[open] { animation: sheet-in var(--dur-slow) var(--ease-out); }
+  dialog.modal[open],
+  #settings-dialog[open],
+  #guide-dialog[open] {
+    animation: sheet-in var(--dur-slow) var(--ease-out) both;
+  }
 }
 
 @keyframes sheet-in {
@@ -1296,8 +1434,9 @@ body.has-ggb-modal {
   flex-direction: column;
   max-height: inherit;
   padding: var(--sp-5);
+  padding-bottom: calc(var(--sp-4) + var(--safe-bottom));
   background: var(--c-bg-elevated);
-  border: 1px solid var(--c-border);
+  border: 1px solid var(--c-border-strong);
   border-radius: inherit;
   box-shadow: var(--shadow-lg);
 }
@@ -1315,6 +1454,12 @@ body.has-ggb-modal {
 }
 
 .modal__header h2 { font-size: var(--fs-lg); }
+
+.modal__header .icon-btn {
+  flex-shrink: 0;
+  width: 48px;
+  height: 48px;
+}
 
 .modal__body {
   flex: 1 1 auto;
@@ -1342,11 +1487,14 @@ body.has-ggb-modal {
 .modal__footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--sp-2);
+  gap: 10px;
   margin-top: var(--sp-4);
 }
 
-.modal__footer .btn { flex: 1; }
+.modal__footer .btn {
+  flex: 1;
+  min-height: 48px;
+}
 
 @media (min-width: 561px) {
   .modal__footer .btn { flex: 0 0 auto; min-width: 110px; }
@@ -1357,7 +1505,7 @@ body.has-ggb-modal {
    ========================================================================== */
 .toast-container {
   position: fixed;
-  top: calc(var(--topbar-h) + var(--sp-2) + var(--safe-top));
+  top: calc(var(--topbar-h) + var(--sp-3) + var(--safe-top));
   left: 50%;
   z-index: var(--z-toast);
   transform: translateX(-50%);
@@ -1378,9 +1526,11 @@ body.has-ggb-modal {
   border-radius: var(--radius-md);
   background: var(--c-surface);
   border: 1px solid var(--c-border-strong);
-  border-left: 3px solid var(--c-primary);
+  border-left: 4px solid var(--c-primary);
+  border-left-width: 4px;
   box-shadow: var(--shadow-lg);
   font-size: var(--fs-sm);
+  line-height: 1.45;
   color: var(--c-text);
   pointer-events: auto;
   animation: toast-in var(--dur-base) var(--ease-out);
@@ -1442,8 +1592,12 @@ body.has-ggb-modal {
   transition: background-color var(--dur-base), border-color var(--dur-base), color var(--dur-base);
 }
 
+.step {
+  color: var(--c-primary-text);
+}
+
 .wizard-step.is-active {
-  color: var(--c-primary);
+  color: var(--c-primary-text);
   font-weight: var(--fw-semi);
 }
 
@@ -1501,7 +1655,7 @@ body.has-ggb-modal {
 .part-list {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 12px;
 }
 
 .part-card {
@@ -1509,6 +1663,7 @@ body.has-ggb-modal {
   display: flex;
   align-items: center;
   gap: var(--sp-3);
+  min-height: 56px;
   padding: var(--sp-3) var(--sp-4);
   background: var(--c-surface);
   border: 1px solid var(--c-border);
@@ -1690,13 +1845,13 @@ body.has-ggb-modal {
 
 .category-item.is-open .category-item__chevron {
   transform: rotate(180deg);
-  color: var(--c-primary);
+  color: var(--c-primary-text);
 }
 
 .category-item__lessons {
   display: none;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 10px;
   padding: 0 var(--sp-4) var(--sp-4);
   border-top: 1px dashed var(--c-border);
   padding-top: var(--sp-3);
@@ -1713,7 +1868,7 @@ body.has-ggb-modal {
   flex-wrap: wrap;
   gap: var(--sp-2) var(--sp-3);
   width: 100%;
-  min-height: 48px;
+  min-height: 52px;
   padding: var(--sp-3) var(--sp-4);
   background: var(--c-bg-elevated);
   border: 1px solid var(--c-border);
@@ -1786,7 +1941,7 @@ body.has-ggb-modal {
 
 .status-badge--mid {
   background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated);
-  color: var(--c-primary);
+  color: var(--c-primary-text);
   border: 1px solid var(--c-primary-ring);
 }
 
@@ -1858,7 +2013,7 @@ body.has-ggb-modal {
 
 .ai-mini-stat strong {
   font-size: var(--fs-base);
-  color: var(--c-primary-hover);
+  color: var(--c-primary-text);
 }
 
 /* Lưới 2 cột cho Lớp học & Biểu đồ AI */
@@ -1899,6 +2054,11 @@ body.has-ggb-modal {
 .lms-inline-form .input {
   flex: 1;
   min-width: 120px;
+}
+
+.lms-inline-form .btn {
+  min-height: var(--tap-min);
+  padding: var(--sp-2) var(--sp-4);
 }
 
 .lms-class-list,
@@ -1978,7 +2138,7 @@ body.has-ggb-modal {
 
 .ai-metric-card__val {
   font-size: 1.25rem;
-  color: var(--c-primary-hover);
+  color: var(--c-primary-text);
 }
 
 .ai-radar-wrap {
@@ -2118,6 +2278,7 @@ body.has-ggb-modal {
   border-radius: var(--radius-lg);
   padding: var(--sp-4);
   margin-bottom: var(--sp-3);
+  box-shadow: var(--shadow-sm);
 }
 
 .ai-result-card__head {
@@ -2171,8 +2332,10 @@ body.has-ggb-modal {
   background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated);
   border-left: 3px solid var(--c-primary);
   font-size: var(--fs-sm);
+  color: var(--c-text);
   white-space: pre-line;
-  line-height: 1.55;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
 }
 
 /* Khung quản lý lớp của Giáo viên */
@@ -2501,25 +2664,25 @@ body.has-ggb-modal {
 }
 
 .errata-inline-box {
-  margin-top: 8px;
-  padding-top: 6px;
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
   border-top: 1px dashed var(--c-border);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 
 .errata-flag-btn {
-  font-size: 11px;
-  opacity: 0.85;
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
 }
 
 .errata-inline-form {
   width: 100%;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--sp-2);
 }
 
 .errata-inline-form[hidden] {
@@ -2642,11 +2805,10 @@ body.has-ggb-modal {
 .auth-card::before {
   content: "";
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  inset: 0 0 auto 0;
   height: 3px;
-  background: var(--grad-primary);
+  background: linear-gradient(90deg, transparent 0%, var(--c-primary) 18%, var(--c-primary-hover) 82%, transparent 100%);
+  pointer-events: none;
 }
 
 .auth-card__logo {
@@ -2726,7 +2888,7 @@ body.has-ggb-modal {
 
 /* ---------- Thanh tiến trình làm bài sinh động ---------- */
 .progress {
-  height: 5px;
+  height: 4px;
 }
 
 .progress__bar {
@@ -2774,12 +2936,6 @@ body.has-ggb-modal {
   background: linear-gradient(var(--c-primary-soft), var(--c-primary-soft)), var(--c-bg-elevated);
   box-shadow: 0 0 0 1px var(--c-primary-ring), var(--shadow-md);
 }
-
-/* Điểm nhấn màu nhẹ cho 4 môn học */
-.subject-grid > .subject-card:nth-child(4n + 1):hover { border-color: rgba(110, 160, 255, 0.55); }
-.subject-grid > .subject-card:nth-child(4n + 2):hover { border-color: rgba(251, 191, 36, 0.55); }
-.subject-grid > .subject-card:nth-child(4n + 3):hover { border-color: rgba(74, 222, 128, 0.55); }
-.subject-grid > .subject-card:nth-child(4n + 4):hover { border-color: rgba(251, 113, 133, 0.55); }
 
 /* ---------- Wizard Steps mượt mà ---------- */
 .wizard-steps {
@@ -2836,10 +2992,13 @@ body.has-ggb-modal {
 /* ---------- Thẻ câu hỏi & đáp án (Dễ đọc, đỡ mỏi mắt, sinh động) ---------- */
 .question-card {
   background-color: var(--c-bg-elevated);
-  background-image: var(--card-sheen);
   border-left-width: 4px;
   box-shadow: var(--shadow-sm);
   transition: border-color var(--dur-base), box-shadow var(--dur-base);
+}
+
+.question-card:not([data-state="answered"]):not([data-state="correct"]):not([data-state="wrong"]) {
+  background-image: var(--card-sheen);
 }
 
 .question-card:hover {
@@ -2848,7 +3007,6 @@ body.has-ggb-modal {
 
 .option {
   border-radius: var(--radius-md);
-  border-bottom-width: 2px;
   transition: background-color var(--dur-fast),
               border-color var(--dur-fast),
               transform var(--dur-fast) var(--ease-spring),
@@ -2860,9 +3018,9 @@ body.has-ggb-modal {
   box-shadow: var(--shadow-sm);
 }
 
-.option[aria-checked="true"],
-.option.is-selected {
-  border-color: var(--c-primary);
+.option[aria-checked="true"]:not(.is-correct):not(.is-wrong),
+.option.is-selected:not(.is-correct):not(.is-wrong) {
+  border-color: var(--c-primary-hover);
   box-shadow: 0 0 0 1px var(--c-primary-ring);
 }
 
@@ -2888,7 +3046,7 @@ body.has-ggb-modal {
 
 /* ---------- Light Mode tinh chỉnh chi tiết để màu sắc hài hòa ---------- */
 :root[data-theme="light"] .question-card__figure {
-  background: #ffffff;
+  background: var(--c-figure-bg);
   border: 1px solid var(--c-border);
 }
 
@@ -2986,6 +3144,7 @@ body.has-ggb-modal {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  min-height: var(--tap-min);
   padding: var(--sp-3) var(--sp-4);
   cursor: pointer;
   list-style: none;
@@ -3138,14 +3297,18 @@ body.has-ggb-modal {
 
 @media (max-width: 560px) {
   /* Đồng bộ toàn bộ Modal thành Bottom-Sheet gọn gàng trên điện thoại */
-  dialog.modal {
+  dialog.modal,
+  #settings-dialog,
+  #guide-dialog {
     margin: auto 0 0;
     width: 100%;
     max-width: 100%;
     max-height: 90dvh;
-    border-radius: 18px 18px 0 0;
+    border-radius: 20px 20px 0 0;
   }
-  dialog.modal[open] {
+  dialog.modal[open],
+  #settings-dialog[open],
+  #guide-dialog[open] {
     animation: sheet-in 240ms var(--ease-out) both;
   }
 }
@@ -3317,5 +3480,66 @@ body.has-ggb-modal {
   dialog.modal[open] {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+
+/* ==========================================================================
+   PRINT AREA — IN ĐỀ ÔN LUYỆN A4 CHO HỌC SINH (index.html)
+   ========================================================================== */
+#student-print-area {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 15mm 15mm 16mm 15mm;
+  }
+  html {
+    color-scheme: light !important;
+  }
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+    font-family: "Times New Roman", Times, serif !important;
+    font-size: 12pt !important;
+    line-height: 1.4 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  #app,
+  dialog,
+  .toast-container,
+  .offline-banner {
+    display: none !important;
+  }
+  #student-print-area {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: "Times New Roman", Times, serif !important;
+    font-size: 12pt !important;
+  }
+  #student-print-area table.exam-print-shell {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+  #student-print-area table.exam-print-shell > tfoot {
+    display: table-footer-group !important;
+  }
+  #student-print-area .katex,
+  #student-print-area .katex * {
+    color: #000000 !important;
+  }
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+  .print-avoid-break {
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
 }

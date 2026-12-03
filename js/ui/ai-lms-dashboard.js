@@ -50,10 +50,16 @@ function ensureTeacherCssLoaded() {
 async function ensureHeavyLoaded({ withTeacherCss = false } = {}) {
   if (withTeacherCss) ensureTeacherCssLoaded();
   if (!heavyPromise) {
-    heavyPromise = import('./ai-lms-heavy.js').then((mod) => {
-      mod.initHeavyLmsOnce({ toast: toastFn, confirm: confirmFn });
-      return mod;
-    });
+    heavyPromise = import('./ai-lms-heavy.js')
+      .then((mod) => {
+        mod.initHeavyLmsOnce({ toast: toastFn, confirm: confirmFn });
+        return mod;
+      })
+      .catch((err) => {
+        // Xóa cache Promise lỗi để lần mở/thử lại sau có thể tải lại bình thường
+        heavyPromise = null;
+        throw err;
+      });
   }
   return heavyPromise;
 }
@@ -360,12 +366,22 @@ export async function refreshStudentClassroomWidget() {
 
 /** Lazy-load & dựng Màn hình AI Chẩn đoán Học sinh. */
 export async function renderStudentAiDashboard() {
-  const mod = await ensureHeavyLoaded();
-  return mod.renderStudentAiDashboard();
+  try {
+    const mod = await ensureHeavyLoaded();
+    return await mod.renderStudentAiDashboard();
+  } catch (err) {
+    console.error('[ai-lms] Không thể tải module AI Dashboard:', err);
+    toastFn('Không tải được dữ liệu AI (kiểm tra kết nối mạng rồi thử lại).', 'error');
+  }
 }
 
 /** Lazy-load & dựng Không gian Giáo viên / Admin (chỉ nạp khi role hợp lệ vào #screen-teacher). */
 export async function renderTeacherLmsScreen(opts) {
-  const mod = await ensureHeavyLoaded({ withTeacherCss: true });
-  return mod.renderTeacherLmsScreen(opts);
+  try {
+    const mod = await ensureHeavyLoaded({ withTeacherCss: true });
+    return await mod.renderTeacherLmsScreen(opts);
+  } catch (err) {
+    console.error('[ai-lms] Không thể tải Không gian Giáo viên:', err);
+    toastFn('Không tải được mô-đun Giáo viên (kiểm tra kết nối mạng / tải lại trang).', 'error');
+  }
 }

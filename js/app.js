@@ -55,6 +55,7 @@ import {
   syncBankOverlayManifest,
 } from './services/data.service.js';
 import { hydrateAiModel } from './services/ai-diagnostic.service.js';
+import { printExamToPdf } from './services/exam-print.service.js';
 
 import {
   initQuizController,
@@ -543,6 +544,8 @@ function bindHomeWizardEvents() {
       updateStep3BreakdownAndPreview();
     }
   });
+
+  initStudentPrintFlow();
 }
 
 /**
@@ -834,6 +837,8 @@ async function updateStep3BreakdownAndPreview() {
   if (!subject) {
     if (infoEl) infoEl.textContent = 'Hãy chọn một môn học.';
     if (startBtn) startBtn.disabled = true;
+    const printStep3Btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-step3'));
+    if (printStep3Btn) printStep3Btn.disabled = true;
     return;
   }
 
@@ -843,6 +848,8 @@ async function updateStep3BreakdownAndPreview() {
   if (!breakdown) {
     if (infoEl) infoEl.textContent = `Không đọc được dữ liệu ${subject.name} (${srcLabel}).`;
     if (startBtn) startBtn.disabled = true;
+    const printStep3Btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-step3'));
+    if (printStep3Btn) printStep3Btn.disabled = true;
     return;
   }
 
@@ -857,6 +864,8 @@ async function updateStep3BreakdownAndPreview() {
       infoEl.textContent = `${subject.name} · ${srcLabel}: Phạm vi này hiện chưa có câu hỏi nào (0 câu). Bạn có thể quay lại chọn chuyên đề khác.`;
     }
     if (startBtn) startBtn.disabled = true;
+    const printStep3Btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-step3'));
+    if (printStep3Btn) printStep3Btn.disabled = true;
     return;
   }
 
@@ -865,6 +874,8 @@ async function updateStep3BreakdownAndPreview() {
   if (selectedParts.length === 0) {
     if (infoEl) infoEl.textContent = 'Vui lòng tích chọn ít nhất 1 phần ôn tập ở trên.';
     if (startBtn) startBtn.disabled = true;
+    const printStep3Btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-step3'));
+    if (printStep3Btn) printStep3Btn.disabled = true;
     return;
   }
 
@@ -873,11 +884,15 @@ async function updateStep3BreakdownAndPreview() {
   if (matchedCount === 0) {
     if (infoEl) infoEl.textContent = 'Các phần bạn chọn hiện chưa có câu hỏi nào.';
     if (startBtn) startBtn.disabled = true;
+    const printStep3Btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-step3'));
+    if (printStep3Btn) printStep3Btn.disabled = true;
   } else {
     if (infoEl) {
       infoEl.textContent = `Sẵn sàng: ${matchedCount} câu hỏi (${subject.name} · ${srcLabel} · Phần ${selectedParts.join(', ')}).`;
     }
     if (startBtn) startBtn.disabled = false;
+    const printStep3Btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-step3'));
+    if (printStep3Btn) printStep3Btn.disabled = false;
   }
 }
 
@@ -1034,3 +1049,138 @@ export function showToast(message, type = 'info') {
 
 /* Khởi chạy */
 bootstrap();
+
+
+/* --------------------------------------------------------------------------
+   Luồng In Đề Ôn Luyện (PDF A4) dành cho Học sinh
+   - Mặc định gắn tiêu đề "Tài liệu ôn luyện thuộc web onluyendevbythkc.click"
+   - Hỗ trợ in từ Bước 3 (trước khi làm) hoặc Màn hình Kết quả (sau khi làm).
+   -------------------------------------------------------------------------- */
+function initStudentPrintFlow() {
+  if (initStudentPrintFlow._bound) return;
+  initStudentPrintFlow._bound = true;
+
+  let pendingStudentPrint = {
+    questions: [],
+    subjectName: '',
+    duration: '45',
+  };
+
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('modal-student-print'));
+  const summaryEl = document.getElementById('student-print-summary');
+  const teacherHintEl = document.getElementById('student-print-teacher-hint');
+  const btnStep3 = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-step3'));
+  const btnResult = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-student-print-result'));
+  const btnClose = document.getElementById('btn-close-student-print');
+  const btnCancel = document.getElementById('btn-cancel-student-print');
+  const btnConfirm = document.getElementById('btn-confirm-student-print');
+
+  const closeDialog = () => {
+    if (dialog && dialog.open) dialog.close();
+  };
+
+  const openDialogWithPayload = ({ questions, subjectName, duration, defaultScope }) => {
+    if (!dialog || !questions || !questions.length) {
+      showToast('Chưa có câu hỏi nào để in.', 'warning');
+      return;
+    }
+    pendingStudentPrint = { questions, subjectName, duration: String(duration || 45) };
+
+    const p1 = questions.filter((q) => (Number(q.part) || 1) === 1).length;
+    const p2 = questions.filter((q) => Number(q.part) === 2).length;
+    const p3 = questions.filter((q) => Number(q.part) === 3).length;
+    if (summaryEl) {
+      summaryEl.textContent = `${subjectName} · Tổng ${questions.length} câu (Phần I: ${p1}, Phần II: ${p2}, Phần III: ${p3}).`;
+    }
+
+    const userRole = getState('user')?.role;
+    if (teacherHintEl) {
+      teacherHintEl.hidden = !(userRole === 'teacher' || userRole === 'admin');
+    }
+
+    const targetRadio = /** @type {HTMLInputElement|null} */ (
+      dialog.querySelector(`input[name="studentPrintScope"][value="${defaultScope || 'exam_only'}"]`)
+    );
+    if (targetRadio) targetRadio.checked = true;
+
+    dialog.showModal();
+  };
+
+  btnStep3?.addEventListener('click', async () => {
+    const { subjectId, topicId, topicName, levelId, levelName, parts } = getState('selection');
+    const subject = getSubjectById(subjectId);
+    if (!subject || !parts || !parts.length) {
+      showToast('Vui lòng chọn môn học và ít nhất 1 phần ôn tập.', 'warning');
+      return;
+    }
+    btnStep3.disabled = true;
+    try {
+      const questions = await loadQuestions(subjectId, { parts, topicId, levelId });
+      if (!questions.length) {
+        showToast('Không có câu hỏi nào khớp với phần đã chọn.', 'warning');
+        return;
+      }
+      const displaySubjectName = [subject.name, topicName, levelName].filter(Boolean).join(' · ');
+      const duration = getState('settings')?.timeLimit || 45;
+      openDialogWithPayload({
+        questions,
+        subjectName: displaySubjectName,
+        duration,
+        defaultScope: 'exam_only',
+      });
+    } catch (err) {
+      console.error('[student-print] Lỗi tải câu hỏi:', err);
+      showToast('Không tải được câu hỏi để in.', 'error');
+    } finally {
+      btnStep3.disabled = false;
+    }
+  });
+
+  btnResult?.addEventListener('click', () => {
+    const quiz = getState('quiz');
+    const questions = Array.isArray(quiz?.questions) ? quiz.questions : [];
+    if (!questions.length) {
+      showToast('Không tìm thấy dữ liệu đề vừa làm để in.', 'warning');
+      return;
+    }
+    const subjectName = quiz?.subjectName || 'Đề ôn luyện';
+    const duration = getState('settings')?.timeLimit || 45;
+    openDialogWithPayload({
+      questions,
+      subjectName,
+      duration,
+      defaultScope: 'with_answer',
+    });
+  });
+
+  btnClose?.addEventListener('click', closeDialog);
+  btnCancel?.addEventListener('click', closeDialog);
+  dialog?.addEventListener('click', (e) => {
+    if (e.target === dialog) closeDialog();
+  });
+
+  btnConfirm?.addEventListener('click', () => {
+    const scopeRadio = /** @type {HTMLInputElement|null} */ (
+      dialog?.querySelector('input[name="studentPrintScope"]:checked')
+    );
+    const scopeVal = scopeRadio ? scopeRadio.value : 'exam_only';
+    const printAreaEl = document.getElementById('student-print-area');
+    closeDialog();
+
+    printExamToPdf({
+      printAreaEl,
+      questions: pendingStudentPrint.questions,
+      roleMode: 'student',
+      meta: {
+        examTitle: 'ĐỀ ÔN LUYỆN TỰ HỌC',
+        subject: pendingStudentPrint.subjectName,
+        duration: pendingStudentPrint.duration,
+        exportScope: scopeVal === 'exam_only' ? 'exam_only' : 'full',
+        includeAnswerKey: scopeVal !== 'exam_only',
+        includeSolutions: scopeVal === 'with_solutions',
+        includeScoreScale: false,
+        note: 'Chúc bạn ôn tập hiệu quả cùng onluyendevbythkc.click!',
+      },
+    });
+  });
+}

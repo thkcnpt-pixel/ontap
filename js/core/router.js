@@ -115,7 +115,13 @@ export async function navigate(name, opts = {}) {
 
   // 2) Cùng màn hình: chỉ gọi lại enter để làm mới dữ liệu
   if (name === current) {
-    screens.get(name).hooks.enter?.(params);
+    try {
+      Promise.resolve(screens.get(name).hooks.enter?.(params)).catch((err) => {
+        console.error(`[router] enter "${name}" (async) lỗi:`, err);
+      });
+    } catch (err) {
+      console.error(`[router] enter "${name}" lỗi:`, err);
+    }
     return true;
   }
 
@@ -157,7 +163,9 @@ export async function navigate(name, opts = {}) {
 
   // 7) Hook enter
   try {
-    next.hooks.enter?.(params);
+    Promise.resolve(next.hooks.enter?.(params)).catch((err) => {
+      console.error(`[router] enter "${name}" (async) lỗi:`, err);
+    });
   } catch (err) {
     console.error(`[router] enter "${name}" lỗi:`, err);
   }

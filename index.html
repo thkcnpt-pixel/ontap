@@ -30,7 +30,7 @@
 
   <!-- ===================== PWA ===================== -->
   <link rel="manifest" href="manifest.json" />
-  <meta name="theme-color" content="#131722" />
+  <meta name="theme-color" content="#09090b" />
   <meta name="color-scheme" content="dark light" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -479,6 +479,12 @@
           </section>
 
           <!-- Nút Bắt đầu làm bài thật nổi bật ở cuối Màn hình 3 -->
+          <div style="display: grid; gap: 8px;">
+            <button type="button" id="btn-student-print-step3" class="btn btn--ghost btn--block" disabled>
+              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+              In đề luyện này (PDF A4)
+            </button>
+          </div>
           <button type="button" id="btn-start" class="btn btn--primary btn--block btn--cta" disabled>
             <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-15"/></svg> Bắt đầu làm bài ngay
           </button>
@@ -582,6 +588,7 @@
           <button type="button" id="btn-retry-wrong" class="btn btn--primary">Chỉ làm lại những câu sai</button>
           <button type="button" id="btn-result-remedial-ai" class="btn btn--ghost"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg> Sinh đề AI lấp lỗ hổng (12 câu)</button>
           <button type="button" id="btn-retry-all" class="btn btn--ghost">Làm lại toàn bộ</button>
+          <button type="button" id="btn-student-print-result" class="btn btn--ghost"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg> In đề &amp; Đáp án (PDF)</button>
           <button type="button" id="btn-result-home" class="btn btn--ghost">Về trang chủ</button>
         </div>
 
@@ -1335,6 +1342,47 @@
       <span class="history-item__score"></span>
     </li>
   </template>
+
+  <!-- Hộp thoại In đề dành cho Học sinh (PDF A4) -->
+  <dialog id="modal-student-print" class="modal" aria-labelledby="h-student-print">
+    <div class="modal__box">
+      <div class="modal__head">
+        <h2 id="h-student-print" class="modal__title">In Đề Ôn Luyện (PDF A4)</h2>
+        <button type="button" id="btn-close-student-print" class="icon-btn icon-btn--sm" aria-label="Đóng">✕</button>
+      </div>
+      <div class="modal__body" style="display: grid; gap: 12px;">
+        <div style="padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--c-border-strong); background: var(--c-surface); font-size: 0.85rem;">
+          <div style="font-weight: 700; margin-bottom: 4px;">Tiêu đề mặc định trên bản in Học sinh:</div>
+          <div style="color: var(--c-primary); font-weight: 600;">"Tài liệu ôn luyện thuộc web onluyendevbythkc.click"</div>
+        </div>
+        <p id="student-print-summary" class="muted small" style="margin: 0;"></p>
+        <div style="display: grid; gap: 8px;">
+          <label class="checkbox">
+            <input type="radio" name="studentPrintScope" value="exam_only" checked />
+            <span>Chỉ in đề luyện (để tự làm trên giấy)</span>
+          </label>
+          <label class="checkbox" id="student-print-ans-wrap">
+            <input type="radio" name="studentPrintScope" value="with_answer" />
+            <span>In đề + Bảng đáp án (ngắt sang trang cuối)</span>
+          </label>
+          <label class="checkbox" id="student-print-sol-wrap">
+            <input type="radio" name="studentPrintScope" value="with_solutions" />
+            <span>In đề + Đáp án + Lời giải chi tiết</span>
+          </label>
+        </div>
+        <p id="student-print-teacher-hint" class="muted small" hidden style="margin: 0;">
+          Bạn đang dùng tài khoản Giáo viên. Để chọn 4 mẫu chuẩn Bộ GD&amp;ĐT / đổi tên trường / trộn nhiều mã đề, hãy mở <a href="teacher_studio.html" style="color: var(--c-primary); font-weight: 600;">Teacher Studio</a>.
+        </p>
+      </div>
+      <div class="modal__foot" style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px;">
+        <button type="button" id="btn-cancel-student-print" class="btn btn--ghost">Hủy</button>
+        <button type="button" id="btn-confirm-student-print" class="btn btn--primary">In / Lưu PDF A4</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Vùng in ẩn dành cho Học sinh -->
+  <div id="student-print-area" aria-hidden="true"></div>
 
   <!-- ===================== SCRIPTS ===================== -->
   <!-- Entry point (ES Module, import Firebase v9 modular từ CDN gstatic) -->
