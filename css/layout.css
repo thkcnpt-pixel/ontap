@@ -176,22 +176,66 @@
 }
 
 @media (max-width: 767px) {
+  .topbar {
+    padding: calc(8px + var(--safe-top)) var(--sp-3) 8px;
+    gap: 6px 8px;
+    min-height: auto;
+  }
+  .topbar__info {
+    flex: 1 1 100%;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .topbar__name-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .topbar__display-name {
+    font-size: 0.95rem;
+    max-width: 150px;
+  }
+  .topbar__email {
+    display: none;
+  }
   .topbar__edit-name {
-    min-width: var(--tap-min);
-    min-height: var(--tap-min);
-    width: var(--tap-min);
-    height: var(--tap-min);
-    margin-block: 0;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
   }
   .topbar__edit-name::after {
-    inset: 0;
+    inset: -4px;
   }
-  .topbar .btn--sm,
-  .topbar .icon-btn--sm {
-    min-height: var(--tap-min);
+  .topbar__actions {
+    width: 100%;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 6px;
   }
-  .topbar .icon-btn--sm {
-    min-width: var(--tap-min);
+  .topbar .btn--sm {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 10px;
+    font-size: 0.8rem;
+  }
+  .topbar .icon-btn,
+  .topbar .theme-toggle-btn {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 520px) {
+  .topbar-btn-label {
+    display: none;
+  }
+  .container {
+    padding: 12px;
+    gap: 12px;
   }
 }
 

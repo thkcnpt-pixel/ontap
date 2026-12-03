@@ -3039,3 +3039,283 @@ body.has-ggb-modal {
   line-height: var(--lh-base);
 }
 
+
+/* ==========================================================================
+   v4.9.1 — MOBILE-FIRST RESPONSIVE POLISH & 60FPS GPU MICRO-ANIMATIONS
+   - Tối ưu hiển thị điện thoại (< 680px, < 560px, < 480px) không tràn ngang.
+   - Animation 100% GPU (transform + opacity), tự tắt khi prefers-reduced-motion.
+   Dev by Thkc
+   ========================================================================== */
+
+/* ---------- 1. Chống tràn ngang công thức KaTeX & văn bản câu hỏi ---------- */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding-block: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.question-card__text,
+.option__text,
+.tf-row__text {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* ---------- 2. Tối ưu AI Hero Banner, Wizard, Tabs & Forms trên Mobile ---------- */
+@media (max-width: 680px) {
+  /* Thanh 5 tab Giáo viên cuộn ngang 1 hàng mượt như app native */
+  .teacher-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    padding-bottom: 4px;
+  }
+  .teacher-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .teacher-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    scroll-snap-align: start;
+  }
+}
+
+@media (max-width: 640px) {
+  .ai-hero-banner {
+    padding: 14px;
+    gap: 10px;
+  }
+  .ai-hero-banner__main {
+    gap: 10px;
+  }
+  .ai-hero-banner__title {
+    font-size: 1rem;
+    line-height: 1.3;
+    margin: 2px 0;
+  }
+  #home-ai-primary-gap {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 0.8rem;
+  }
+  .ai-hero-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    width: 100%;
+  }
+  .ai-mini-stat {
+    min-width: 0;
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .ai-mini-stat small {
+    font-size: 0.7rem;
+  }
+  .ai-mini-stat strong {
+    font-size: 0.95rem;
+  }
+  .ai-hero-banner__actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+  .ai-hero-banner__actions .btn {
+    width: 100%;
+    justify-content: center;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+    line-height: 1.25;
+  }
+}
+
+@media (max-width: 560px) {
+  /* Đồng bộ toàn bộ Modal thành Bottom-Sheet gọn gàng trên điện thoại */
+  dialog.modal {
+    margin: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    border-radius: 18px 18px 0 0;
+  }
+  dialog.modal[open] {
+    animation: sheet-in 240ms var(--ease-out) both;
+  }
+}
+
+@media (max-width: 520px) {
+  /* Form Xin vào lớp & các hàng danh sách tự xếp gọn dễ bấm bằng ngón cái */
+  #form-join-class .lms-inline-form {
+    flex-wrap: wrap;
+  }
+  #form-join-class #input-student-fullname {
+    flex: 1 1 100%;
+    min-width: 100%;
+  }
+  #form-join-class #input-class-code {
+    flex: 1 1 110px;
+    max-width: none !important;
+  }
+  .lms-member-row,
+  .lms-exam-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .lms-member-actions {
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 480px) {
+  .ai-hero-banner .badge--info {
+    display: none;
+  }
+  .wizard-steps {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+  .wizard-step__label {
+    font-size: 0.75rem;
+  }
+  .wizard-step__num {
+    width: 22px;
+    height: 22px;
+    font-size: 0.75rem;
+  }
+  .panel {
+    padding: 12px;
+    gap: 10px;
+  }
+}
+
+/* ---------- 3. Hệ thống Micro-Animations 60fps (GPU-Only) ---------- */
+@keyframes screen-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pane-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes card-stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes option-pop {
+  0%   { transform: scale(0.985); }
+  55%  { transform: scale(1.012); }
+  100% { transform: scale(1); }
+}
+
+@keyframes score-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.screen:not([hidden]) {
+  animation: screen-enter 220ms var(--ease-out) both;
+}
+
+.wizard-pane:not([hidden]),
+.teacher-tab-pane:not([hidden]) {
+  animation: pane-in 200ms var(--ease-out) both;
+}
+
+.subject-card {
+  animation: card-stagger-in 240ms var(--ease-out) both;
+  transition: transform 160ms var(--ease-out),
+              border-color 160ms var(--ease-out),
+              box-shadow 180ms var(--ease-out);
+}
+.subject-card:nth-child(2) { animation-delay: 30ms; }
+.subject-card:nth-child(3) { animation-delay: 60ms; }
+.subject-card:nth-child(4) { animation-delay: 90ms; }
+.subject-card:nth-child(5) { animation-delay: 120ms; }
+.subject-card:nth-child(6) { animation-delay: 150ms; }
+
+@media (hover: hover) {
+  .subject-card:hover {
+    transform: translateY(-3px);
+  }
+}
+
+/* Phản hồi chạm tức thì trên cả Desktop & Mobile */
+.btn,
+.option,
+.tf-btn,
+.teacher-tab,
+.subject-card {
+  transition: transform 130ms var(--ease-out),
+              background-color 150ms var(--ease-out),
+              border-color 150ms var(--ease-out),
+              box-shadow 160ms var(--ease-out);
+}
+
+.btn:active:not(:disabled),
+.option:active:not(:disabled),
+.tf-btn:active:not(:disabled),
+.subject-card:active {
+  transform: scale(0.975);
+}
+
+.option.is-selected,
+.tf-btn[aria-checked="true"] {
+  animation: option-pop 180ms var(--ease-out);
+}
+
+.progress__bar {
+  transition: width 320ms var(--ease-out);
+}
+
+.score-ring {
+  animation: score-pop 320ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen:not([hidden]),
+  .wizard-pane:not([hidden]),
+  .teacher-tab-pane:not([hidden]),
+  .subject-card,
+  .option.is-selected,
+  .tf-btn[aria-checked="true"],
+  .score-ring,
+  dialog.modal[open] {
+    animation: none !important;
+    transition: none !important;
+  }
+}

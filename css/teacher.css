@@ -226,3 +226,16 @@
   border-radius: inherit;
   background: linear-gradient(90deg, var(--c-warning), var(--c-danger));
 }
+
+/* Mobile horizontal scroll polish cho bảng ma trận & bộ soạn câu hỏi */
+.blueprint-table-wrap {
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 560px) {
+  #qeditor-dialog .qeditor-body {
+    max-height: 70dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
