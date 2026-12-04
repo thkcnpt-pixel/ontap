@@ -89,11 +89,9 @@ export function initSettingsModal({ toast } = {}) {
   // Tự động đồng bộ UI mỗi khi settings thay đổi
   subscribe('settings', () => {
     syncStep3InlineSettingsUI();
-    renderSettingsSummary();
   });
 
   syncStep3InlineSettingsUI();
-  renderSettingsSummary();
 }
 
 /**
@@ -221,31 +219,4 @@ function setRadioValue(form, name, value) {
   radios.forEach((r) => {
     r.checked = r.value === value;
   });
-}
-
-/**
- * Render danh sách chip tóm tắt cài đặt ở `#settings-summary`.
- */
-export function renderSettingsSummary() {
-  const listEl = document.getElementById('settings-summary');
-  if (!listEl) return;
-
-  const s = getState('settings');
-  const chips = [
-    s.timeLimit > 0 ? `⏱ ${s.timeLimit} phút` : '⏱ Không giới hạn',
-    s.viewMode === 'single' ? '📱 Từng câu' : '📜 Cuộn toàn bộ',
-    s.shuffleQuestions ? '🔀 Xáo câu hỏi' : '🔢 Giữ thứ tự câu',
-    s.shuffleOptions ? '🎲 Xáo đáp án' : '🅰 Giữ thứ tự đáp án',
-    s.explainMode === 'instant' ? '💡 Giải thích ngay khi sai' : '💡 Giải thích sau khi nộp',
-  ];
-
-  listEl.innerHTML = '';
-  const frag = document.createDocumentFragment();
-  chips.forEach((text) => {
-    const li = document.createElement('li');
-    li.className = 'chip';
-    li.textContent = text;
-    frag.appendChild(li);
-  });
-  listEl.appendChild(frag);
 }

@@ -25,18 +25,22 @@ import {
   hydrateAiModel,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
-import {
-  requestJoinClassByCode,
-  fetchStudentClasses,
-  findAssignmentByCode,
-  loadQuestionsForAssignment,
-  fetchApprovedClassAssignmentsForStudent,
-} from '../services/classroom.service.js';
+let classroomModPromise = null;
+function ensureClassroomService() {
+  if (!classroomModPromise) {
+    classroomModPromise = import('../services/classroom.service.js').catch((err) => {
+      classroomModPromise = null;
+      throw err;
+    });
+  }
+  return classroomModPromise;
+}
 import { startQuiz } from '../quiz/controller.js';
 
 let toastFn = () => {};
 let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận thao tác?');
-let heavyPromise = null;
+let studentAiPromise = null;
+let teacherLmsPromise = null;
 
 function ensureTeacherCssLoaded() {
   if (document.querySelector('link[data-teacher-css="1"]')) return;
@@ -47,34 +51,49 @@ function ensureTeacherCssLoaded() {
   document.head.appendChild(link);
 }
 
-async function ensureHeavyLoaded({ withTeacherCss = false } = {}) {
-  if (withTeacherCss) ensureTeacherCssLoaded();
-  if (!heavyPromise) {
-    heavyPromise = import('./ai-lms-heavy.js')
+async function ensureStudentAiLoaded() {
+  if (!studentAiPromise) {
+    studentAiPromise = import('./student-ai-view.js')
+      .then((mod) => {
+        mod.initStudentAiOnce({ toast: toastFn });
+        return mod;
+      })
+      .catch((err) => {
+        studentAiPromise = null;
+        throw err;
+      });
+  }
+  return studentAiPromise;
+}
+
+async function ensureTeacherLmsLoaded() {
+  ensureTeacherCssLoaded();
+  if (!teacherLmsPromise) {
+    teacherLmsPromise = import('./teacher-lms-view.js')
       .then((mod) => {
         mod.initHeavyLmsOnce({ toast: toastFn, confirm: confirmFn });
         return mod;
       })
       .catch((err) => {
-        // Xóa cache Promise lỗi để lần mở/thử lại sau có thể tải lại bình thường
-        heavyPromise = null;
+        teacherLmsPromise = null;
         throw err;
       });
   }
-  return heavyPromise;
+  return teacherLmsPromise;
 }
 
-async function triggerQuickRemedial(subjectId = 'toan') {
+async function triggerQuickRemedial(subjectId = null) {
   try {
     toastFn('🧠 AI đang chọn 12 câu tối ưu nhất để lấp lỗ hổng kiến thức...', 'info');
-    const questions = await generateAdaptiveRemedialQuiz(subjectId, 12);
+    const remedial = await generateAdaptiveRemedialQuiz(subjectId, 12);
+    const questions = Array.isArray(remedial?.questions) ? remedial.questions : [];
     if (!questions.length) {
       toastFn('Chưa tìm thấy câu hỏi phù hợp cho môn này.', 'warning');
       return;
     }
     await startQuiz({
-      subjectId,
-      subjectName: '🧠 Đề AI Lấp Lỗ Hổng (Adaptive)',
+      subjectId: remedial.subjectId || subjectId,
+      subjectName: `${remedial.subjectName || 'Ôn tập'} · Đề AI Lấp Lỗ Hổng`,
       questions,
       isRemedial: true,
     });
@@ -172,7 +191,7 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
   document.getElementById('btn-open-ai-screen')?.addEventListener('click', () => navigate('ai'));
   document.getElementById('btn-ai-back-home')?.addEventListener('click', () => navigate('home'));
   document.getElementById('btn-home-quick-remedial')?.addEventListener('click', () => {
-    triggerQuickRemedial('toan');
+    triggerQuickRemedial(null);
   });
 
   // Học sinh: Nhập Mã Đề 6 số vào thi ngay
@@ -187,6 +206,7 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
     const btn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-submit-exam-code'));
     if (btn) btn.disabled = true;
     try {
+      const { findAssignmentByCode } = await ensureClassroomService();
       const { exam, questions } = await findAssignmentByCode(code);
       if (!questions.length) {
         toastFn('Không tải được câu hỏi của đề thi này.', 'error');
@@ -216,6 +236,7 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
     const btn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-submit-join-class'));
     if (btn) btn.disabled = true;
     try {
+      const { requestJoinClassByCode } = await ensureClassroomService();
       const { classDoc, member } = await requestJoinClassByCode({
         classCode: codeInput?.value || '',
         studentName: nameInput?.value || '',
@@ -307,6 +328,7 @@ export async function refreshStudentClassroomWidget() {
   const examsWrap = document.getElementById('student-assigned-exams-list');
   if (!classesWrap || !examsWrap) return;
 
+  const { fetchStudentClasses, fetchApprovedClassAssignmentsForStudent, loadQuestionsForAssignment } = await ensureClassroomService();
   const myClasses = await fetchStudentClasses();
   if (myClasses.length === 0) {
     classesWrap.innerHTML = '<span class="muted small">Bạn chưa tham gia lớp học nào. Nhập Mã Lớp 6 ký tự ở trên để gửi yêu cầu duyệt.</span>';
@@ -329,7 +351,7 @@ export async function refreshStudentClassroomWidget() {
       .join('');
   }
 
-  const assignedExams = await fetchApprovedClassAssignmentsForStudent();
+  const assignedExams = await fetchApprovedClassAssignmentsForStudent(myClasses);
   if (assignedExams.length === 0) {
     examsWrap.innerHTML = '<p class="muted small">Chưa có đề thi nào được giao cho lớp đã duyệt của bạn (hoặc bạn có thể nhập trực tiếp Mã Đề 6 số).</p>';
   } else {
@@ -367,7 +389,7 @@ export async function refreshStudentClassroomWidget() {
 /** Lazy-load & dựng Màn hình AI Chẩn đoán Học sinh. */
 export async function renderStudentAiDashboard() {
   try {
-    const mod = await ensureHeavyLoaded();
+    const mod = await ensureStudentAiLoaded();
     return await mod.renderStudentAiDashboard();
   } catch (err) {
     console.error('[ai-lms] Không thể tải module AI Dashboard:', err);
@@ -378,7 +400,7 @@ export async function renderStudentAiDashboard() {
 /** Lazy-load & dựng Không gian Giáo viên / Admin (chỉ nạp khi role hợp lệ vào #screen-teacher). */
 export async function renderTeacherLmsScreen(opts) {
   try {
-    const mod = await ensureHeavyLoaded({ withTeacherCss: true });
+    const mod = await ensureTeacherLmsLoaded();
     return await mod.renderTeacherLmsScreen(opts);
   } catch (err) {
     console.error('[ai-lms] Không thể tải Không gian Giáo viên:', err);

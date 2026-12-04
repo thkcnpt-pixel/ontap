@@ -38,7 +38,10 @@ jobs:
               const html = fs.readFileSync(htmlFile, "utf8");
               const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
               scripts.forEach((m, i) => {
-                if (m[0].includes("type=\"module\"")) return;
+                if (m[0].includes("type=\"module\"")) {
+                  new vm.SourceTextModule ? null : null;
+                  return;
+                }
                 new vm.Script(m[1], { filename: `${htmlFile}#script-${i}` });
               });
             }
@@ -70,7 +73,7 @@ jobs:
           node -e '
             const fs = require("fs");
             const path = require("path");
-            const targets = ["manifest.json", "firebase.json", ".firebaserc"];
+            const targets = ["manifest.json", "firebase.json", "firestore.indexes.json", ".firebaserc"];
             function walk(dir) {
               for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
                 const p = path.join(dir, e.name);

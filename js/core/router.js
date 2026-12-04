@@ -196,6 +196,24 @@ export async function navigate(name, opts = {}) {
 /** @param {PopStateEvent} event */
 async function handlePopState(event) {
   if (isHandlingPopState) return;
+
+  // Nếu có <dialog open> đang mở, ưu tiên đóng dialog trước thay vì rời màn hình
+  const openDialogs = [...document.querySelectorAll('dialog[open]')];
+  if (openDialogs.length > 0) {
+    isHandlingPopState = true;
+    history.pushState({ screen: current }, '');
+    const topDialog = openDialogs[openDialogs.length - 1];
+    try {
+      if (typeof topDialog.close === 'function') topDialog.close();
+      else topDialog.removeAttribute('open');
+    } catch { /* ignore */ }
+    if (!document.querySelector('dialog[open]')) {
+      document.body.classList.remove('is-locked');
+    }
+    setTimeout(() => { isHandlingPopState = false; }, 0);
+    return;
+  }
+
   const target = event.state?.screen;
   if (!target || !screens.has(target)) return;
 

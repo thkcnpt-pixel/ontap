@@ -17,38 +17,6 @@ const TYPE_BADGES = {
    KaTeX Auto-render
    -------------------------------------------------------------------------- */
 
-/**
- * Render công thức Toán học (inline `$...$`, `\(...\)` và block `$$...$$`, `\[...\]`)
- * bên trong phần tử `root`. Nếu script KaTeX (defer) chưa kịp tải xong, tự thử lại ngắn.
- * @param {HTMLElement} root
- */
-export function renderMath(root) {
-  if (!root) return;
-
-  const run = () => {
-    if (typeof window.renderMathInElement !== 'function') return false;
-    try {
-      window.renderMathInElement(root, {
-        delimiters: [
-          { left: '$$', right: '$$', display: true },
-          { left: '\\[', right: '\\]', display: true },
-          { left: '$', right: '$', display: false },
-          { left: '\\(', right: '\\)', display: false },
-        ],
-        throwOnError: false,
-        strict: 'ignore',
-      });
-    } catch (err) {
-      console.warn('[renderer] KaTeX render lỗi:', err);
-    }
-    return true;
-  };
-
-  if (!run()) {
-    window.addEventListener('load', () => run(), { once: true });
-  }
-}
-
 /* --------------------------------------------------------------------------
    Dựng 1 thẻ câu hỏi (.question-card)
    -------------------------------------------------------------------------- */
@@ -84,11 +52,26 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
   card.dataset.index = String(displayIndex);
   card.dataset.type = question.type;
 
-  // Header: Câu X + nhãn loại câu
+  // Header: Câu X + nhãn loại câu + nút gắn cờ phân vân
   const indexEl = card.querySelector('.question-card__index');
   const typeEl = card.querySelector('.question-card__type');
   indexEl.textContent = `Câu ${displayIndex + 1}`;
   typeEl.textContent = TYPE_BADGES[question.type] || 'Câu hỏi';
+  const headEl = card.querySelector('.question-card__head');
+  if (headEl && !headEl.querySelector('.btn-flag-question')) {
+    const flagBtn = document.createElement('button');
+    flagBtn.type = 'button';
+    flagBtn.className = 'btn btn--ghost btn--sm btn-flag-question';
+    flagBtn.dataset.qid = question.key;
+    flagBtn.setAttribute('aria-pressed', opts.flagged ? 'true' : 'false');
+    flagBtn.title = 'Đánh dấu câu phân vân';
+    flagBtn.innerHTML = '<svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>';
+    if (opts.flagged) flagBtn.classList.add('is-flagged');
+    if (typeof opts.onFlag === 'function') {
+      flagBtn.addEventListener('click', () => opts.onFlag(question.key, flagBtn));
+    }
+    headEl.appendChild(flagBtn);
+  }
 
   // Nội dung câu hỏi (dùng textContent để an toàn XSS, KaTeX sẽ parse công thức sau)
   const bodyEl = card.querySelector('.question-card__body');
@@ -294,9 +277,10 @@ export function syncQuestionCardState(card, question, state = {}) {
     showExplanation = false,
     openExplanation = false,
     locked = false,
+    subjectId = null,
   } = state;
 
-  const grade = gradeQuestion(question, userAnswer);
+  const grade = gradeQuestion(question, userAnswer, { subjectId: subjectId || question.subjectId });
   const feedbackEl = /** @type {HTMLElement} */ (card.querySelector('.question-card__feedback'));
   const accEl = /** @type {HTMLElement} */ (card.querySelector('.accordion'));
   const accTrigger = /** @type {HTMLButtonElement} */ (card.querySelector('.accordion__trigger'));
@@ -445,7 +429,7 @@ export function renderPalette(paletteEl, questions, onSelect) {
  * @param {number} currentIndex
  * @param {string} viewMode  'scroll' | 'single'
  */
-export function updatePaletteState(paletteEl, questions, answers, checked, currentIndex, viewMode) {
+export function updatePaletteState(paletteEl, questions, answers, checked, currentIndex, viewMode, subjectId = null, flagged = null) {
   if (!paletteEl) return;
   const items = paletteEl.querySelectorAll('.palette__item');
 
@@ -457,13 +441,17 @@ export function updatePaletteState(paletteEl, questions, answers, checked, curre
     const hasAns = isAnswered(ans, q);
     const isChecked = Boolean(checked?.[q.key]);
 
-    btn.classList.remove('is-answered', 'is-correct', 'is-wrong', 'is-current');
+    btn.classList.remove('is-answered', 'is-correct', 'is-wrong', 'is-current', 'is-flagged');
 
     if (isChecked) {
-      const g = gradeQuestion(q, ans);
+      const g = gradeQuestion(q, ans, { subjectId: subjectId || q.subjectId });
       btn.classList.add(g.isCorrect ? 'is-correct' : 'is-wrong');
     } else if (hasAns) {
       btn.classList.add('is-answered');
+    }
+
+    if (flagged?.[q.key]) {
+      btn.classList.add('is-flagged');
     }
 
     if (viewMode === 'single' && idx === currentIndex) {

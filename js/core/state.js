@@ -7,13 +7,6 @@
    Hằng số
    -------------------------------------------------------------------------- */
 
-/** Các phần ôn (dạng câu hỏi) theo format đề mới. */
-export const QUIZ_PARTS = Object.freeze([
-  { id: 1, type: 'mcq', label: 'Phần 1: Trắc nghiệm nhiều lựa chọn' },
-  { id: 2, type: 'truefalse', label: 'Phần 2: Trắc nghiệm Đúng/Sai' },
-  { id: 3, type: 'short', label: 'Phần 3: Trắc nghiệm Trả lời ngắn' },
-]);
-
 /** Cài đặt mặc định (được đồng bộ lên users/{uid}.settings). */
 export const DEFAULT_SETTINGS = Object.freeze({
   timeLimit: 15,            // phút; 0 = không giới hạn
@@ -210,11 +203,6 @@ export function cacheSettings(uid, settings) {
   } catch (err) {
     console.warn('[state] Không thể cache cài đặt:', err);
   }
-}
-
-/** Làm sạch phiên làm bài. */
-export function resetQuiz() {
-  setState('quiz', createEmptyQuiz());
 }
 
 /** Xóa toàn bộ dữ liệu phiên khi đăng xuất (giữ danh sách môn đã tải). */

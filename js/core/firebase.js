@@ -11,6 +11,8 @@ import {
   setPersistence,
   browserLocalPersistence,
   signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -39,6 +41,7 @@ import {
   increment,
   arrayUnion,
   arrayRemove,
+  deleteField,
 } from 'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js';
 
 /* ---------- Cấu hình dự án ---------- */
@@ -62,12 +65,14 @@ export const COLLECTIONS = Object.freeze({
   HISTORY: 'history',               // sub-collection: users/{uid}/history/{id}
   LOGIN_LOGS: 'login_logs',
   CLASSES: 'classes',               // classes/{classId}
-  MEMBERS: 'members',               // sub-collection: classes/{classId}/members/{studentUid}
+  CLASS_CODES: 'class_codes',       // class_codes/{code} — Tra cứu nhanh mã lớp không lộ membersMap
   ASSIGNMENTS: 'assignments',       // assignments/{examId}
+  EXAM_CODES: 'exam_codes',         // exam_codes/{code} — Tra cứu nhanh mã đề không cần list assignments
   SUBMISSIONS: 'submissions',       // sub-collection: assignments/{examId}/submissions/{studentUid}
   SYSTEM_META: 'system_meta',       // system_meta/catalog_manifest — 1-read Delta-Sync manifest
   PACKS_OVERLAY: 'question_packs_overlay', // question_packs_overlay/{packId} — Hot-Overlay packs
-  TEACHER_EXAMS: 'teacher_exams',   // teacher_exams/{examId} — Đề riêng giáo viên nguyên khối
+  TEACHER_EXAMS: 'teacher_exams',   // teacher_exams/{examId} — Đề riêng giáo viên nguyên khối (không kèm đáp án)
+  TEACHER_EXAM_KEYS: 'teacher_exam_keys', // teacher_exam_keys/{examId} — Đáp án mở khóa sau khi nộp bài (Commit-then-Reveal)
   CANDIDATE_QUESTIONS: 'candidate_questions', // candidate_questions/{qId} — Kho ứng viên chờ kiểm định
   QUESTION_REPORTS: 'question_reports', // question_reports/{reportId} — Báo lỗi câu hỏi / nhãn
   TEACHER_REQUESTS: 'teacher_requests', // teacher_requests/{uid} — Đơn xin cấp quyền Giáo viên (1 đơn/tài khoản)
@@ -98,6 +103,8 @@ export const authReady = setPersistence(auth, browserLocalPersistence).catch((er
 export {
   // Auth
   signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -123,4 +130,5 @@ export {
   increment,
   arrayUnion,
   arrayRemove,
+  deleteField,
 };

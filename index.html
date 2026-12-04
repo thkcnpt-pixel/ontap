@@ -190,7 +190,11 @@
             <span class="btn__spinner" aria-hidden="true"></span>
           </button>
 
-          <p class="form__hint">Dùng Gmail đăng nhập ngay, hoặc nhập tài khoản được quản trị viên cấp.</p>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <button type="button" id="btn-toggle-register-mode" class="btn btn--ghost btn--sm">Chưa có tài khoản? Đăng ký</button>
+            <button type="button" id="btn-forgot-password" class="btn btn--ghost btn--sm">Quên mật khẩu?</button>
+          </div>
+          <p class="form__hint">Dùng Gmail đăng nhập ngay, hoặc nhập / đăng ký tài khoản bằng Email.</p>
         </form>
       </div>
 
@@ -343,6 +347,10 @@
             <h2 id="h-category" class="panel__title"><span class="step">2</span> Chọn chuyên đề &amp; mức độ</h2>
             <p class="muted small">Mở một chuyên đề, rồi chọn mức độ (Nhận biết → Vận dụng cao) hoặc ôn tất cả mức độ:</p>
 
+            <div class="form__group" style="margin:8px 0 12px">
+              <input id="step2-topic-search" type="search" class="input" placeholder="Tìm nhanh chuyên đề..." aria-label="Tìm nhanh chuyên đề" autocomplete="off" />
+            </div>
+
             <!-- JS dựng danh sách chuyên đề từ data/catalog.json -->
             <div id="category-accordion-list" class="category-list"></div>
           </section>
@@ -407,6 +415,20 @@
           </section>
 
           <!-- Cấu hình & Tùy chỉnh trực tiếp ngay tại Bước 3 (Thu gọn tối đa mặc định, chỉ hiện khi bấm Mở rộng) -->
+          <section class="panel panel--compact" aria-label="Số lượng câu hỏi">
+            <div class="form__group" style="margin:0">
+              <span class="form__label">Số lượng câu &amp; Chế độ đề</span>
+              <div class="segmented" style="flex-wrap:wrap">
+                <label class="segmented__item"><input type="radio" name="step3QuestionLimit" value="all" checked /><span>Tất cả</span></label>
+                <label class="segmented__item"><input type="radio" name="step3QuestionLimit" value="15" /><span>15 câu</span></label>
+                <label class="segmented__item"><input type="radio" name="step3QuestionLimit" value="25" /><span>25 câu</span></label>
+                <label class="segmented__item"><input type="radio" name="step3QuestionLimit" value="40" /><span>40 câu</span></label>
+                <label class="segmented__item"><input type="radio" name="step3QuestionLimit" value="thpt2025" /><span>Đề chuẩn THPT 2025</span></label>
+              </div>
+              <p id="step3-limit-hint" class="form__hint">Chọn "Đề chuẩn THPT 2025" để tự động rút ngẫu nhiên đúng cấu trúc đề thi tốt nghiệp và thời gian chuẩn.</p>
+            </div>
+          </section>
+
           <section id="step3-settings-panel" class="panel panel--compact" aria-labelledby="h-inline-settings">
             <div class="panel__head">
               <h2 id="h-inline-settings" class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg><span>Tùy chỉnh làm bài</span></h2>
@@ -418,7 +440,7 @@
                 <label for="step3-time" class="form__label">
                   Thời gian làm bài: <strong><output id="step3-time-output" for="step3-time">15</output> phút</strong>
                 </label>
-                <input type="range" id="step3-time" min="0" max="120" step="5" value="15" class="range" />
+                <input type="range" id="step3-time" min="0" max="180" step="5" value="15" class="range" />
                 <p class="form__hint">Kéo về 0 để làm bài không giới hạn thời gian.</p>
               </div>
 
@@ -475,7 +497,7 @@
               </label>
             </div>
 
-            <ul id="settings-summary" class="chip-list" hidden></ul>
+
           </section>
 
           <!-- Nút Bắt đầu làm bài thật nổi bật ở cuối Màn hình 3 -->
@@ -519,6 +541,7 @@
             <span class="switch__track"><span class="switch__thumb"></span></span>
             <span class="switch__label">Từng câu</span>
           </label>
+          <button type="button" id="btn-quiz-pause" class="icon-btn icon-btn--sm" aria-label="Tạm dừng" title="Tạm dừng đồng hồ" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
           <button type="button" class="icon-btn icon-btn--sm" data-action="open-settings" aria-label="Cài đặt" title="Cài đặt"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-6"/></svg></button>
         </div>
 
@@ -659,12 +682,13 @@
           <section class="panel">
             <div class="panel__head">
               <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/></svg><span>Bản Đồ Năng Lực 6 Trục (Radar)</span></h2>
-              <div class="chip-list">
+              <div id="ai-radar-subj-chips" class="chip-list">
                 <button type="button" class="btn btn--ghost btn--sm is-active" data-ai-radar-subj="toan">Toán</button>
                 <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="vatly">Vật lí</button>
                 <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="hoahoc">Hóa học</button>
                 <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="sinhhoc">Sinh học</button>
                 <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="tinhoc">Tin học</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="tienganh">Tiếng Anh</button>
               </div>
             </div>
             <div id="ai-radar-svg-wrap" class="ai-radar-wrap"></div>
@@ -698,8 +722,8 @@
           <div id="ai-archetypes-grid" class="ai-archetypes-grid"></div>
         </section>
 
-        <!-- Cấu hình Trợ lý AI -->
-        <section class="panel">
+        <!-- Cấu hình Trợ lý AI (chỉ hiển thị cho Giáo viên / Admin) -->
+        <section id="ai-advanced-config-panel" class="panel" hidden>
           <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span>Cấu Hình Trợ Lý AI</span></h2>
           <form id="form-gemini-key" class="form" style="margin-top:8px">
             <div class="lms-inline-form">
@@ -729,7 +753,6 @@
         </div>
         <div class="topbar__actions">
           <button type="button" id="btn-teacher-switch-student" class="btn btn--ghost btn--sm" title="Chuyển sang giao diện Học sinh"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-4"/></svg> Học sinh</button>
-          <a href="teacher_studio.html" class="btn btn--ghost btn--sm" title="Mở công cụ trộn và in đề A4"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-18"/></svg> Teacher Studio</a>
           <button type="button" class="btn btn--ghost btn--sm" data-action="open-guide" data-guide-mode="teacher" title="Hướng dẫn sử dụng cho Giáo viên"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-5"/></svg> <span class="topbar-btn-label">Hướng dẫn</span></button>
           <button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-1"/></svg></button>
           <button type="button" id="btn-teacher-logout" class="icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-7"/></svg></button>
@@ -744,6 +767,7 @@
           <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="ingest"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-20"/></svg> Đưa đề riêng</button>
           <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="analytics"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg> Thống kê &amp; Kiểm duyệt</button>
           <button type="button" id="tab-admin-teachers" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="admin-teachers" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg> Duyệt Giáo viên <span id="admin-teacher-req-badge" class="badge badge--warn" hidden>0</span></button>
+          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="print-studio"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg> Kho &amp; Xuất Đề In A4</button>
         </nav>
 
         <!-- TAB 1: QUẢN LÝ LỚP HỌC & DUYỆT HỌC SINH (TỐI ĐA 5 LỚP) -->
@@ -995,6 +1019,63 @@
           </section>
         </div>
 
+        <!-- TAB 6: KHO CÂU HỎI & XUẤT BẢN IN ĐỀ THI PDF / WORD A4 -->
+        <div class="teacher-tab-pane" data-teacher-pane="print-studio" hidden>
+          <section class="panel">
+            <div class="panel__head">
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg><span>Kho Câu Hỏi &amp; Xuất Đề In A4 (PDF / Word)</span></h2>
+              <span id="studio-inline-cart-count" class="badge badge--info">0 câu trong Giỏ</span>
+            </div>
+            <p id="studio-inline-cart-breakdown" class="small muted" style="margin:0 0 10px">Phần I: 0 · Phần II: 0 · Phần III: 0</p>
+
+            <div class="lms-dual-grid" style="margin-bottom:10px">
+              <div class="lms-box">
+                <label class="form__label" for="studio-inline-subject">Chọn Môn / Chuyên đề / Mức độ / Phần</label>
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
+                  <select id="studio-inline-subject" class="input"></select>
+                  <select id="studio-inline-topic" class="input"></select>
+                  <select id="studio-inline-level" class="input"></select>
+                  <select id="studio-inline-part" class="input">
+                    <option value="">Tất cả 3 phần</option>
+                    <option value="1">Phần I (MCQ)</option>
+                    <option value="2">Phần II (Đúng/Sai)</option>
+                    <option value="3">Phần III (Trả lời ngắn)</option>
+                  </select>
+                </div>
+                <input id="studio-inline-search" type="search" class="input" placeholder="Tìm nhanh nội dung / mã câu..." style="margin-top:8px" />
+              </div>
+
+              <div class="lms-box">
+                <label class="form__label" for="studio-inline-exam-title">Thông tin Đề &amp; Cấu hình Xuất bản</label>
+                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
+                  <input id="studio-inline-exam-title" type="text" class="input" placeholder="Tên đề kiểm tra..." value="ĐỀ KIỂM TRA ĐỊNH KỲ" />
+                  <select id="studio-inline-template" class="input"></select>
+                  <input id="studio-inline-dept" type="text" class="input" placeholder="Sở GD&amp;ĐT" value="SỞ GD&amp;ĐT" />
+                  <input id="studio-inline-school" type="text" class="input" placeholder="Trường THPT" value="TRƯỜNG THPT" />
+                  <input id="studio-inline-duration" type="number" class="input" min="5" max="180" value="45" title="Thời gian (phút)" />
+                  <input id="studio-inline-variants" type="number" class="input" min="1" max="8" value="1" title="Số mã đề trộn" />
+                  <input id="studio-inline-code" type="text" class="input" placeholder="Mã đề (VD: 101)" value="101" />
+                  <select id="studio-inline-class" class="input" title="Giao cho lớp (nếu phát hành Online)"></select>
+                </div>
+                <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+                  <label class="small"><input type="checkbox" id="studio-inline-inc-ans" checked /> Kèm bảng đáp án</label>
+                  <label class="small"><input type="checkbox" id="studio-inline-inc-sol" /> Kèm lời giải chi tiết</label>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <button type="button" id="btn-studio-shuffle-cart" class="btn btn--ghost btn--sm">Trộn thứ tự Giỏ</button>
+              <button type="button" id="btn-studio-clear-cart" class="btn btn--ghost btn--sm">Xóa Giỏ</button>
+              <button type="button" id="btn-studio-publish-online" class="btn btn--ghost btn--sm">Giao Đề Online (Mã 6 số)</button>
+              <button type="button" id="btn-studio-print-pdf" class="btn btn--primary btn--sm">Xuất PDF A4</button>
+              <button type="button" id="btn-studio-export-word" class="btn btn--ghost btn--sm">Xuất Word (.doc)</button>
+            </div>
+
+            <div id="studio-inline-pool-list" class="blueprint-draft-box" style="max-height:360px"></div>
+          </section>
+        </div>
+
         <!-- TAB 5 (CHỈ ADMIN): PHÊ DUYỆT & QUẢN LÝ TÀI KHOẢN GIÁO VIÊN -->
         <div class="teacher-tab-pane" data-teacher-pane="admin-teachers" hidden>
           <section class="panel">
@@ -1179,7 +1260,7 @@
           <label for="set-time" class="form__label">
             Thời gian làm bài: <strong><output id="set-time-output" for="set-time">15</output> phút</strong>
           </label>
-          <input type="range" id="set-time" name="timeLimit" min="0" max="120" step="5" value="15" class="range" />
+          <input type="range" id="set-time" name="timeLimit" min="0" max="180" step="5" value="15" class="range" />
           <p class="form__hint">Đặt 0 để làm bài không giới hạn thời gian.</p>
         </div>
 

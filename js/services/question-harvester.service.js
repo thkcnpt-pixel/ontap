@@ -380,9 +380,12 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
     }
   }
 
-  // Đẩy toàn bộ các câu đạt chuẩn vào Lớp phủ Ngân hàng chung (Delta-Sync)
-  for (const [pid, qs] of promotedByPack.entries()) {
-    await upsertQuestionsToPackOverlay(pid, qs);
+  // Đẩy toàn bộ các câu đạt chuẩn vào Lớp phủ Ngân hàng chung (Delta-Sync - chỉ Admin)
+  if (promotedByPack.size > 0) {
+    assertAdminVerified();
+    for (const [pid, qs] of promotedByPack.entries()) {
+      await upsertQuestionsToPackOverlay(pid, qs);
+    }
   }
 
   // Cập nhật lại cache local
@@ -401,6 +404,18 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
   };
 }
 
+function assertAdminVerified() {
+  const user = getState('user') || auth.currentUser;
+  const fbUser = auth.currentUser;
+  const isAdmin = user?.role === 'admin' || user?.email === ADMIN_EMAIL || fbUser?.email === ADMIN_EMAIL;
+  if (!isAdmin) {
+    throw new Error('Chỉ Quản trị viên mới có quyền cập nhật Kho câu hỏi chung (question_packs_overlay).');
+  }
+  if (fbUser && fbUser.emailVerified === false) {
+    throw new Error('Tài khoản Quản trị viên cần xác minh email trước khi ghi Kho câu hỏi chung.');
+  }
+}
+
 /**
  * Duyệt tay 1 chạm (dành cho Admin / Tổ trưởng chuyên môn) đối với câu ứng viên ở trạng thái `review_needed`.
  */
@@ -410,6 +425,7 @@ export async function manuallyPromoteOrRejectCandidate(candidateId, decision = '
   if (!target) throw new Error('Không tìm thấy câu hỏi ứng viên.');
 
   if (decision === 'promote') {
+    assertAdminVerified();
     const pid = target.targetPackId || packIdOf(target.subjectId, target.topicId, target.levelId);
     if (!pid) throw new Error('Không xác định được Pack đích của câu hỏi.');
     await upsertQuestionsToPackOverlay(pid, [{ ...target.questionData, status: 'active' }]);
@@ -568,6 +584,7 @@ export async function fetchQuestionErrataReports() {
  * Nếu đổi chuyên đề hoặc mức độ: đánh dấu ẩn ở pack cũ (`targetPackId` trỏ sang pack mới) và ghi câu hỏi vào pack mới.
  */
 export async function applyHotfixFromErrataReport(report, patch = {}) {
+  assertAdminVerified();
   if (!report?.questionSnapshot?.id) throw new Error('Báo cáo thiếu dữ liệu câu hỏi gốc.');
   const snap = report.questionSnapshot;
 

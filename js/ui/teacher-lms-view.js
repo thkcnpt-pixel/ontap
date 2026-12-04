@@ -19,14 +19,7 @@
    ========================================================================== */
 
 import { getState } from '../core/state.js';
-import { navigate } from '../core/router.js';
 import { escapeHtml, isSafeResourceUrl } from '../core/dom.js';
-import {
-  getSavedAiProxyUrl,
-  saveAiProxyUrl,
-  getSavedGeminiKey,
-  saveGeminiKey,
-} from '../core/ai-config.js';
 import {
   fetchMyTeacherRequest,
   submitTeacherRequest,
@@ -36,13 +29,6 @@ import {
   rejectTeacherRequest,
   revokeTeacherRole,
 } from '../services/profile.service.js';
-import {
-  BKT_PRIORS,
-  ERROR_ARCHETYPES,
-  SUBJECT_SKILL_AXES,
-  hydrateAiModel,
-  generateAdaptiveRemedialQuiz,
-} from '../services/ai-diagnostic.service.js';
 import {
   MAX_CLASSES_PER_TEACHER,
   createClassroom,
@@ -55,6 +41,8 @@ import {
   swapDraftQuestion,
   fetchTeacherAssignments,
   deleteAssignment,
+  toggleAssignmentStatus,
+  setSubmissionApprovalStatus,
   fetchSubmissionsAndAnalyzeClass,
 } from '../services/classroom.service.js';
 import { ADMIN_EMAIL } from '../core/firebase.js';
@@ -65,15 +53,14 @@ import {
   getBlueprintInventory,
   exportAllOverlaysSnapshot,
 } from '../services/data.service.js';
-import { startQuiz } from '../quiz/controller.js';
+import { initTeacherPrintStudio, addQuestionsToPrintCart } from './teacher-print-studio.js';
 
-// Lazy-load 2 module nặng của Giáo viên (72.4 KB) — Học sinh không bao giờ phải tải lúc mở app!
+// Lazy-load 2 module nặng của Giáo viên — Học sinh không bao giờ phải tải lúc mở app!
 const loadExamIngest = () => import('../services/exam-ingest.service.js');
 const loadHarvester = () => import('../services/question-harvester.service.js');
 
 let toastFn = () => {};
 let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận thao tác?');
-let selectedRadarSubject = 'toan';
 let activeTeacherExamId = null;
 
 function activateTeacherTab(tabKey) {
@@ -96,6 +83,8 @@ function activateTeacherTab(tabKey) {
     }
   } else if (key === 'admin-teachers') {
     renderAdminTeacherRequestsPane().catch(() => {});
+  } else if (key === 'print-studio') {
+    initTeacherPrintStudio({ toast: toastFn });
   }
 }
 
@@ -120,53 +109,6 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     btn.addEventListener('click', () => {
       activateTeacherTab(/** @type {HTMLElement} */ (btn).dataset.teacherTab || 'classes');
     });
-  });
-
-  // 3) Chọn môn trên Biểu đồ Radar AI
-  document.querySelectorAll('[data-ai-radar-subj]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      selectedRadarSubject = /** @type {HTMLElement} */ (btn).dataset.aiRadarSubj || 'toan';
-      document.querySelectorAll('[data-ai-radar-subj]').forEach((b) => {
-        b.classList.toggle('is-active', /** @type {HTMLElement} */ (b).dataset.aiRadarSubj === selectedRadarSubject);
-      });
-      renderStudentAiDashboard();
-    });
-  });
-
-  // 4) Nút Sinh Đề AI Lấp Lỗ Hổng trên màn hình AI & Nút Chạy AI Suy Luận Sâu
-  document.getElementById('btn-start-ai-remedial')?.addEventListener('click', async () => {
-    await triggerAdaptiveRemedialQuiz(selectedRadarSubject);
-  });
-  document.getElementById('btn-run-deep-ai')?.addEventListener('click', async () => {
-    const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-run-deep-ai'));
-    if (btn?.disabled) return;
-    if (btn) {
-      btn.disabled = true;
-      btn.setAttribute('aria-busy', 'true');
-    }
-    try {
-      await renderNeuroSymbolicTreeAndReasoning({ forceLlm: true });
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.removeAttribute('aria-busy');
-      }
-    }
-  });
-
-  // 5) Lưu Cloudflare Worker Proxy URL & Gemini API Key (LLM Suy luận)
-  document.getElementById('form-gemini-key')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const proxyInput = /** @type {HTMLInputElement} */ (document.getElementById('input-ai-proxy-url'));
-    const keyInput = /** @type {HTMLInputElement} */ (document.getElementById('input-gemini-key'));
-    saveAiProxyUrl(proxyInput?.value || '');
-    saveGeminiKey(keyInput?.value || '');
-    toastFn(
-      proxyInput?.value?.trim() || keyInput?.value?.trim()
-        ? '✓ Đã lưu cấu hình Lõi AI Suy luận (Gemini 3.5 Flash Lite + Mạng Nơ-ron MLP).'
-        : 'Đã xóa cấu hình LLM ngoài (Chạy bằng Mạng Nơ-ron MLP + Symbolic Reasoner nội bộ).',
-      'success'
-    );
   });
 
   // 8) Giáo viên: Tạo lớp học mới
@@ -478,221 +420,6 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     }
   });
 }
-
-async function triggerAdaptiveRemedialQuiz(subjectId = 'toan') {
-  toastFn('🧠 AI đang tính toán xác suất BKT và rút trích bộ câu hỏi lấp lỗ hổng...', 'info');
-  try {
-    const remedial = await generateAdaptiveRemedialQuiz(subjectId, 12);
-    if (!remedial.questions.length) {
-      toastFn('Chưa có câu hỏi nào trong môn này.', 'warning');
-      return;
-    }
-    toastFn(`🎯 ${remedial.focusSummary}`, 'success');
-    await startQuiz({
-      subjectId: remedial.subjectId,
-      subjectName: remedial.subjectName,
-      questions: remedial.questions,
-      isRetry: false,
-      isRemedial: true,
-    });
-  } catch (err) {
-    console.error('[ai-ui] Lỗi tạo đề khắc phục:', err);
-    toastFn('Không thể khởi tạo đề khắc phục lúc này.', 'error');
-  }
-}
-
-/* --------------------------------------------------------------------------
-   ĐỒNG BỘ CHẾ ĐỘ HỌC SINH <-> GIÁO VIÊN TRÊN TOPBAR & TRANG CHỦ
-   -------------------------------------------------------------------------- */
-
-/* (Các hàm nhẹ trên Trang chủ đã được tách sang js/ui/ai-lms-dashboard.js) */
-
-/* --------------------------------------------------------------------------
-   MÀN HÌNH 5: TRUNG TÂM CHẨN ĐOÁN NĂNG LỰC AI (BKT + IRT + RADAR SVG)
-   -------------------------------------------------------------------------- */
-
-export function renderStudentAiDashboard() {
-  const model = getState('aiModel') || hydrateAiModel();
-
-  // 1) Chỉ số tổng quan
-  const setTxt = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = String(val);
-  };
-  setTxt('ai-dash-predicted', `${model.predictedScore10 || 5.5} / 10`);
-  setTxt('ai-dash-confidence', `${Math.round((model.confidence || 0.25) * 100)}%`);
-  setTxt('ai-dash-theta', (model.theta >= 0 ? `+${model.theta}` : String(model.theta || 0)));
-  setTxt('ai-dash-total-q', `${model.totalQuestionsAnswered || 0} câu (${model.totalQuizzes || 0} đề)`);
-
-  // Điền sẵn Proxy URL & Gemini key nếu có
-  const proxyInput = /** @type {HTMLInputElement} */ (document.getElementById('input-ai-proxy-url'));
-  if (proxyInput) proxyInput.value = getSavedAiProxyUrl();
-  const keyInput = /** @type {HTMLInputElement} */ (document.getElementById('input-gemini-key'));
-  if (keyInput) keyInput.value = getSavedGeminiKey();
-
-  // Kích hoạt vẽ Cây Tri Thức Đa Tầng & Suy Luận Neuro-Symbolic
-  renderNeuroSymbolicTreeAndReasoning({ forceLlm: false });
-
-  // 2) Vẽ Biểu đồ Radar 6 trục bằng SVG & render KaTeX trên mô tả BKT (#screen-ai)
-  const radarContainer = document.getElementById('ai-radar-svg-wrap');
-  if (radarContainer) {
-    const axes = SUBJECT_SKILL_AXES[selectedRadarSubject] || SUBJECT_SKILL_AXES.toan;
-    const values = axes.map((ax) => {
-      const sk = model.skills?.[`${selectedRadarSubject}:${ax.id}`];
-      return {
-        label: ax.short,
-        fullLabel: ax.label,
-        mastery: sk ? Math.round(sk.mastery * 100) : 50,
-        attempts: sk ? sk.attempts : 0,
-      };
-    });
-    radarContainer.innerHTML = buildRadarChartSvg(values);
-  }
-  renderKaTeXSafe(document.getElementById('screen-ai'));
-
-  // 3) Vẽ Phễu Nhận Thức 4 Mức Độ (NB, TH, VD, VDC) & Phân tích Đứt gãy 4 mệnh đề a, b, c, d
-  const cogContainer = document.getElementById('ai-cognitive-bars');
-  if (cogContainer) {
-    const levels = ['NB', 'TH', 'VD', 'VDC'];
-    cogContainer.innerHTML = levels
-      .map((lv) => {
-        const item = model.cognitiveLevels?.[lv] || { mastery: BKT_PRIORS[lv].pInit, attempts: 0, correct: 0 };
-        const pct = Math.round((item.mastery || 0) * 100);
-        const color = pct >= 75 ? '#9ece6a' : pct >= 50 ? '#7aa2f7' : '#f7768e';
-        return `
-          <div class="ai-bar-row">
-            <div class="ai-bar-row__head">
-              <strong>${BKT_PRIORS[lv].label} (${lv})</strong>
-              <span>Xác suất BKT: <strong style="color:${color}">${pct}%</strong> <small class="muted">(${item.correct}/${item.attempts} lượt)</small></span>
-            </div>
-            <div class="ai-bar-track">
-              <div class="ai-bar-fill" style="width:${pct}%;background:${color}"></div>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-  }
-
-  const stmtContainer = document.getElementById('ai-statement-funnel');
-  if (stmtContainer) {
-    const stmts = ['a', 'b', 'c', 'd'];
-    stmtContainer.innerHTML = stmts
-      .map((sId) => {
-        const st = model.statementBreakdown?.[sId] || { attempts: 0, correct: 0, label: `Mệnh đề ${sId}` };
-        const rate = st.attempts > 0 ? Math.round((st.correct / st.attempts) * 100) : 50;
-        const color = rate >= 75 ? '#9ece6a' : rate >= 50 ? '#e0af68' : '#f7768e';
-        return `
-          <div class="ai-stmt-card">
-            <span class="ai-stmt-card__id">Ý ${sId})</span>
-            <strong class="ai-stmt-card__rate" style="color:${color}">${rate}%</strong>
-            <small class="muted">${st.correct}/${st.attempts} đúng</small>
-          </div>
-        `;
-      })
-      .join('');
-  }
-
-  // 4) Danh sách 6 Khuôn Mẫu Thiếu Sót Đã Huấn Luyện (Pre-trained Error Archetypes)
-  const archContainer = document.getElementById('ai-archetypes-grid');
-  if (archContainer) {
-    const counts = model.archetypeCounts || {};
-    archContainer.innerHTML = Object.values(ERROR_ARCHETYPES)
-      .map((arch) => {
-        const count = Number(counts[arch.id]) || 0;
-        const activeClass = count > 0 ? 'is-detected' : '';
-        return `
-          <article class="ai-archetype-card ${activeClass}" style="--arch-color:${arch.color}">
-            <div class="ai-archetype-card__head">
-              <span class="ai-archetype-card__icon">${arch.icon}</span>
-              <div class="ai-archetype-card__title-wrap">
-                <h4>${arch.name}</h4>
-                <span class="badge">${count > 0 ? `Phát hiện ${count} lần` : 'Chưa mắc phải'}</span>
-              </div>
-            </div>
-            <p class="small muted">${arch.description}</p>
-            <p class="small ai-archetype-card__remedy">💡 <strong>Phác đồ AI:</strong> ${arch.remedy}</p>
-          </article>
-        `;
-      })
-      .join('');
-  }
-}
-
-/**
- * Vẽ biểu đồ Radar 6 trục chuẩn SVG (không cần thư viện ngoài, siêu nhẹ cho PWA).
- * @param {Array<{label: string, fullLabel: string, mastery: number, attempts: number}>} axesData
- */
-function buildRadarChartSvg(axesData) {
-  const size = 290;
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = 98;
-  const n = axesData.length || 6;
-
-  const getPoint = (idx, ratio) => {
-    const angle = (Math.PI * 2 * idx) / n - Math.PI / 2;
-    return {
-      x: Math.round((cx + radius * ratio * Math.cos(angle)) * 10) / 10,
-      y: Math.round((cy + radius * ratio * Math.sin(angle)) * 10) / 10,
-    };
-  };
-
-  // Các vòng lưới đồng tâm (25%, 50%, 75%, 100%)
-  const gridPolygons = [0.25, 0.5, 0.75, 1.0]
-    .map((level) => {
-      const pts = axesData.map((_, i) => {
-        const p = getPoint(i, level);
-        return `${p.x},${p.y}`;
-      }).join(' ');
-      return `<polygon points="${pts}" fill="none" stroke="rgba(169,177,214,0.18)" stroke-width="1" />`;
-    })
-    .join('');
-
-  // Các đường trục từ tâm
-  const axisLines = axesData
-    .map((_, i) => {
-      const p = getPoint(i, 1.0);
-      return `<line x1="${cx}" y1="${cy}" x2="${p.x}" y2="${p.y}" stroke="rgba(169,177,214,0.22)" stroke-width="1" />`;
-    })
-    .join('');
-
-  // Đa giác năng lực của học sinh
-  const dataPoints = axesData.map((d, i) => {
-    const ratio = Math.min(Math.max((d.mastery || 10) / 100, 0.1), 1.0);
-    return getPoint(i, ratio);
-  });
-  const polygonPointsStr = dataPoints.map((p) => `${p.x},${p.y}`).join(' ');
-
-  // Các nút đỉnh & Nhãn trục
-  const dotsAndLabels = axesData
-    .map((d, i) => {
-      const pt = dataPoints[i];
-      const labelPt = getPoint(i, 1.27);
-      const anchor = labelPt.x < cx - 10 ? 'end' : labelPt.x > cx + 10 ? 'start' : 'middle';
-      return `
-        <circle cx="${pt.x}" cy="${pt.y}" r="4.5" fill="var(--c-primary, #6ea0ff)" stroke="var(--c-bg-elevated, #192030)" stroke-width="1.5" />
-        <text x="${labelPt.x}" y="${labelPt.y}" text-anchor="${anchor}" dominant-baseline="middle" fill="var(--c-text, #eef2f9)" font-size="11" font-weight="600">
-          ${escapeHtml(d.label)} (${d.mastery}%)
-        </text>
-      `;
-    })
-    .join('');
-
-  return `
-    <svg viewBox="-115 -14 520 318" width="100%" height="270" role="img" aria-label="Biểu đồ Radar năng lực 6 trục">
-      ${gridPolygons}
-      ${axisLines}
-      <polygon points="${polygonPointsStr}" fill="rgba(110, 160, 255, 0.25)" stroke="var(--c-primary, #6ea0ff)" stroke-width="2.2" />
-      ${dotsAndLabels}
-    </svg>
-  `;
-}
-
-/**
- * Render KaTeX an toàn trên một phần tử DOM (không lỗi khi offline/chưa nạp KaTeX).
- * @param {HTMLElement|null} el
- */
 function renderKaTeXSafe(el) {
   if (!el || typeof window.renderMathInElement !== 'function') return;
   try {
@@ -1093,18 +820,17 @@ async function pushBlueprintDraftToStudio() {
   }
 
   try {
-    const payload = {
-      title: titleEl?.value?.trim() || 'Đề kiểm tra theo Ma trận',
-      subjectId: subjEl?.value || 'toan',
-      durationMin: Number(durEl?.value) || 90,
-      createdAt: Date.now(),
-      questions: blueprintDraftItems.map((it) => it.question),
-    };
-    localStorage.setItem(STUDIO_HANDOFF_STORAGE_KEY, JSON.stringify(payload));
-    window.location.href = 'teacher_studio.html?from=blueprint';
+    initTeacherPrintStudio({ toast: toastFn });
+    addQuestionsToPrintCart(
+      blueprintDraftItems.map((it) => it.question),
+      titleEl?.value?.trim() || 'Đề kiểm tra theo Ma trận',
+      subjEl?.value || 'toan'
+    );
+    activateTeacherTab('print-studio');
+    toastFn('Đã chuyển bộ câu hỏi sang Kho & Xuất Đề In A4.', 'success');
   } catch (err) {
-    console.error('[ai-ui] Lỗi chuyển sang Teacher Studio:', err);
-    toastFn('Không lưu được bộ đề tạm để mở Teacher Studio.', 'error');
+    console.error('[ai-ui] Lỗi chuyển sang Kho In A4:', err);
+    toastFn('Không chuyển được bộ đề sang Kho In A4.', 'error');
   }
 }
 
@@ -1304,15 +1030,18 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
 
       assignments.forEach((ex) => {
         const isSelected = ex.id === activeTeacherExamId;
+        const isClosed = ex.status === 'closed';
         const customBadge = ex.isCustomTeacherExam ? ' <span class="badge badge--warn">Đề riêng GV</span>' : '';
+        const statusBadge = isClosed ? ' <span class="badge badge--bad">Đã đóng</span>' : '';
         const item = document.createElement('div');
         item.className = `lms-exam-item ${isSelected ? 'is-selected' : ''}`;
         item.innerHTML = `
           <div class="lms-exam-item__info">
-            <strong>📋 ${escapeHtml(ex.title)}${customBadge}</strong>
+            <strong>📋 ${escapeHtml(ex.title)}${customBadge}${statusBadge}</strong>
             <small class="muted">Mã Đề: <strong style="color:#7aa2f7">${escapeHtml(ex.code)}</strong> · ${ex.questionCount} câu · ${ex.durationMin} phút</small>
           </div>
-          <div style="display:flex;gap:6px;align-items:center">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn--ghost btn--sm btn-toggle-exam-status">${isClosed ? 'Mở lại đề' : 'Đóng nhận bài'}</button>
             <button type="button" class="btn btn--ghost btn--sm btn-view-analytics">Xem thống kê AI</button>
             <button type="button" class="btn btn--ghost btn--sm btn--danger btn-delete-assignment" aria-label="Xóa đề thi ${escapeHtml(ex.title)}" title="Xóa đề thi này">
               <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
@@ -1320,6 +1049,16 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
             </button>
           </div>
         `;
+        item.querySelector('.btn-toggle-exam-status')?.addEventListener('click', async () => {
+          try {
+            const nextStatus = isClosed ? 'open' : 'closed';
+            await toggleAssignmentStatus(ex.id, nextStatus);
+            toastFn(nextStatus === 'closed' ? `Đã đóng nhận bài đề "${ex.title}".` : `Đã mở lại đề "${ex.title}".`, 'info');
+            await renderTeacherLmsScreen({ scope: 'assignments' });
+          } catch (err) {
+            toastFn(err.message || 'Không đổi được trạng thái đề.', 'error');
+          }
+        });
         item.querySelector('.btn-view-analytics')?.addEventListener('click', async () => {
           activeTeacherExamId = ex.id;
           await renderTeacherLmsScreen();
@@ -1544,15 +1283,21 @@ async function renderHarvesterAndErrataConsole() {
         if (textDiv) textDiv.textContent = c.questionData?.question || c.decisionNote || '';
 
         const act = row.querySelector('.cand-actions');
-        if (act && (c.status === 'review_needed' || c.status === 'candidate')) {
+        const currentUser = getState('user');
+        const isAdminUser = currentUser && (currentUser.role === 'admin' || String(currentUser.email || '').toLowerCase() === ADMIN_EMAIL);
+        if (act && isAdminUser && (c.status === 'review_needed' || c.status === 'candidate')) {
           const okBtn = document.createElement('button');
           okBtn.type = 'button';
           okBtn.className = 'btn btn--primary btn--sm';
           okBtn.textContent = '✓ Duyệt vào kho';
           okBtn.addEventListener('click', async () => {
-            await manuallyPromoteOrRejectCandidate(c.id, 'promote');
-            toastFn(`🌟 Đã đưa câu ${c.id} lên Lớp phủ Ngân hàng chung!`, 'success');
-            await renderTeacherLmsScreen();
+            try {
+              await manuallyPromoteOrRejectCandidate(c.id, 'promote');
+              toastFn(`🌟 Đã đưa câu ${c.id} lên Lớp phủ Ngân hàng chung!`, 'success');
+              await renderTeacherLmsScreen();
+            } catch (err) {
+              toastFn(err.message || 'Không duyệt được câu hỏi.', 'error');
+            }
           });
           act.appendChild(okBtn);
         }
@@ -1571,6 +1316,8 @@ async function renderHarvesterAndErrataConsole() {
       openReports.slice(0, 15).forEach((rep) => {
         const card = document.createElement('div');
         card.className = 'blueprint-draft-item';
+        const currentUserForErr = getState('user');
+        const isAdminForErr = currentUserForErr && (currentUserForErr.role === 'admin' || String(currentUserForErr.email || '').toLowerCase() === ADMIN_EMAIL);
         card.innerHTML = `
           <div class="blueprint-draft-item__head">
             <div>
@@ -1579,7 +1326,7 @@ async function renderHarvesterAndErrataConsole() {
             </div>
           </div>
           <div class="small muted rep-note"></div>
-          <div class="lms-inline-form" style="margin-top:4px">
+          ${isAdminForErr ? `<div class="lms-inline-form" style="margin-top:4px">
             <input type="text" class="input rep-topic" value="${escapeHtml(rep.currentTopicId || '')}" placeholder="Mã CĐ (VD: HHKG)" style="max-width:110px" />
             <select class="input rep-level" style="max-width:85px">
               <option value="NB">NB</option>
@@ -1588,7 +1335,7 @@ async function renderHarvesterAndErrataConsole() {
               <option value="VDC">VDC</option>
             </select>
             <button type="button" class="btn btn--primary btn--sm btn-apply-hotfix">⚡ Cập nhật nóng</button>
-          </div>
+          </div>` : '<p class="small muted" style="margin:4px 0 0">Đang chờ Admin kiểm duyệt &amp; cập nhật kho chung.</p>'}
         `;
         const noteEl = card.querySelector('.rep-note');
         if (noteEl) noteEl.textContent = rep.note || rep.questionSnapshot?.question || '';
@@ -1754,21 +1501,38 @@ function rerenderAnalyticsTableOnly() {
   list.forEach((s, idx) => {
     const sc = Number(s.score) || 0;
     const tabs = Number(s.tabSwitches) || 0;
-    const badgeCls = sc >= 8 ? 'status-badge--good' : sc >= 5 ? 'status-badge--mid' : 'status-badge--low';
-    const cheatWarn = tabs > 0
-      ? `<span class="badge badge--warn">⚠️ ${tabs} lần</span>`
-      : '<span class="small muted">Ổn định</span>';
+    const isRejected = s.approvalStatus === 'rejected';
+    const badgeCls = isRejected ? 'status-badge--low' : (sc >= 8 ? 'status-badge--good' : sc >= 5 ? 'status-badge--mid' : 'status-badge--low');
+    const cheatWarn = isRejected
+      ? '<span class="badge badge--bad">Đã hủy bài</span>'
+      : tabs > 0
+        ? `<span class="badge badge--warn">⚠️ ${tabs} lần</span>`
+        : '<span class="small muted">Ổn định</span>';
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${idx + 1}</td>
       <td><strong>${escapeHtml(s.studentName)}</strong><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
-      <td><span class="status-badge ${badgeCls}">${sc} đ</span></td>
+      <td><span class="status-badge ${badgeCls}">${isRejected ? '0 đ (Hủy)' : `${sc} đ`}</span></td>
       <td>${Number(s.correct) || 0}/${Number(s.total) || 0}</td>
       <td>${Math.floor((Number(s.durationSec) || 0) / 60)}p ${(Number(s.durationSec) || 0) % 60}s</td>
       <td>${cheatWarn}</td>
-      <td><button type="button" class="btn btn--ghost btn--sm btn-student-detail">👁️ Chi tiết</button></td>
+      <td style="display:flex;gap:4px;flex-wrap:wrap">
+        <button type="button" class="btn btn--ghost btn--sm btn-student-detail">👁️ Chi tiết</button>
+        ${(tabs >= 3 || isRejected) ? `<button type="button" class="btn btn--ghost btn--sm btn-toggle-sub-approval">${isRejected ? 'Khôi phục' : 'Hủy bài'}</button>` : ''}
+      </td>
     `;
     tr.querySelector('.btn-student-detail')?.addEventListener('click', () => openStudentSubmissionDetail(s));
+    tr.querySelector('.btn-toggle-sub-approval')?.addEventListener('click', async () => {
+      try {
+        const nextStatus = isRejected ? 'approved' : 'rejected';
+        await setSubmissionApprovalStatus(lastAnalyzedExam?.id, s.studentUid || s.id, nextStatus);
+        s.approvalStatus = nextStatus;
+        rerenderAnalyticsTableOnly();
+        toastFn(nextStatus === 'rejected' ? `Đã hủy kết quả của ${s.studentName}.` : `Đã khôi phục kết quả của ${s.studentName}.`, 'info');
+      } catch (err) {
+        toastFn(err.message || 'Không cập nhật được trạng thái bài nộp.', 'error');
+      }
+    });
     tbody.appendChild(tr);
   });
 }
@@ -1921,164 +1685,6 @@ function exportClassReportCsv() {
  * Dựng Cây Tri Thức Đa Tầng 5 Miền (Lớp 10-11-12), 5 Trục Phẩm Chất ĐGNL (EMA + Delta),
  * Sổ Theo Dõi Nhận Thức (Cognitive Watchlist) và Phiếu Nhận Xét Tiến Trình (Lazy-load Gemini).
  */
-async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
-  const reasoningBox = document.getElementById('ai-neuro-reasoning-box');
-  const treeWrap = document.getElementById('ai-knowledge-tree-wrap');
-  if (!reasoningBox || !treeWrap) return;
-
-  const model = getState('aiModel') || hydrateAiModel();
-  if (forceLlm) {
-    reasoningBox.innerHTML = '<div class="ai-result-card"><p class="small">⏳ Đang gửi `previous_summary` &amp; `current_test_diff` lên Gia sư Gemini 2.5 Flash (1 Free Key + Simple Retry)...</p></div>';
-  }
-
-  const { runDeepCognitiveEvaluation } = await import('../services/knowledge-graph.service.js');
-  const evalOut = await runDeepCognitiveEvaluation(model, { forceLlm });
-  const { tree, longProfile, sessionDiff, report, engineSource, hasCachedLlm } = evalOut;
-
-  const axes = longProfile?.axesEma || {
-    accuracy: 0.60,
-    carefulness: 0.75,
-    consistency: 0.75,
-    pacing: 0.75,
-    resilience: 0.45,
-  };
-  const deltas = sessionDiff?.current_test_diff?.fiveAxesDelta || {};
-  const isFirst = (longProfile?.testsCompleted || 0) <= 1;
-
-  const axesMeta = [
-    { key: 'accuracy', label: '🎯 Thực lực IRT', val: Math.round((axes.accuracy || 0.6) * 100), delta: deltas.accuracy || '+0%' },
-    { key: 'carefulness', label: '🛡️ Độ cẩn thận', val: Math.round((axes.carefulness || 0.75) * 100), delta: deltas.carefulness || '+0%' },
-    { key: 'consistency', label: '⚖️ Độ nhất quán', val: Math.round((axes.consistency || 0.75) * 100), delta: deltas.consistency || '+0%' },
-    { key: 'pacing', label: '⏱️ Tốc độ (Trần 300s)', val: Math.round((axes.pacing || 0.75) * 100), delta: deltas.pacing || '+0%' },
-    { key: 'resilience', label: '🔥 Vượt câu khó', val: Math.round((axes.resilience || 0.45) * 100), delta: deltas.resilience || '+0%' },
-  ];
-
-  const axesHtml = axesMeta
-    .map((ax) => {
-      const deltaBadge = isFirst ? '<small class="muted">Baseline</small>' : `<small class="muted">(${escapeHtml(ax.delta)})</small>`;
-      return `
-        <div class="ai-mini-stat" style="flex:1;min-width:110px">
-          <small>${ax.label}</small>
-          <strong>${ax.val}% ${deltaBadge}</strong>
-        </div>
-      `;
-    })
-    .join('');
-
-  // Dựng Sổ Theo Dõi Nhận Thức (Cognitive Watchlist) nối giữa các bài thi
-  const wl = longProfile?.watchlist || { slips: {}, luckyGuesses: {}, prerequisites: {} };
-  const slipsList = Object.values(wl.slips || {});
-  const guessesList = Object.values(wl.luckyGuesses || {});
-  const prereqsList = Object.values(wl.prerequisites || {});
-
-  const renderWatchItems = () => {
-    const items = [];
-    slipsList.forEach((s) => {
-      const isResolved = s.status === 'RESOLVED';
-      const isEscalated = s.status === 'ESCALATED';
-      const color = isResolved ? '#9ece6a' : isEscalated ? '#f7768e' : '#e0af68';
-      const tag = isResolved
-        ? '✅ Đã sửa lỗi ẩu'
-        : isEscalated
-          ? `🚨 Lỗi ẩu tái diễn (${s.count} đề)`
-          : '⚠️ Biết làm nhưng ẩu (CARELESS_SLIP)';
-      items.push(`<span class="ai-archetype-chip" style="--arch-color:${color}">${tag}: <strong>${escapeHtml(s.topicName)}</strong></span>`);
-    });
-    guessesList.forEach((g) => {
-      const isVerified = g.status === 'VERIFIED';
-      const isExposed = g.status === 'EXPOSED_GAP';
-      const color = isVerified ? '#9ece6a' : isExposed ? '#f7768e' : '#bb9af7';
-      const tag = isVerified
-        ? '✓ Đã kiểm chứng thực lực'
-        : isExposed
-          ? '🧱 Đã lộ lỗ hổng sau khoanh lụi'
-          : '🎲 Nghi vấn khoanh lụi (Cần kiểm chứng Phần III)';
-      items.push(`<span class="ai-archetype-chip" style="--arch-color:${color}">${tag}: <strong>${escapeHtml(g.topicName)}</strong></span>`);
-    });
-    prereqsList.forEach((p) => {
-      const isResolved = p.status === 'RESOLVED';
-      const color = isResolved ? '#9ece6a' : '#7dcfff';
-      const tag = isResolved ? '✅ Đã bù gốc 10–11' : `🔗 Hổng tiên quyết (${p.count} đề)`;
-      items.push(`<span class="ai-archetype-chip" style="--arch-color:${color}">${tag}: <strong>${escapeHtml(p.prereqName)}</strong> → ${escapeHtml(p.topicName)}</span>`);
-    });
-
-    if (items.length === 0) {
-      return '<p class="small muted" style="margin:6px 0 0">Chưa có mục cảnh báo nào trong Sổ theo dõi nhận thức. Hãy làm các bài kiểm tra để hệ thống theo dõi xuyên suốt.</p>';
-    }
-    return `<div class="ai-tag-list" style="margin-top:8px">${items.join('')}</div>`;
-  };
-
-  reasoningBox.innerHTML = `
-    <div class="ai-result-card">
-      <div class="ai-result-card__head">
-        <span class="badge badge--info">🧠 ${escapeHtml(engineSource)}</span>
-        <span class="small muted">Đã theo dõi xuyên suốt: <strong>${longProfile?.testsCompleted || 0} đề</strong> · Điểm TB tích lũy: <strong>${longProfile?.avgScore10 || 0}đ</strong></span>
-      </div>
-
-      <div class="ai-hero-stats" style="margin:12px 0;padding-bottom:10px;border-bottom:1px dashed var(--c-border)">
-        ${axesHtml}
-      </div>
-
-      <h3 class="ai-result-card__title">1️⃣ Tiến trình &amp; Phẩm chất ĐGNL: ${escapeHtml(report.cognitivePersona)}</h3>
-      <p class="ai-result-card__desc"><strong>2️⃣ Đối chiếu Sổ theo dõi (Watchlist):</strong> ${escapeHtml(report.contrastiveReasoning)}</p>
-      <p class="ai-result-card__desc"><strong>3️⃣ Truy vết Kiến thức Tiên quyết (Lớp 10–11 → 12):</strong> ${escapeHtml(report.bottleneckOperation)}</p>
-      <p class="ai-result-card__desc"><strong>4️⃣ Mục tiêu Cụ thể cho Đề tiếp theo:</strong> ${escapeHtml(report.actionPlan)}</p>
-
-      <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--c-border)">
-        <strong class="small">📓 Sổ Theo Dõi Nhận Thức Xuyên Suốt Các Đề (Cognitive Watchlist):</strong>
-        ${renderWatchItems()}
-      </div>
-      ${!hasCachedLlm ? '<p class="small muted" style="margin-top:8px">💡 <em>Chế độ Lazy Loading: Bấm nút <strong>"🧠 Chạy AI Suy Luận Sâu"</strong> ở góc trên nếu bạn muốn gọi Gemini 2.5 Flash phân tích bản tiến trình này (kết quả sẽ được lưu riêng theo AttemptId, F5 không gọi lại API).</em></p>' : ''}
-    </div>
-  `;
-
-  const badgeForStatus = (st, pct, theta, retention) => {
-    if (st === 'untested' || pct === null) return '<span class="status-badge status-badge--none">Chưa khảo sát</span>';
-    const thetaStr = theta >= 0 ? `+${theta}` : String(theta);
-    const decayNote = retention < 0.92 ? ` · Nhớ ${Math.round(retention * 100)}%` : '';
-    if (st === 'strong') return `<span class="status-badge status-badge--good">${pct}% (θ=${thetaStr}${decayNote}) · Vững</span>`;
-    if (st === 'mid') return `<span class="status-badge status-badge--mid">${pct}% (θ=${thetaStr}${decayNote}) · Khá</span>`;
-    return `<span class="status-badge status-badge--low">${pct}% (θ=${thetaStr}${decayNote}) · Yếu</span>`;
-  };
-
-  treeWrap.innerHTML = tree
-    .map((dom) => `
-      <details class="kg-domain" open>
-        <summary class="kg-domain__head">
-          <span><strong>${dom.icon} ${escapeHtml(dom.name)}</strong> <small class="muted">(${dom.attempts} lượt)</small></span>
-          ${badgeForStatus(dom.status, dom.masteryPercent, dom.theta, 1.0)}
-        </summary>
-        <div class="kg-domain__body">
-          ${dom.chapters
-            .map((ch) => `
-              <details class="kg-chapter" open>
-                <summary class="kg-chapter__head">
-                  <span>📂 ${escapeHtml(ch.name)} <small class="muted">(${ch.attempts} lượt)</small></span>
-                  ${badgeForStatus(ch.status, ch.masteryPercent, ch.theta, 1.0)}
-                </summary>
-                <div class="kg-topic-list">
-                  ${ch.topics
-                    .map((tp) => `
-                      <div class="kg-topic-row" style="flex-direction:column;align-items:stretch;gap:4px">
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-                          <span class="small">↳ <strong>${escapeHtml(tp.name)}</strong> <small class="muted">(${tp.correct}/${tp.attempts})</small></span>
-                          ${badgeForStatus(tp.status, tp.masteryPercent, tp.theta, tp.retentionFactor)}
-                        </div>
-                        <small class="muted" style="font-size:11px;padding-left:14px">🔗 Tiên quyết gốc: ${escapeHtml(tp.prereqName || 'Kiến thức nền tảng THPT')}</small>
-                      </div>
-                    `)
-                    .join('')}
-                </div>
-              </details>
-            `)
-            .join('')}
-        </div>
-      </details>
-    `)
-    .join('');
-}
-
-
 /* --------------------------------------------------------------------------
    TRÌNH SOẠN / SỬA TRỰC QUAN CÂU HỎI (VISUAL QUESTION EDITOR + ẢNH + KATEX)
    -------------------------------------------------------------------------- */

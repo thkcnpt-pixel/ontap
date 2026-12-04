@@ -19,6 +19,9 @@
  */
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+const FIREBASE_PROJECT_ID = 'thkc-project';
+const FIREBASE_JWK_URL = 'https://www.googleapis.com/robot/v1/metadata/jwk/securetoken@system.gserviceaccount.com';
 const ALLOWED_MODELS = new Set([
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
@@ -42,35 +45,108 @@ const CACHE_KEY_RE = /^explain:[A-Za-z0-9_.:-]{1,120}$/;
 const ACTION_MAX_TOKENS = Object.freeze({
   'explain-question': 1024,
   'analyze-progress': 1536,
-  'parse-exam': 16384,
+  'parse-exam': 8192,
   general: 1024,
 });
 
-// Rate limit theo IP cho lượt MISS (nới ngưỡng phù hợp NAT Wi-Fi trường học)
+// Rate limit theo UID & IP cho lượt MISS
 const RATE_WINDOW_MS = 60_000;
-const MAX_MISS_PER_MIN_PER_IP = 24;
-const ipMissBuckets = new Map();
+const MAX_MISS_PER_MIN_PER_IP = 20;
+const MAX_MISS_PER_MIN_PER_UID = 8;
+const MAX_PARSE_EXAM_PER_MIN_PER_UID = 3;
+const missBuckets = new Map();
 
-function checkIpMissRateLimit(ip) {
-  const key = ip || 'unknown';
+function checkRateLimit(bucketKey, maxPerMin) {
+  const key = bucketKey || 'unknown';
   const now = Date.now();
-  let bucket = ipMissBuckets.get(key);
+  let bucket = missBuckets.get(key);
   if (!bucket || now - bucket.windowStart >= RATE_WINDOW_MS) {
     bucket = { windowStart: now, count: 0 };
   }
-  if (bucket.count >= MAX_MISS_PER_MIN_PER_IP) {
+  if (bucket.count >= maxPerMin) {
     const retryAfterSec = Math.max(1, Math.ceil((bucket.windowStart + RATE_WINDOW_MS - now) / 1000));
     return { allowed: false, retryAfterSec };
   }
   bucket.count += 1;
-  ipMissBuckets.set(key, bucket);
-  // Dọn map nhẹ nếu quá nhiều IP trong isolate
-  if (ipMissBuckets.size > 500) {
-    for (const [k, v] of ipMissBuckets.entries()) {
-      if (now - v.windowStart >= RATE_WINDOW_MS) ipMissBuckets.delete(k);
+  missBuckets.set(key, bucket);
+  if (missBuckets.size > 800) {
+    for (const [k, v] of missBuckets.entries()) {
+      if (now - v.windowStart >= RATE_WINDOW_MS) missBuckets.delete(k);
     }
   }
   return { allowed: true, retryAfterSec: 0 };
+}
+
+function base64UrlToUint8Array(str) {
+  const pad = '='.repeat((4 - (str.length % 4)) % 4);
+  const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(b64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+async function getFirebaseJwks() {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheReq = new Request(FIREBASE_JWK_URL, { method: 'GET' });
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheReq);
+      if (hit) return await hit.json();
+    } catch { /* ignore */ }
+  }
+  const res = await fetch(FIREBASE_JWK_URL);
+  if (!res.ok) throw new Error('Không tải được Firebase JWK');
+  const data = await res.json();
+  if (cache) {
+    const cachedRes = new Response(JSON.stringify(data), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=21600' },
+    });
+    await cache.put(cacheReq, cachedRes).catch(() => {});
+  }
+  return data;
+}
+
+/**
+ * Xác thực Firebase ID Token (RS256) bằng Web Crypto API, trả về `uid` nếu hợp lệ.
+ */
+async function verifyFirebaseIdToken(authHeader, projectId = FIREBASE_PROJECT_ID) {
+  if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  try {
+    const header = JSON.parse(new TextDecoder().decode(base64UrlToUint8Array(parts[0])));
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlToUint8Array(parts[1])));
+    if (header.alg !== 'RS256' || !header.kid) return null;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.aud !== projectId) return null;
+    if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
+    if (!payload.sub || typeof payload.sub !== 'string') return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
+    if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
+
+    const jwks = await getFirebaseJwks();
+    const jwk = Array.isArray(jwks?.keys) ? jwks.keys.find((k) => k.kid === header.kid) : null;
+    if (!jwk) return null;
+
+    const cryptoKey = await crypto.subtle.importKey(
+      'jwk',
+      jwk,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const sigBytes = base64UrlToUint8Array(parts[2]);
+    const signedBytes = new TextEncoder().encode(`${parts[0]}.${parts[1]}`);
+    const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', cryptoKey, sigBytes, signedBytes);
+    return valid ? payload.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 function isAllowedOrigin(origin, env) {
@@ -89,7 +165,7 @@ function buildCorsHeaders(origin, allowed) {
   return {
     'Access-Control-Allow-Origin': allowed ? origin : 'https://onluyendevbythkc.click',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Expose-Headers': 'X-AI-Cache',
     'Vary': 'Origin',
   };
@@ -200,6 +276,11 @@ export default {
       return jsonResponse({ error: 'Origin không được phép truy cập proxy này.' }, 403, corsHeaders);
     }
 
+    const uid = await verifyFirebaseIdToken(request.headers.get('Authorization'), env?.FIREBASE_PROJECT_ID || FIREBASE_PROJECT_ID);
+    if (!uid) {
+      return jsonResponse({ error: 'Vui lòng đăng nhập hợp lệ để sử dụng AI.' }, 401, corsHeaders);
+    }
+
     const apiKey = env.GEMINI_API_KEY;
     if (!apiKey) {
       return jsonResponse({ error: 'Chưa cấu hình GEMINI_API_KEY trên Worker.' }, 500, corsHeaders);
@@ -212,7 +293,7 @@ export default {
       }
 
       const rawText = await request.text();
-      if (rawText.length > MAX_BODY_BYTES) {
+      if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
         return jsonResponse({ error: 'Payload vượt quá giới hạn cho phép (64 KB).' }, 413, corsHeaders);
       }
 
@@ -290,12 +371,23 @@ export default {
         }
       }
 
-      // 2) Rate Limit theo IP chỉ áp dụng cho lượt MISS (tránh 1 IP làm cạn 15 RPM)
+      // 2) Rate Limit theo UID & IP chỉ áp dụng cho lượt MISS
+      const uidRl = action === 'parse-exam'
+        ? checkRateLimit(`parse:${uid}`, MAX_PARSE_EXAM_PER_MIN_PER_UID)
+        : checkRateLimit(`uid:${uid}`, MAX_MISS_PER_MIN_PER_UID);
+      if (!uidRl.allowed) {
+        return jsonResponse(
+          { error: `Bạn đang gửi yêu cầu AI quá nhanh. Vui lòng đợi ${uidRl.retryAfterSec} giây rồi thử lại.` },
+          429,
+          corsHeaders,
+          { 'Retry-After': String(uidRl.retryAfterSec), 'X-AI-Cache': 'RATELIMIT' }
+        );
+      }
       const clientIp = request.headers.get('CF-Connecting-IP') || '';
-      const rl = checkIpMissRateLimit(clientIp);
+      const rl = checkRateLimit(`ip:${clientIp}`, MAX_MISS_PER_MIN_PER_IP);
       if (!rl.allowed) {
         return jsonResponse(
-          { error: `Bạn đang hỏi Gia sư AI quá nhanh. Vui lòng đợi ${rl.retryAfterSec} giây rồi thử lại.` },
+          { error: `Mạng trường/lớp đang gửi nhiều yêu cầu AI cùng lúc. Vui lòng đợi ${rl.retryAfterSec} giây.` },
           429,
           corsHeaders,
           { 'Retry-After': String(rl.retryAfterSec), 'X-AI-Cache': 'RATELIMIT' }
@@ -307,8 +399,8 @@ export default {
       const buildGeminiUrl = (m) =>
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
       let upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(model), cappedPayload, apiKey);
-      if (upstream.status === 404 && model !== DEFAULT_MODEL) {
-        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(DEFAULT_MODEL), cappedPayload, apiKey);
+      if ((upstream.status === 404 || upstream.status === 503) && model !== FALLBACK_MODEL) {
+        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(FALLBACK_MODEL), cappedPayload, apiKey);
       }
       const responseText = await upstream.text();
 
@@ -321,13 +413,14 @@ export default {
         );
       }
 
-      // 4) Lưu vào Cloudflare KV (30 ngày) & Edge Cache (24h) CHỈ khi finishReason === 'STOP' & có text hợp lệ
+      // 4) Lưu vào Cloudflare KV (30 ngày) & Edge Cache (24h) CHỈ khi finishReason === 'STOP' & có text hợp lệ (lọc bỏ thought)
       let isCacheableOutput = false;
       if (canUseSharedKv) {
         try {
           const parsedOut = JSON.parse(responseText);
           const cand = parsedOut?.candidates?.[0];
-          const outText = cand?.content?.parts?.[0]?.text || '';
+          const parts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+          const outText = parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
           isCacheableOutput = cand?.finishReason === 'STOP' && outText.trim().length >= 20;
         } catch {
           isCacheableOutput = false;
@@ -360,8 +453,8 @@ export default {
           'X-AI-Cache': 'MISS',
         },
       });
-    } catch (err) {
-      return jsonResponse({ error: err.message || 'Proxy error' }, 500, corsHeaders);
+    } catch {
+      return jsonResponse({ error: 'Lỗi xử lý yêu cầu AI nội bộ.' }, 500, corsHeaders);
     }
   },
 };

@@ -14,7 +14,7 @@ const STUDENT_GUIDE_SECTIONS = [
     items: [
       'Bước 1: Chọn môn học (Toán, Vật lý, Tin học, Tiếng Anh) tại trang chủ.',
       'Bước 2: Chọn chuyên đề cần ôn và mức độ phù hợp (Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao) hoặc chọn "Tất cả".',
-      'Bước 3: Tích chọn các dạng câu hỏi muốn luyện (Phần I, Phần II, Phần III), tùy chỉnh nhanh thời gian / số câu rồi bấm "Bắt đầu làm bài".',
+      'Bước 3: Tích chọn các dạng câu hỏi muốn luyện (Phần I, Phần II, Phần III), chọn số lượng câu hoặc chế độ Đề Chuẩn THPT 2025, tùy chỉnh thời gian rồi bấm "Bắt đầu làm bài".',
     ],
   },
   {
@@ -29,7 +29,7 @@ const STUDENT_GUIDE_SECTIONS = [
     icon: '✅',
     title: '3. Cách tính điểm 3 dạng câu hỏi chuẩn Bộ GD&ĐT',
     items: [
-      'Phần I (Trắc nghiệm 4 lựa chọn): Chọn 1 đáp án đúng (A, B, C hoặc D) — đúng được 1.0 điểm.',
+      'Phần I (Trắc nghiệm 4 lựa chọn): Chọn 1 đáp án đúng (A, B, C hoặc D) — đúng được 0.25 điểm.',
       'Phần II (Đúng / Sai 4 mệnh đề a, b, c, d): Đúng 1 ý = 0.1đ · Đúng 2 ý = 0.25đ · Đúng 3 ý = 0.5đ · Đúng cả 4 ý = 1.0đ.',
       'Phần III (Trả lời ngắn): Nhập số kết quả (chấp nhận cả dấu phẩy "," và dấu chấm "." thập phân, ví dụ 1,5 hoặc 1.5).',
     ],
@@ -69,7 +69,7 @@ const TEACHER_GUIDE_SECTIONS = [
     items: [
       'Tại tab "Tạo đề Ma trận", chọn mẫu nhanh (THPT Toán, Lý/Tin, 45 phút, 15 phút) hoặc tự thêm từng dòng Chuyên đề × Phần I/II/III × Mức độ (NB/TH/VD/VDC).',
       'Bấm "Sinh & Xem Trước Bộ Câu Hỏi" để kiểm tra đề trước khi giao; bạn có thể ghim câu tâm đắc hoặc bấm "Đổi câu" để thay từng câu lẻ.',
-      'Bấm "Phát Hành Đề Online" để cấp Mã đề 6 số cho học sinh thi trực tuyến có bấm giờ, hoặc bấm "Đẩy sang Teacher Studio" để in ra giấy.',
+      'Bấm "Phát Hành Đề Online" để cấp Mã đề 6 số cho học sinh thi trực tuyến có bấm giờ, hoặc bấm "Đẩy sang Kho & Xuất Đề In A4" để in ra giấy.',
     ],
   },
   {
@@ -83,10 +83,10 @@ const TEACHER_GUIDE_SECTIONS = [
   },
   {
     icon: '🖨️',
-    title: '4. Trộn mã đề & Xuất file in A4 (PDF / Word) với Teacher Studio',
+    title: '4. Trộn mã đề & Xuất file in A4 (PDF / Word)',
     items: [
-      'Bấm nút "Teacher Studio" trên thanh công cụ để mở trình soạn và trộn đề in ấn.',
-      'Chọn câu hỏi từ ngân hàng (hoặc nhận tự động từ Ma trận đề), bấm "Trộn Đề" để sinh nhiều mã đề và bấm "Xuất Đề PDF / Word" chuẩn khổ A4.',
+      'Mở tab "Kho & Xuất Đề In A4" ngay trong Không gian Giáo viên để soạn và trộn đề in ấn.',
+      'Chọn câu hỏi từ ngân hàng (hoặc nhận tự động từ Ma trận đề), bấm "Xuất PDF A4" hoặc "Xuất Word (.doc)" với nhiều mã đề trộn độc lập.',
     ],
   },
   {

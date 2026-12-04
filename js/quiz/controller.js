@@ -12,12 +12,16 @@ import { getState, setState, patchState } from '../core/state.js';
 import { navigate, setLeaveGuard } from '../core/router.js';
 import { escapeHtml, renderMathNow, resetMathObserver } from '../core/dom.js';
 import { saveResult } from '../services/history.service.js';
+import { saveSettings } from '../services/profile.service.js';
 import {
   updateAiModelAfterQuiz,
   explainMistakeWithAi,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
-import { submitAssignmentResult } from '../services/classroom.service.js';
+import {
+  submitAssignmentResult,
+  commitAndRevealAssignmentAnswers,
+} from '../services/classroom.service.js';
 
 const ERRATA_ISSUE_TYPES = Object.freeze([
   { id: 'wrong_topic', label: 'Sai chuyên đề (topic)' },
@@ -84,15 +88,46 @@ export function initQuizController({ confirm, toast } = {}) {
   document.getElementById('btn-prev')?.addEventListener('click', () => prevQuestion());
   document.getElementById('btn-next')?.addEventListener('click', () => nextQuestion());
 
-  // Hỗ trợ phím mũi tên Trái/Phải ở chế độ Từng câu (khi không gõ trong input)
+  // Hỗ trợ phím mũi tên Trái/Phải & phím tắt 1-4 / A-D ở chế độ Từng câu (khi không gõ trong input)
   window.addEventListener('keydown', (e) => {
     if (document.body.dataset.screen !== 'quiz') return;
     const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || document.querySelector('dialog[open]')) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('dialog[open]')) return;
     if (getQuizViewMode() !== 'single') return;
 
-    if (e.key === 'ArrowLeft') { e.preventDefault(); prevQuestion(); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); nextQuestion(); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); prevQuestion(); return; }
+    if (e.key === 'ArrowRight') { e.preventDefault(); nextQuestion(); return; }
+
+    const keyMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
+    const optIdx = keyMap[String(e.key || '').toLowerCase()];
+    if (optIdx !== undefined) {
+      const quiz = getState('quiz');
+      const curQ = quiz?.questions?.[quiz.currentIndex || 0];
+      if (curQ?.type === 'mcq' && !quiz.submitted && !quiz.checked?.[curQ.key]) {
+        const card = cardMap.get(curQ.key);
+        const btn = card?.querySelectorAll('.option')?.[optIdx];
+        if (btn && !btn.disabled) {
+          e.preventDefault();
+          handleUserAnswer(curQ.key, optIdx, card);
+        }
+      }
+    }
+  });
+
+  // Nút Tạm dừng đồng hồ (chỉ bật khi tự luyện, không bật ở đề giao lớp)
+  document.getElementById('btn-quiz-pause')?.addEventListener('click', async () => {
+    const quiz = getState('quiz');
+    if (!quiz || quiz.submitted || quiz.assignmentId) return;
+    const pausedElapsedMs = Math.max(0, performance.now() - monotonicAnchorMs);
+    stopTimer();
+    await confirmFn({
+      title: 'Đã tạm dừng bài làm',
+      message: 'Đồng hồ đang tạm dừng. Bấm "Tiếp tục" khi bạn sẵn sàng quay lại làm bài.',
+      okText: 'Tiếp tục',
+    });
+    monotonicAnchorMs = performance.now() - pausedElapsedMs;
+    lastInteractionAt = Date.now();
+    startTimer();
   });
 
   // Giám sát chuyển tab / rời cửa sổ khi đang làm đề thi (Anti-cheat & Behavioral AI)
@@ -182,6 +217,7 @@ export async function startQuiz({
   subjectName,
   topicId = null,
   levelId = null,
+  parts = null,
   assignmentId = null,
   analyticsTier = 'deep',
   customDurationMin = null,
@@ -206,7 +242,8 @@ export async function startQuiz({
 
   // Tự động kiểm tra & khôi phục bản nháp nếu học sinh lỡ F5 / tụt pin giữa giờ (trong 4 giờ)
   const uid = getState('user')?.uid || 'anon';
-  const draftScope = assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}`;
+  const partsScope = Array.isArray(parts) && parts.length ? `_p${[...parts].sort().join('-')}` : '';
+  const draftScope = assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}${partsScope}`;
   const draftKey = `thkc_quiz_draft_v1_${uid}_${draftScope}`;
   let restoredAnswers = {};
   let restoredChecked = {};
@@ -256,12 +293,14 @@ export async function startQuiz({
     subjectName,
     topicId: topicId || null,
     levelId: levelId || null,
+    parts: Array.isArray(parts) ? [...parts] : null,
     assignmentId: assignmentId || null,
     analyticsTier: analyticsTier === 'basic' ? 'basic' : 'deep',
     draftKey,
     questions: prepared,
     answers: restoredAnswers,
     checked: restoredChecked,
+    flagged: {},
     timePerQuestion: restoredTimeMap,
     tabSwitches: restoredTabSwitches,
     currentIndex: 0,
@@ -331,6 +370,8 @@ function renderQuizScreen() {
       ? `${quiz.subjectName} (Làm lại câu sai)`
       : quiz.subjectName;
   }
+  const pauseBtn = document.getElementById('btn-quiz-pause');
+  if (pauseBtn) pauseBtn.hidden = Boolean(quiz.assignmentId);
 
   // Dựng danh sách thẻ câu hỏi
   const container = document.getElementById('quiz-container');
@@ -347,6 +388,15 @@ function renderQuizScreen() {
       showExplanation: isChecked && (!grade?.isCorrect || Boolean(q.explanation)),
       openExplanation: isChecked && !grade?.isCorrect,
       locked: isChecked,
+      flagged: Boolean(quiz.flagged?.[q.key]),
+      onFlag: (qKey, btn) => {
+        const cur = getState('quiz');
+        cur.flagged = cur.flagged || {};
+        cur.flagged[qKey] = !cur.flagged[qKey];
+        btn.classList.toggle('is-flagged', cur.flagged[qKey]);
+        btn.setAttribute('aria-pressed', cur.flagged[qKey] ? 'true' : 'false');
+        updateProgressUI();
+      },
       onAnswer: handleUserAnswer,
     });
     cardMap.set(q.key, card);
@@ -415,6 +465,7 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
       showExplanation: !grade.isCorrect || Boolean(question.explanation),
       openExplanation: !grade.isCorrect,
       locked: true,
+      subjectId: quiz.subjectId,
     });
   } else {
     syncQuestionCardState(card, question, {
@@ -422,6 +473,7 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
       revealed: false,
       showExplanation: false,
       locked: false,
+      subjectId: quiz.subjectId,
     });
   }
 
@@ -474,7 +526,7 @@ export function setViewMode(mode, opts = {}) {
   }
 
   if (!opts.silent) {
-    patchState('settings', { viewMode: cleanMode });
+    saveSettings({ viewMode: cleanMode });
   }
 }
 
@@ -490,6 +542,19 @@ export function goToQuestion(index, opts = {}) {
 
   const target = Math.min(Math.max(0, index), total - 1);
   const prevIdx = quiz.currentIndex;
+
+  // Cập nhật thời gian xem câu trước đó & reset mốc tương tác để không cộng dồn sang câu kế tiếp
+  const nowMs = Date.now();
+  if (getQuizViewMode() === 'single' && prevIdx !== target && !quiz.submitted) {
+    const prevQ = quiz.questions[prevIdx];
+    if (prevQ && !quiz.checked?.[prevQ.key]) {
+      const deltaSec = Math.min(180, Math.max(0, (nowMs - (lastInteractionAt || quiz.startedAt || nowMs)) / 1000));
+      quiz.timePerQuestion = quiz.timePerQuestion || {};
+      quiz.timePerQuestion[prevQ.key] = Math.round(((Number(quiz.timePerQuestion[prevQ.key]) || 0) + deltaSec) * 10) / 10;
+    }
+  }
+  lastInteractionAt = nowMs;
+
   quiz.currentIndex = target;
 
   const targetQ = quiz.questions[target];
@@ -572,7 +637,9 @@ function updateProgressUI() {
     quiz.answers,
     quiz.checked,
     quiz.currentIndex,
-    getQuizViewMode()
+    getQuizViewMode(),
+    quiz.subjectId,
+    quiz.flagged
   );
 }
 
@@ -668,6 +735,21 @@ export async function submitQuiz(opts = {}) {
   setLeaveGuard(null);
 
   const durationSec = Math.max(1, Math.floor((Date.now() - quiz.startedAt) / 1000));
+  if (quiz.assignmentId) {
+    try {
+      const revealed = await commitAndRevealAssignmentAnswers(
+        quiz.assignmentId,
+        quiz.questions,
+        quiz.answers,
+        { durationSec, tabSwitches: Number(quiz.tabSwitches) || 0 }
+      );
+      if (Array.isArray(revealed) && revealed.length) {
+        quiz.questions = revealed;
+      }
+    } catch (err) {
+      console.warn('[controller] Commit-then-Reveal đáp án lỗi:', err);
+    }
+  }
   const graded = gradeQuiz(quiz.questions, quiz.answers, { subjectId: quiz.subjectId });
 
   const fullResult = {
@@ -789,9 +871,11 @@ function renderResultScreen(result) {
     ringEl.classList.add(result.percent >= 80 ? 'is-good' : result.percent >= 50 ? 'is-mid' : 'is-low');
   }
   const earnedDisplay = result.earnedPoints !== undefined ? result.earnedPoints : result.correct;
-  if (scoreEl) scoreEl.textContent = String(earnedDisplay);
-  if (totalEl) totalEl.textContent = String(result.total);
-  if (percentEl) percentEl.textContent = `${result.score} điểm (${result.percent}%)`;
+  const maxDisplay = result.maxPoints !== undefined ? result.maxPoints : result.total;
+  const fmtPts = (n) => (Number.isFinite(Number(n)) ? String(Math.round(Number(n) * 100) / 100) : '0');
+  if (scoreEl) scoreEl.textContent = fmtPts(earnedDisplay);
+  if (totalEl) totalEl.textContent = fmtPts(maxDisplay);
+  if (percentEl) percentEl.textContent = `${result.score} điểm · ${result.correct}/${result.total} câu (${result.percent}%)`;
   if (subjectEl) subjectEl.textContent = result.subjectName;
 
   // Thống kê
@@ -1012,6 +1096,29 @@ function retryAllQuestions() {
     questions: last.questions,
     isRetry: false,
   });
+}
+
+/**
+ * Mở lại màn hình Kết quả & Xem lại từ 1 snapshot lịch sử bài làm cũ (không ghi đè lịch sử/AI).
+ */
+export async function viewSavedResultSnapshot(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.questions) || !snapshot.questions.length) return;
+  const graded = gradeQuiz(snapshot.questions, snapshot.answers || {}, { subjectId: snapshot.subjectId });
+  const fullResult = {
+    ...graded,
+    subjectId: snapshot.subjectId,
+    subjectName: snapshot.subjectName || snapshot.subjectId,
+    topicId: snapshot.topicId || null,
+    levelId: snapshot.levelId || null,
+    durationSec: Number(snapshot.durationSec) || 0,
+    createdAt: Number(snapshot.createdAt) || Date.now(),
+    questions: snapshot.questions,
+    answers: snapshot.answers || {},
+  };
+  setState('lastResult', fullResult);
+  renderResultScreen(fullResult);
+  updateResultSyncBadge('synced');
+  await navigate('result', { force: true });
 }
 
 /* --------------------------------------------------------------------------

@@ -1241,6 +1241,8 @@ body.has-ggb-modal {
 .palette__item.is-answered { background: var(--c-primary-soft); border-color: var(--c-primary); color: var(--c-primary-text); }
 .palette__item.is-correct  { background: var(--c-success-soft); border-color: var(--c-success-border); color: var(--c-success); }
 .palette__item.is-wrong    { background: var(--c-danger-soft);  border-color: var(--c-danger-border);  color: var(--c-danger); }
+.palette__item.is-flagged  { border-color: var(--c-warning); box-shadow: inset 0 0 0 1px var(--c-warning); }
+.btn-flag-question.is-flagged { color: var(--c-warning); border-color: var(--c-warning); }
 .palette__item.is-current  {
   border-width: 1.5px;
   border-color: var(--c-primary-hover);

@@ -10,6 +10,8 @@ import {
   auth,
   authReady,
   signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -35,6 +37,8 @@ const AUTH_ERRORS = {
   'auth/account-exists-with-different-credential': 'Email này đã liên kết với phương thức đăng nhập khác.',
   'auth/too-many-requests': 'Bạn thử sai quá nhiều lần. Vui lòng đợi vài phút rồi thử lại.',
   'auth/network-request-failed': 'Không có kết nối mạng. Lần đăng nhập đầu tiên cần Internet.',
+  'auth/email-already-in-use': 'Email này đã được đăng ký tài khoản.',
+  'auth/weak-password': 'Mật khẩu quá yếu (cần ít nhất 6 ký tự).',
   'auth/internal-error': 'Lỗi hệ thống. Vui lòng thử lại.',
 };
 
@@ -68,6 +72,44 @@ export async function login(email, password) {
   try {
     const cred = await signInWithEmailAndPassword(auth, cleanEmail, cleanPass);
     return cred.user;
+  } catch (err) {
+    const friendly = new Error(getAuthErrorMessage(err));
+    friendly.code = err?.code;
+    throw friendly;
+  }
+}
+
+/** Tự đăng ký tài khoản mới bằng Email & Mật khẩu. */
+export async function registerWithEmail(email, password) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPass = String(password || '');
+  if (!cleanEmail || !cleanPass) {
+    const err = new Error('Vui lòng nhập đầy đủ email và mật khẩu.');
+    err.code = 'app/missing-fields';
+    throw err;
+  }
+  await authReady;
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, cleanPass);
+    return cred.user;
+  } catch (err) {
+    const friendly = new Error(getAuthErrorMessage(err));
+    friendly.code = err?.code;
+    throw friendly;
+  }
+}
+
+/** Gửi email đặt lại mật khẩu. */
+export async function resetPassword(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    const err = new Error('Vui lòng nhập email để nhận liên kết đặt lại mật khẩu.');
+    err.code = 'auth/invalid-email';
+    throw err;
+  }
+  await authReady;
+  try {
+    await sendPasswordResetEmail(auth, cleanEmail);
   } catch (err) {
     const friendly = new Error(getAuthErrorMessage(err));
     friendly.code = err?.code;

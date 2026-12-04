@@ -33,7 +33,7 @@ import {
   currentScreen,
 } from './core/router.js';
 
-import { login, loginWithGoogle, completeRedirectLogin, logout, watchAuth } from './services/auth.service.js';
+import { login, registerWithEmail, resetPassword, loginWithGoogle, completeRedirectLogin, logout, watchAuth } from './services/auth.service.js';
 import { logLogin } from './services/audit.service.js';
 import { loadUserProfile, touchLastLogin, saveDisplayName } from './services/profile.service.js';
 import {
@@ -41,22 +41,25 @@ import {
   scheduleAutoClean,
   getAttemptStatus,
   syncUserProgress,
+  loadLocalAttemptSnapshot,
 } from './services/history.service.js';
 import {
   initOfflineSync,
   flushQueue,
+  getQueue,
   refreshPendingCount,
 } from './services/offline.service.js';
 import {
   loadSubjects,
   loadQuestions,
+  loadQuestionsByKeys,
   loadTopics,
   getQuestionBreakdown,
   getSubjectById,
   syncBankOverlayManifest,
 } from './services/data.service.js';
 import { hydrateAiModel } from './services/ai-diagnostic.service.js';
-import { printExamToPdf } from './services/exam-print.service.js';
+import { prepareQuizQuestions } from './quiz/shuffle.js';
 
 import {
   initQuizController,
@@ -66,6 +69,7 @@ import {
   prevQuestion,
   getQuizViewMode,
   updateResultSyncBadge,
+  viewSavedResultSnapshot,
 } from './quiz/controller.js';
 
 import { initSmartHeader, resetSmartHeader } from './ui/smart-header.js';
@@ -96,7 +100,51 @@ let pendingSwRegistration = null;
    KHỞI ĐỘNG ỨNG DỤNG
    ========================================================================== */
 
+function captureDeepLinkParams() {
+  try {
+    const url = new URL(window.location.href);
+    const exam = url.searchParams.get('exam')?.trim();
+    const join = url.searchParams.get('join')?.trim();
+    if (exam) sessionStorage.setItem('thkc_deeplink_exam', exam);
+    if (join) sessionStorage.setItem('thkc_deeplink_join', join);
+    if (exam || join) {
+      url.searchParams.delete('exam');
+      url.searchParams.delete('join');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    }
+  } catch { /* ignore */ }
+}
+
+function applyPendingDeepLinkIfAny() {
+  if (currentScreen() !== 'home') return;
+  try {
+    const exam = sessionStorage.getItem('thkc_deeplink_exam');
+    const join = sessionStorage.getItem('thkc_deeplink_join');
+    if (!exam && !join) return;
+    if (exam) {
+      sessionStorage.removeItem('thkc_deeplink_exam');
+      const examInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-exam-code'));
+      if (examInput) {
+        examInput.value = exam;
+        examInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        examInput.focus();
+      }
+      showToast(`Đã điền sẵn Mã đề ${exam}. Bấm "Vào thi" để bắt đầu!`, 'info');
+    } else if (join) {
+      sessionStorage.removeItem('thkc_deeplink_join');
+      const classInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-class-code'));
+      if (classInput) {
+        classInput.value = join;
+        classInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        classInput.focus();
+      }
+      showToast(`Đã điền sẵn Mã lớp ${join}. Nhập họ tên rồi bấm "Xin vào lớp"!`, 'info');
+    }
+  } catch { /* ignore */ }
+}
+
 function bootstrap() {
+  captureDeepLinkParams();
   registerServiceWorker();
 
   // 1) Khởi tạo Router & quyền truy cập màn hình
@@ -129,6 +177,7 @@ function bootstrap() {
       if (subjects && subjects.length) renderSubjectCards(subjects);
       const step = getState('selection').wizardStep || 1;
       goToWizardStep(step, { pushHistory: false });
+      applyPendingDeepLinkIfAny();
     },
   });
 
@@ -281,16 +330,6 @@ async function handleAuthStateChange(fbUser) {
     logLogin(user);
   }
 
-  // Throttle touchLastLogin tối đa 1 lần / 12 giờ cho mỗi UID để tiết kiệm Firestore Writes
-  const touchKey = `thkc_last_touch_${user.uid}`;
-  let shouldTouch = true;
-  try {
-    const lastTs = Number(localStorage.getItem(touchKey) || 0);
-    if (lastTs && Date.now() - lastTs < 12 * 60 * 60 * 1000) shouldTouch = false;
-    if (shouldTouch) localStorage.setItem(touchKey, String(Date.now()));
-  } catch { /* ignore */ }
-  if (shouldTouch) touchLastLogin(user);
-
   // Tải song song Profile + Subjects với timeout 3.5s để không treo màn chờ trên mạng yếu
   refreshPendingCount();
   const withTimeout = (p, ms, fb) => Promise.race([p, new Promise((r) => setTimeout(() => r(fb), ms))]);
@@ -299,6 +338,16 @@ async function handleAuthStateChange(fbUser) {
     getState('subjects').length ? Promise.resolve(getState('subjects')) : loadSubjects().catch(() => []),
   ]);
   if (myEpoch !== authEpoch) return;
+
+  // Throttle touchLastLogin sau khi loadUserProfile xong để tránh race condition tạo hồ sơ user mới
+  const touchKey = `thkc_last_touch_${user.uid}`;
+  let shouldTouch = true;
+  try {
+    const lastTs = Number(localStorage.getItem(touchKey) || 0);
+    if (lastTs && Date.now() - lastTs < 12 * 60 * 60 * 1000) shouldTouch = false;
+    if (shouldTouch) localStorage.setItem(touchKey, String(Date.now()));
+  } catch { /* ignore */ }
+  if (shouldTouch) touchLastLogin(user);
 
   hydrateAiModel(profileData?.aiModel || null);
   syncUserIdentityUI();
@@ -311,12 +360,18 @@ async function handleAuthStateChange(fbUser) {
 
   // Điều hướng thẳng vào không gian tương ứng theo vai trò (Học sinh hoặc Giáo viên)
   patchState('selection', { wizardStep: 1 });
-  const initialScreen = getState('user')?.viewRole === 'teacher' ? 'teacher' : 'home';
+  const hashTarget = window.location.hash;
+  const canTeacher = user.role === 'teacher' || user.role === 'admin' || getState('user')?.role === 'teacher' || getState('user')?.role === 'admin';
+  let initialScreen = getState('user')?.viewRole === 'teacher' ? 'teacher' : 'home';
+  if (hashTarget === '#teacher' && canTeacher) {
+    initialScreen = 'teacher';
+  }
   if (!currentScreen() || currentScreen() === 'login') {
     await navigate(initialScreen, { replace: true, force: true });
   }
   if (myEpoch !== authEpoch) return;
   hideLoader(loader);
+  if (initialScreen === 'home') applyPendingDeepLinkIfAny();
 
   // Chạy ngầm: đồng bộ trạng thái bài đã làm từ progressSummary, đồng bộ 1-read Overlay Manifest, đẩy hàng đợi offline & dọn lịch sử > 365 ngày
   syncBankOverlayManifest(false).then(() => {
@@ -334,9 +389,15 @@ async function handleAuthStateChange(fbUser) {
       else if (step === 3 && subj) populateStep3Config(subj);
     }
   });
-  flushQueue().then(({ synced }) => {
-    if (myEpoch === authEpoch && synced > 0) refreshHomeHistory();
-  });
+  (async () => {
+    try {
+      if (getQueue(user.uid, 'assignment_submission').length > 0) {
+        await import('./services/classroom.service.js');
+      }
+      const { synced } = await flushQueue();
+      if (myEpoch === authEpoch && synced > 0) refreshHomeHistory();
+    } catch { /* ignore */ }
+  })();
   scheduleAutoClean();
 }
 
@@ -392,7 +453,33 @@ function bindAuthEvents() {
     }
   });
 
-  // Đăng nhập bằng Email / Mật khẩu do Admin cấp
+  // Đăng nhập / Tự đăng ký bằng Email & Mật khẩu + Quên mật khẩu
+  let isRegisterMode = false;
+  const toggleRegBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-toggle-register-mode'));
+  const forgotBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-forgot-password'));
+  const loginBtnText = loginBtn?.querySelector('.btn__text');
+
+  toggleRegBtn?.addEventListener('click', () => {
+    isRegisterMode = !isRegisterMode;
+    if (errorEl) errorEl.hidden = true;
+    if (loginBtnText) loginBtnText.textContent = isRegisterMode ? 'Đăng ký tài khoản' : 'Đăng nhập';
+    toggleRegBtn.textContent = isRegisterMode ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký';
+  });
+
+  forgotBtn?.addEventListener('click', async () => {
+    if (errorEl) errorEl.hidden = true;
+    try {
+      await resetPassword(emailInput?.value || '');
+      showToast('Đã gửi liên kết đặt lại mật khẩu vào Email của bạn (kiểm tra cả hộp thư Spam).', 'success');
+    } catch (err) {
+      if (errorEl) {
+        errorEl.textContent = err.message || 'Không gửi được email khôi phục mật khẩu.';
+        errorEl.hidden = false;
+      }
+      emailInput?.focus();
+    }
+  });
+
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (errorEl) errorEl.hidden = true;
@@ -403,7 +490,12 @@ function bindAuthEvents() {
     explicitLoginPending = true;
 
     try {
-      await login(emailInput.value, passInput.value);
+      if (isRegisterMode) {
+        await registerWithEmail(emailInput.value, passInput.value);
+        showToast('Đăng ký tài khoản thành công!', 'success');
+      } else {
+        await login(emailInput.value, passInput.value);
+      }
       form.reset();
     } catch (err) {
       explicitLoginPending = false;
@@ -579,6 +671,23 @@ function bindHomeWizardEvents() {
     updateStep3BreakdownAndPreview();
   });
 
+  // Tìm nhanh chuyên đề ở Bước 2
+  const topicSearchInput = /** @type {HTMLInputElement|null} */ (document.getElementById('step2-topic-search'));
+  topicSearchInput?.addEventListener('input', () => {
+    const q = topicSearchInput.value.trim().toLowerCase();
+    document.querySelectorAll('#category-accordion-list .category-item').forEach((item) => {
+      const title = item.querySelector('.category-item__title')?.textContent?.toLowerCase() || '';
+      /** @type {HTMLElement} */ (item).hidden = Boolean(q) && !title.includes(q);
+    });
+  });
+
+  // Đồng bộ trạng thái khóa thanh trượt thời gian khi chọn "Đề chuẩn THPT 2025"
+  document.querySelectorAll('input[name="step3QuestionLimit"]').forEach((r) => {
+    r.addEventListener('change', () => {
+      syncStep3LimitHintAndTimeLock();
+    });
+  });
+
   // Nút CTA "Bắt đầu làm bài ngay" ở cuối Màn hình 3
   const startBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-start'));
   startBtn?.addEventListener('click', async () => {
@@ -590,26 +699,32 @@ function bindHomeWizardEvents() {
       return;
     }
 
-    if (!parts || parts.length === 0) {
+    const limitRadio = /** @type {HTMLInputElement|null} */ (document.querySelector('input[name="step3QuestionLimit"]:checked'));
+    const limitMode = limitRadio?.value || 'all';
+
+    if (limitMode !== 'thpt2025' && (!parts || parts.length === 0)) {
       showToast('Vui lòng chọn ít nhất 1 phần ôn tập.', 'warning');
       return;
     }
 
     startBtn.disabled = true;
     try {
-      const questions = await loadQuestions(subjectId, { parts, topicId, levelId });
-      if (!questions.length) {
+      const picked = await pickStep3Questions(subject, { parts, topicId, levelId, limitMode });
+      if (!picked.questions.length) {
         showToast('Không có câu hỏi nào khớp với phần ôn bạn đã chọn.', 'warning');
         return;
       }
-      const displaySubjectName = [subject.name, topicName, levelName].filter(Boolean).join(' · ');
+
+      const displaySubjectName = [subject.name, topicName, levelName].filter(Boolean).join(' · ') + picked.labelSuffix;
 
       await startQuiz({
         subjectId: subject.id,
         subjectName: displaySubjectName,
         topicId,
         levelId,
-        questions,
+        parts,
+        customDurationMin: picked.customDurationMin,
+        questions: picked.questions,
         isRetry: false,
       });
     } catch (err) {
@@ -621,6 +736,69 @@ function bindHomeWizardEvents() {
   });
 
   initStudentPrintFlow();
+}
+
+function getThpt2025Spec(subjectId) {
+  if (subjectId === 'toan') return { p1: 12, p2: 4, p3: 6, min: 90 };
+  if (subjectId === 'tienganh' || subjectId === 'anh') return { p1: 40, p2: 0, p3: 0, min: 50 };
+  return { p1: 18, p2: 4, p3: 6, min: 50 };
+}
+
+function syncStep3LimitHintAndTimeLock() {
+  const limitRadio = /** @type {HTMLInputElement|null} */ (document.querySelector('input[name="step3QuestionLimit"]:checked'));
+  const limitMode = limitRadio?.value || 'all';
+  const timeRange = /** @type {HTMLInputElement|null} */ (document.getElementById('step3-time'));
+  const hintEl = document.getElementById('step3-limit-hint');
+  const subjectId = getState('selection')?.subjectId || 'toan';
+  const isThpt = limitMode === 'thpt2025';
+  if (timeRange) timeRange.disabled = isThpt;
+  if (hintEl) {
+    if (isThpt) {
+      const spec = getThpt2025Spec(subjectId);
+      hintEl.textContent = `Chế độ Đề chuẩn THPT 2025 tự áp dụng thời gian chuẩn ${spec.min} phút (Phần I: ${spec.p1}, Phần II: ${spec.p2}, Phần III: ${spec.p3}).`;
+    } else {
+      hintEl.textContent = 'Chọn "Đề chuẩn THPT 2025" để tự động rút ngẫu nhiên đúng cấu trúc đề thi tốt nghiệp và thời gian chuẩn.';
+    }
+  }
+}
+
+async function pickStep3Questions(subject, { parts, topicId, levelId, limitMode }) {
+  let questions = await loadQuestions(
+    subject.id,
+    limitMode === 'thpt2025' ? { parts: [1, 2, 3], topicId: null, levelId: null } : { parts, topicId, levelId }
+  );
+  if (!questions.length) {
+    return { questions: [], customDurationMin: null, labelSuffix: '' };
+  }
+
+  const pickRandom = (arr, n) => {
+    const c = [...arr];
+    for (let i = c.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [c[i], c[j]] = [c[j], c[i]];
+    }
+    return c.slice(0, n);
+  };
+
+  let customDurationMin = null;
+  let labelSuffix = '';
+  if (limitMode === 'thpt2025') {
+    const spec = getThpt2025Spec(subject.id);
+    const p1 = pickRandom(questions.filter((q) => (Number(q.part) || 1) === 1), spec.p1);
+    const p2 = pickRandom(questions.filter((q) => Number(q.part) === 2), spec.p2);
+    const p3 = pickRandom(questions.filter((q) => Number(q.part) === 3), spec.p3);
+    questions = [...p1, ...p2, ...p3];
+    customDurationMin = spec.min;
+    labelSuffix = ' · Đề chuẩn THPT 2025';
+  } else if (/^\d+$/.test(limitMode)) {
+    const n = Number(limitMode);
+    if (questions.length > n) {
+      questions = pickRandom(questions, n);
+    }
+    labelSuffix = ` · ${questions.length} câu`;
+  }
+
+  return { questions, customDurationMin, labelSuffix };
 }
 
 /**
@@ -902,10 +1080,12 @@ async function populateStep3Config(subject) {
   if (settingsBody) settingsBody.hidden = true;
   if (toggleSettingsBtn) {
     toggleSettingsBtn.setAttribute('aria-expanded', 'false');
-    toggleSettingsBtn.textContent = 'Mở rộng ▾';
+    const lbl = toggleSettingsBtn.querySelector('.btn-label');
+    if (lbl) lbl.textContent = 'Mở rộng';
   }
 
   syncStep3InlineSettingsUI();
+  syncStep3LimitHintAndTimeLock();
   await updateStep3BreakdownAndPreview();
 }
 
@@ -1008,6 +1188,24 @@ async function refreshHomeHistory() {
     subjEl.textContent = rec.subjectName || rec.subjectId;
     dateEl.textContent = formatDateTime(rec.createdAt);
     scoreEl.textContent = `${rec.score} đ (${rec.correct}/${rec.total})`;
+
+    const snapshot = loadLocalAttemptSnapshot(rec.id);
+    if (snapshot && Array.isArray(snapshot.questionKeys) && snapshot.questionKeys.length) {
+      li.style.cursor = 'pointer';
+      li.title = 'Bấm để xem lại chi tiết bài làm';
+      li.addEventListener('click', async () => {
+        try {
+          const qs = await loadQuestionsByKeys(snapshot.questionKeys);
+          if (!qs.length) {
+            showToast('Không tìm thấy câu hỏi của bài làm này.', 'warning');
+            return;
+          }
+          await viewSavedResultSnapshot({ ...snapshot, questions: qs });
+        } catch {
+          showToast('Không mở được chi tiết bài làm.', 'error');
+        }
+      });
+    }
 
     if (rec.pending) {
       li.classList.add('is-pending');
@@ -1209,19 +1407,22 @@ function initStudentPrintFlow() {
   btnStep3?.addEventListener('click', async () => {
     const { subjectId, topicId, topicName, levelId, levelName, parts } = getState('selection');
     const subject = getSubjectById(subjectId);
-    if (!subject || !parts || !parts.length) {
+    const limitRadio = /** @type {HTMLInputElement|null} */ (document.querySelector('input[name="step3QuestionLimit"]:checked'));
+    const limitMode = limitRadio?.value || 'all';
+    if (!subject || (limitMode !== 'thpt2025' && (!parts || !parts.length))) {
       showToast('Vui lòng chọn môn học và ít nhất 1 phần ôn tập.', 'warning');
       return;
     }
     btnStep3.disabled = true;
     try {
-      const questions = await loadQuestions(subjectId, { parts, topicId, levelId });
-      if (!questions.length) {
+      const picked = await pickStep3Questions(subject, { parts, topicId, levelId, limitMode });
+      if (!picked.questions.length) {
         showToast('Không có câu hỏi nào khớp với phần đã chọn.', 'warning');
         return;
       }
-      const displaySubjectName = [subject.name, topicName, levelName].filter(Boolean).join(' · ');
-      const duration = getState('settings')?.timeLimit || 45;
+      const questions = prepareQuizQuestions(picked.questions, getState('settings'));
+      const displaySubjectName = [subject.name, topicName, levelName].filter(Boolean).join(' · ') + picked.labelSuffix;
+      const duration = picked.customDurationMin ?? (getState('settings')?.timeLimit || 45);
       openDialogWithPayload({
         questions,
         subjectName: displaySubjectName,
@@ -1262,7 +1463,7 @@ function initStudentPrintFlow() {
     if (e.target === dialog) closeDialog();
   });
 
-  btnConfirm?.addEventListener('click', () => {
+  btnConfirm?.addEventListener('click', async () => {
     const scopeRadio = /** @type {HTMLInputElement|null} */ (
       dialog?.querySelector('input[name="studentPrintScope"]:checked')
     );
@@ -1270,6 +1471,7 @@ function initStudentPrintFlow() {
     const printAreaEl = document.getElementById('student-print-area');
     closeDialog();
 
+    const { printExamToPdf } = await import('./services/exam-print.service.js');
     printExamToPdf({
       printAreaEl,
       questions: pendingStudentPrint.questions,

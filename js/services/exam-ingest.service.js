@@ -29,7 +29,7 @@ import {
 } from '../core/firebase.js';
 import { getState } from '../core/state.js';
 import { getTaxonomySync, loadTopics } from './data.service.js';
-import { getSavedAiProxyUrl, getSavedGeminiKey } from '../core/ai-config.js';
+import { invokeGeminiSingleKeyWithRetry } from '../core/ai-config.js';
 
 const LOCAL_TEACHER_EXAMS_KEY = 'thkc_teacher_custom_exams_v1';
 
@@ -355,12 +355,6 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
  * @returns {Promise<Array<Object>>}
  */
 export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { classify = true } = {}) {
-  const proxyUrl = getSavedAiProxyUrl();
-  const directKey = getSavedGeminiKey();
-  if (!proxyUrl && !directKey) {
-    throw new Error('Chưa cấu hình URL Cloudflare Proxy hoặc Gemini API Key (có thể dùng nút Bóc Tách Nhanh Offline ngay bên cạnh).');
-  }
-
   let topicLine = '';
   if (classify) {
     const topics = await loadTopics(subjectId);
@@ -389,48 +383,17 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
     },
   };
 
-  const geminiModel = 'gemini-3.5-flash-lite';
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 45000) : null;
-  let res;
-  try {
-    if (proxyUrl) {
-      res = await fetch(proxyUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'parse-exam',
-          model: geminiModel,
-          payload: geminiPayload,
-        }),
-        signal: controller?.signal,
-      });
-    } else {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`;
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': directKey,
-        },
-        body: JSON.stringify(geminiPayload),
-        signal: controller?.signal,
-      });
-    }
-  } finally {
-    if (timer) clearTimeout(timer);
+  const rawOut = await invokeGeminiSingleKeyWithRetry('parse-exam', geminiPayload);
+  if (!rawOut) {
+    throw new Error('Không gọi được Gemini AI (kiểm tra đăng nhập, kết nối mạng hoặc Gemini API Key cá nhân). Vui lòng thử lại hoặc dùng Bóc Tách Nhanh Offline.');
   }
-
-  if (!res.ok) throw new Error(`Gemini trả về HTTP ${res.status}`);
-  const data = await res.json();
-  const candidate = data?.candidates?.[0];
-  if (candidate?.finishReason === 'MAX_TOKENS') {
-    throw new Error('Đề thi quá dài khiến AI bị cắt giữa chừng. Vui lòng tách nhỏ đề (15–20 câu/lần) hoặc dùng Bóc Tách Nhanh Offline.');
-  }
-  const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
-  const rawOut = parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('') || '{}';
   const cleanJsonText = rawOut.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
-  const parsed = JSON.parse(cleanJsonText);
+  let parsed;
+  try {
+    parsed = JSON.parse(cleanJsonText);
+  } catch {
+    throw new Error('Đề thi quá dài khiến AI trả về JSON chưa hoàn chỉnh. Vui lòng tách nhỏ đề (15–20 câu/lần) hoặc dùng Bóc Tách Nhanh Offline.');
+  }
   const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.questions) ? parsed.questions : []);
 
   return rawList.map((q) => {
@@ -488,6 +451,94 @@ function writeLocalTeacherExams(list) {
  * @param {Array<Object>} params.questions
  * @returns {Promise<{teacherExamDoc: Object, preparedQuestions: Array<Object>}>}
  */
+/**
+ * Tạo bản sao câu hỏi công khai đã loại bỏ toàn bộ đáp án và lời giải (dùng cho `teacher_exams/{examId}`).
+ * @param {Array<Object>} questions
+ * @returns {Array<Object>}
+ */
+export function stripQuestionAnswers(questions = []) {
+  return (Array.isArray(questions) ? questions : []).map((q) => {
+    const copy = { ...q };
+    delete copy.answer;
+    delete copy.explanation;
+    if (Array.isArray(copy.statements)) {
+      copy.statements = copy.statements.map((s) => {
+        const st = { ...s };
+        delete st.answer;
+        return st;
+      });
+    }
+    return copy;
+  });
+}
+
+/**
+ * Trích xuất bản đồ đáp án & lời giải theo ID câu hỏi (lưu vào `teacher_exam_keys/{examId}`).
+ * @param {Array<Object>} questions
+ * @returns {Record<string, Object>}
+ */
+export function buildExamAnswerKeyMap(questions = []) {
+  const keys = {};
+  (Array.isArray(questions) ? questions : []).forEach((q) => {
+    const qId = String(q?.id || q?.key || '').trim();
+    if (!qId) return;
+    keys[qId] = {
+      type: q.type || (q.part === 2 ? 'truefalse' : q.part === 3 ? 'short' : 'mcq'),
+      ...(q.answer !== undefined ? { answer: q.answer } : {}),
+      ...(Array.isArray(q.statements) ? { statementAnswers: q.statements.map((s) => Boolean(s.answer)) } : {}),
+      ...(q.explanation ? { explanation: q.explanation } : {}),
+    };
+  });
+  return keys;
+}
+
+/**
+ * Ghép đáp án & lời giải từ `teacher_exam_keys/{examId}` vào danh sách câu hỏi chưa có đáp án.
+ * Tương thích ngược: nếu câu hỏi đã có sẵn đáp án (đề cũ), giữ nguyên.
+ * @param {Array<Object>} questions
+ * @param {Object|null} keyDoc
+ * @returns {Array<Object>}
+ */
+export function mergeExamAnswerKey(questions = [], keyDoc = null) {
+  const keyMap = keyDoc?.keys && typeof keyDoc.keys === 'object' ? keyDoc.keys : {};
+  return (Array.isArray(questions) ? questions : []).map((q) => {
+    const qId = String(q?.id || q?.key || '').trim();
+    const entry = keyMap[qId];
+    if (!entry) return q;
+    const merged = { ...q };
+    if (entry.answer !== undefined && merged.answer === undefined) {
+      merged.answer = entry.answer;
+    }
+    if (Array.isArray(entry.statementAnswers) && Array.isArray(merged.statements)) {
+      merged.statements = merged.statements.map((s, idx) => ({
+        ...s,
+        answer: typeof s.answer === 'boolean' ? s.answer : Boolean(entry.statementAnswers[idx]),
+      }));
+      if (merged.answer === undefined) {
+        merged.answer = merged.statements.map((s) => Boolean(s.answer));
+      }
+    }
+    if (entry.explanation && !merged.explanation) {
+      merged.explanation = entry.explanation;
+    }
+    return merged;
+  });
+}
+
+async function pickUniqueTeacherExamCode() {
+  for (let i = 0; i < 5; i += 1) {
+    const candidate = String(Math.floor(100000 + Math.random() * 900000));
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return candidate;
+    try {
+      const snap = await getDoc(doc(db, COLLECTIONS.EXAM_CODES, candidate));
+      if (!snap.exists()) return candidate;
+    } catch {
+      return candidate;
+    }
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
 export async function saveTeacherCustomExam({
   title,
   subjectId = 'toan',
@@ -533,7 +584,7 @@ export async function saveTeacherCustomExam({
     };
   });
 
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = await pickUniqueTeacherExamCode();
   const examId = `texam_${code}_${Date.now().toString(36)}`;
   const now = Date.now();
   const analyticsTier = allowSelectiveHarvest ? 'deep' : 'basic';
@@ -553,7 +604,7 @@ export async function saveTeacherCustomExam({
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     questionCount: preparedQuestions.length,
     questionKeys: preparedQuestions.map((q) => q.id),
-    questions: preparedQuestions, // Lưu gộp toàn bộ câu hỏi trong 1 document duy nhất -> 1 lượt đọc!
+    questions: preparedQuestions, // Bản đầy đủ lưu local cho giáo viên
     status: 'open',
     createdAt: now,
   };
@@ -588,17 +639,34 @@ export async function saveTeacherCustomExam({
   localList.unshift(teacherExamDoc);
   writeLocalTeacherExams(localList);
 
+  const publicQuestions = stripQuestionAnswers(teacherExamDoc.questions);
+  const publicTeacherExamDoc = {
+    ...teacherExamDoc,
+    questions: publicQuestions,
+    hasSeparateKeys: true,
+  };
+  const answerKeyDoc = {
+    id: examId,
+    teacherId: user.uid,
+    keys: buildExamAnswerKeyMap(teacherExamDoc.questions),
+    createdAt: now,
+  };
+
   let cloudPublished = false;
   let cloudError = '';
   if (typeof navigator === 'undefined' || navigator.onLine) {
-    const payloadSize = estimateBytes(teacherExamDoc);
+    const payloadSize = estimateBytes(publicTeacherExamDoc);
     if (payloadSize > 980_000) {
       cloudError = `Đề thi có dung lượng quá lớn (${Math.round(payloadSize / 1024)} KB > 980 KB giới hạn Firestore). Vui lòng giảm bớt số lượng ảnh hoặc tách làm 2 đề.`;
     } else {
       try {
         const batch = writeBatch(db);
         batch.set(doc(db, COLLECTIONS.TEACHER_EXAMS, examId), {
-          ...teacherExamDoc,
+          ...publicTeacherExamDoc,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, examId), {
+          ...answerKeyDoc,
           updatedAt: serverTimestamp(),
         });
         batch.set(doc(db, COLLECTIONS.ASSIGNMENTS, examId), {
@@ -620,6 +688,12 @@ export async function saveTeacherCustomExam({
           status: 'open',
           createdAt: now,
           updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, COLLECTIONS.EXAM_CODES, code), {
+          code,
+          examId,
+          teacherId: user.uid,
+          createdAt: now,
         });
         await batch.commit();
         cloudPublished = true;
@@ -656,6 +730,26 @@ export async function loadCustomTeacherExamQuestions(examId) {
     console.warn('[exam-ingest] Không đọc được teacher_exams:', err);
   }
   return [];
+}
+
+/**
+ * Tải đáp án & lời giải từ `teacher_exam_keys/{examId}` (chỉ thành công sau khi học sinh đã ghi `submissions/{uid}` hoặc là GV/Admin).
+ * @param {string} examId
+ * @returns {Promise<Object|null>}
+ */
+export async function loadCustomTeacherExamAnswerKey(examId) {
+  if (!examId) return null;
+  const localHit = readLocalTeacherExams().find((e) => e.id === examId);
+  if (localHit && Array.isArray(localHit.questions) && localHit.questions.length) {
+    return { id: examId, keys: buildExamAnswerKeyMap(localHit.questions) };
+  }
+  try {
+    const snap = await getDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, examId));
+    if (snap.exists()) return snap.data();
+  } catch (err) {
+    console.warn('[exam-ingest] Không đọc được teacher_exam_keys:', err);
+  }
+  return null;
 }
 
 /**

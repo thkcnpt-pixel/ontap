@@ -197,6 +197,13 @@ export async function loadUserProfile(user) {
  * @param {'student'|'teacher'} targetView
  * @param {string} [customDisplayName]
  */
+async function writeProfilePatchRemote(patch, uid) {
+  if (!uid || !patch) return;
+  await setDoc(userDoc(uid), { ...patch, updatedAt: serverTimestamp() }, { merge: true });
+}
+
+registerFlusher('profile_patch', writeProfilePatchRemote);
+
 export async function switchUserRoleMode(targetView, customDisplayName) {
   const user = getState('user');
   if (!user?.uid) return;
@@ -220,25 +227,20 @@ export async function switchUserRoleMode(targetView, customDisplayName) {
     );
   } catch { /* ignore */ }
 
+  const patch = {
+    viewRole: cleanViewRole,
+    ...(displayName ? { displayName } : {}),
+  };
+
   if (isOnline()) {
     try {
-      await withTimeout(
-        setDoc(
-          userDoc(user.uid),
-          {
-            viewRole: cleanViewRole,
-            ...(displayName ? { displayName } : {}),
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        ),
-        WRITE_TIMEOUT_MS,
-        'Lưu chế độ hiển thị'
-      );
+      await withTimeout(writeProfilePatchRemote(patch, user.uid), WRITE_TIMEOUT_MS, 'Lưu chế độ hiển thị');
+      return;
     } catch (err) {
-      console.warn('[profile] Không lưu được viewRole lên Firestore:', err);
+      console.warn('[profile] Không lưu được viewRole lên Firestore, xếp hàng đợi:', err);
     }
   }
+  enqueue({ type: 'profile_patch', uid: user.uid, payload: patch, dedupeKey: `profile_view:${user.uid}` });
 }
 
 /**
@@ -265,20 +267,16 @@ export async function saveDisplayName(rawName) {
     );
   } catch { /* ignore */ }
 
+  const patch = { displayName: cleanName };
   if (isOnline()) {
     try {
-      await setDoc(
-        userDoc(user.uid),
-        {
-          displayName: cleanName,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+      await withTimeout(writeProfilePatchRemote(patch, user.uid), WRITE_TIMEOUT_MS, 'Lưu tên hiển thị');
+      return cleanName;
     } catch (err) {
-      console.warn('[profile] Không lưu được displayName lên Firestore:', err);
+      console.warn('[profile] Không lưu được displayName lên Firestore, xếp hàng đợi:', err);
     }
   }
+  enqueue({ type: 'profile_patch', uid: user.uid, payload: patch, dedupeKey: `profile_name:${user.uid}` });
 
   return cleanName;
 }

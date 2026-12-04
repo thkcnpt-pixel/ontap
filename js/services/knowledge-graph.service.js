@@ -24,6 +24,7 @@
 
 import { auth } from '../core/firebase.js';
 import { getState } from '../core/state.js';
+import { getTaxonomySync } from './data.service.js';
 import {
   getSavedAiProxyUrl,
   saveAiProxyUrl,
@@ -1007,7 +1008,7 @@ export function runNeuralForward(x, weights) {
    7. DỰNG CÂY TRI THỨC 5 MIỀN KÈM THETA IRT 3PL & TIÊN QUYẾT 10-11-12
    -------------------------------------------------------------------------- */
 
-export function buildEvaluatedKnowledgeTree(aiModel) {
+export function buildEvaluatedKnowledgeTree(aiModel, subjectId = 'toan') {
   const longProfile = ensureLongitudinalProfile(aiModel);
   const nodesMap = longProfile.knowledgeNodes || {};
   const topicStats = aiModel?.graphTopicStats || {};
@@ -1016,7 +1017,35 @@ export function buildEvaluatedKnowledgeTree(aiModel) {
   const featureCounts = new Array(9).fill(0);
   const now = Date.now();
 
-  const tree = KNOWLEDGE_GRAPH.toan.domains.map((dom) => {
+  let domainsList = KNOWLEDGE_GRAPH[subjectId]?.domains;
+  if (!Array.isArray(domainsList)) {
+    const tax = getTaxonomySync();
+    const subj = tax?.subjects?.find((s) => s.id === subjectId);
+    const topics = Array.isArray(subj?.topics) ? subj.topics : [];
+    domainsList = [
+      {
+        id: `${subjectId}_core`,
+        name: subj?.name || subjectId.toUpperCase(),
+        icon: subj?.icon || '📚',
+        chapters: [
+          {
+            id: `${subjectId}_ch1`,
+            name: 'Hệ thống chuyên đề trọng tâm',
+            topics: topics.map((t) => ({
+              id: `${subjectId}_${t.id}`,
+              name: t.name,
+              lessonIds: [t.id],
+              featureIdx: 0,
+              prereqId: `${subjectId}_base`,
+              prereqName: `Kiến thức nền tảng ${subj?.name || ''}`,
+            })),
+          },
+        ],
+      },
+    ];
+  }
+
+  const tree = domainsList.map((dom) => {
     let domAttempts = 0;
     let domWeightedTheta = 0;
     let domWeightSum = 0;
@@ -1172,7 +1201,7 @@ export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } =
 
   let llmReport = cachedPersonalReport;
   let engineSource = cachedPersonalReport
-    ? 'Gemini 2.5 Flash (Đã lưu theo AttemptId trong hồ sơ cá nhân)'
+    ? 'Gemini 3.5 Flash-Lite (Đã lưu theo AttemptId trong hồ sơ cá nhân)'
     : 'IRT 3PL + Sổ Theo Dõi Nhận Thức (Bấm nút để gọi Gia sư Gemini)';
 
   // 2) Lazy Loading: Chỉ gọi Gemini khi học sinh chủ động bấm nút (`forceLlm === true`) và chưa có cache cho attemptId này
@@ -1213,7 +1242,7 @@ export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } =
 
       if (rawText) {
         llmReport = JSON.parse(rawText.replace(/```json|```/g, '').trim());
-        engineSource = 'Gemini 2.5 Flash (Longitudinal Tutor — 1 Free Key)';
+        engineSource = 'Gemini 3.5 Flash-Lite (Longitudinal Tutor — 1 Free Key)';
         try {
           localStorage.setItem(personalAttemptCacheKey, JSON.stringify(llmReport));
         } catch { /* ignore */ }

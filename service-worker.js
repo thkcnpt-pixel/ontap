@@ -10,13 +10,14 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.2.0';
+const CACHE_VERSION = 'thkc-quiz-v5.4.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
+const BANK_CACHE = 'thkc-bank-v1';
 
 /**
  * Tài nguyên App Shell cốt lõi bắt buộc precache thành công nguyên tử (Promise.all).
- * Các module riêng của Giáo viên (`ai-lms-heavy.js`, `teacher.css`, `teacher_studio.html`)
+ * Các module riêng của Giáo viên (`teacher-lms-view.js`, `teacher-print-studio.js`, `teacher.css`, `teacher_studio.html`)
  * được cache tự động qua Runtime Cache-First khi mở lần đầu để nhẹ băng thông cho Học sinh.
  */
 const CORE_SHELL_ASSETS = [
@@ -40,7 +41,7 @@ const CORE_SHELL_ASSETS = [
   './js/core/storage.js',
   './js/core/dom.js',
 
-  // JS Services
+  // JS Services cốt lõi (nặng của GV/AI nâng cao chuyển sang OPTIONAL hoặc Runtime Cache)
   './js/services/auth.service.js',
   './js/services/audit.service.js',
   './js/services/profile.service.js',
@@ -48,11 +49,6 @@ const CORE_SHELL_ASSETS = [
   './js/services/offline.service.js',
   './js/services/data.service.js',
   './js/services/ai-diagnostic.service.js',
-  './js/services/knowledge-graph.service.js',
-  './js/services/classroom.service.js',
-  './js/services/exam-ingest.service.js',
-  './js/services/exam-print.service.js',
-  './js/services/question-harvester.service.js',
 
   // JS Quiz
   './js/quiz/shuffle.js',
@@ -67,6 +63,7 @@ const CORE_SHELL_ASSETS = [
   './js/ui/settings-modal.js',
   './js/ui/geogebra-modal.js',
   './js/ui/ai-lms-dashboard.js',
+  './js/ui/student-ai-view.js',
   './js/ui/theme.js',
   './js/ui/guide-modal.js',
 
@@ -85,6 +82,9 @@ const CORE_SHELL_ASSETS = [
 
 /** Tài nguyên bổ trợ (tải mềm bằng Promise.allSettled, không làm fail install khi mạng yếu). */
 const OPTIONAL_PRECACHE_ASSETS = [
+  './js/services/knowledge-graph.service.js',
+  './js/services/classroom.service.js',
+  './js/services/exam-print.service.js',
   './data/ai-neural-weights.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -102,7 +102,6 @@ const CACHEABLE_CDN_HOSTS = new Set([
   'www.gstatic.com',
   'fonts.googleapis.com',
   'fonts.gstatic.com',
-  'cdn.tailwindcss.com',
 ]);
 
 /** Các tên miền API động tuyệt đối KHÔNG lưu cache trong Service Worker. */
@@ -169,7 +168,7 @@ self.addEventListener('activate', (event) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE)
+          .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE && key !== BANK_CACHE)
           .map((key) => caches.delete(key))
       );
       await self.clients.claim();
@@ -227,7 +226,7 @@ self.addEventListener('fetch', (event) => {
  * @returns {Promise<Response>}
  */
 async function bankPackCacheFirst(request) {
-  const cache = await caches.open(STATIC_CACHE);
+  const cache = await caches.open(BANK_CACHE);
   const cached = await cache.match(request, { ignoreSearch: false });
   if (cached) return cached;
   const response = await fetch(request);

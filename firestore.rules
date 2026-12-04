@@ -32,27 +32,33 @@ rules_version = '2';
 //    - uid (== request.auth.uid), email, timestamp, clientTime, userAgent, ip
 //    - Chỉ tạo mới, cấm cập nhật và xóa (append-only audit log)
 //
-// 4. classes/{classId}
-//    - id, code, name, subjectId, grade, teacherId (immutable trừ Admin)
-//    - teacherEmail, teacherName, requireApproval: bool
-//    - approvedStudentIds: list (<= 500), pendingStudentIds: list (<= 500)
-//    - membersMap: map (<= 500), createdAt, updatedAt
+// 4. classes/{classId} & class_codes/{code}
+//    - classes: id, code, name, subjectId, grade, teacherId (immutable trừ Admin)
+//      teacherEmail, teacherName, requireApproval: bool
+//      approvedStudentIds: list (<= 500), pendingStudentIds: list (<= 500)
+//      membersMap: map (<= 500), createdAt, updatedAt
+//    - class_codes: code (== docId), classId, name, subjectId, grade, teacherId, teacherName, requireApproval, createdAt
 //
-// 5. assignments/{examId} & submissions/{studentUid}
+// 5. assignments/{examId}, exam_codes/{code} & submissions/{studentUid}
 //    - Assignment: id, code, title, subjectId, topicId, levelId, blueprintRows,
 //      classId, teacherId (immutable trừ Admin), teacherName, durationMin,
-//      questionKeys, questionCount, requireApproval, status, isCustomTeacherExam,
-//      customExamRef, allowSelectiveHarvest, analyticsTier, createdAt, updatedAt
+//      questionKeys, questionCount, requireApproval, allowRetake, deadlineAt, maxAttempts,
+//      status, isCustomTeacherExam, customExamRef, allowSelectiveHarvest, analyticsTier,
+//      createdAt, updatedAt
+//    - exam_codes: code (== docId), examId, teacherId, createdAt
 //    - Submission: id, assignmentId, studentUid (== studentUid, immutable),
-//      studentEmail, studentName, score, earnedPoints, total, correct, wrong,
+//      studentEmail, studentName, gradingStatus ('submitted'|'graded'), rawAnswers (map),
+//      score, earnedPoints, total, correct, wrong,
 //      unanswered, durationSec, tabSwitches, wrongIds, timePerQuestion,
-//      aiHeadline, aiArchetypes, predictedScore10, approvalStatus, submittedAt, syncedAt
+//      aiHeadline, aiArchetypes, predictedScore10, approvalStatus,
+//      reviewedBy, reviewedAt, submittedAt, syncedAt
 //
 // 6. system_meta/{docId} & question_packs_overlay/{packId}
-//    - Delta-Sync manifest & lớp phủ ngân hàng câu hỏi (chỉ Giáo viên/Admin ghi)
+//    - Delta-Sync manifest & lớp phủ ngân hàng câu hỏi (chỉ duy nhất Admin ghi)
 //
-// 7. teacher_exams/{examId}
-//    - Đề riêng giáo viên nguyên khối 1 document (teacherId immutable trừ Admin)
+// 7. teacher_exams/{examId} & teacher_exam_keys/{examId}
+//    - teacher_exams: Đề riêng giáo viên nguyên khối 1 document (teacherId immutable trừ Admin)
+//    - teacher_exam_keys: Đáp án tách riêng (Commit-then-Reveal), mở khóa sau khi nộp bài
 //
 // 8. candidate_questions/{qId}
 //    - Kho câu hỏi ứng viên chờ kiểm định (contributorUid immutable trừ Admin)
@@ -275,12 +281,48 @@ service cloud.firestore {
         );
     }
 
+    function isValidClassCode(data, code) {
+      return hasOnlyAllowedFields([
+          'code', 'classId', 'name', 'subjectId', 'grade',
+          'teacherId', 'teacherName', 'requireApproval',
+          'createdAt', 'updatedAt'
+        ])
+        && hasRequiredFields(['code', 'classId', 'teacherId'])
+        && data.code is string && data.code == code && data.code.size() >= 4 && data.code.size() <= 16
+        && data.classId is string && data.classId.size() > 0 && data.classId.size() <= 100
+        && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
+        && isValidOptionalString(data, 'name', 120)
+        && isValidOptionalString(data, 'subjectId', 50)
+        && isValidOptionalString(data, 'grade', 20)
+        && isValidOptionalString(data, 'teacherName', 100)
+        && (!('requireApproval' in data) || data.requireApproval is bool)
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+    }
+
+    function isValidExamCode(data, code) {
+      return hasOnlyAllowedFields(['code', 'examId', 'teacherId', 'createdAt', 'updatedAt'])
+        && hasRequiredFields(['code', 'examId', 'teacherId'])
+        && data.code is string && data.code == code && data.code.size() >= 4 && data.code.size() <= 16
+        && data.examId is string && data.examId.size() > 0 && data.examId.size() <= 100
+        && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+    }
+
+    function isValidTeacherExamKeys(data, examId) {
+      return hasOnlyAllowedFields(['id', 'teacherId', 'keys', 'createdAt', 'updatedAt'])
+        && hasRequiredFields(['teacherId', 'keys'])
+        && (!('id' in data) || (data.id is string && data.id == examId && data.id.size() <= 100))
+        && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
+        && data.keys is map && data.keys.size() <= 300
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+    }
+
     function isValidAssignment(data) {
       return hasOnlyAllowedFields([
           'id', 'code', 'title', 'subjectId', 'topicId', 'levelId',
           'blueprintRows', 'classId', 'teacherId', 'teacherName',
           'durationMin', 'questionKeys', 'questionCount',
-          'requireApproval', 'status',
+          'requireApproval', 'allowRetake', 'deadlineAt', 'maxAttempts', 'status',
           'isCustomTeacherExam', 'customExamRef', 'allowSelectiveHarvest', 'analyticsTier',
           'createdAt', 'updatedAt'
         ])
@@ -299,6 +341,9 @@ service cloud.firestore {
         && (!('questionKeys' in data) || isValidList(data.questionKeys, 300))
         && (!('questionCount' in data) || (data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 300))
         && (!('requireApproval' in data) || data.requireApproval is bool)
+        && (!('allowRetake' in data) || data.allowRetake is bool)
+        && (!('deadlineAt' in data) || data.deadlineAt == null || (data.deadlineAt is int && data.deadlineAt >= 0))
+        && (!('maxAttempts' in data) || data.maxAttempts == null || (data.maxAttempts is int && data.maxAttempts >= 1 && data.maxAttempts <= 100))
         && (!('status' in data) || data.status in ['open', 'closed'])
         && (!('isCustomTeacherExam' in data) || data.isCustomTeacherExam is bool)
         && isValidNullableString(data, 'customExamRef', 100)
@@ -310,18 +355,22 @@ service cloud.firestore {
     function isValidSubmission(data, studentUid) {
       return hasOnlyAllowedFields([
           'id', 'assignmentId', 'studentUid', 'studentEmail', 'studentName',
+          'gradingStatus', 'rawAnswers',
           'score', 'earnedPoints', 'total', 'correct', 'wrong', 'unanswered',
           'durationSec', 'tabSwitches', 'wrongIds', 'timePerQuestion',
           'aiHeadline', 'aiArchetypes', 'predictedScore10',
-          'approvalStatus', 'submittedAt', 'syncedAt'
+          'approvalStatus', 'reviewedBy', 'reviewedAt', 'submittedAt', 'syncedAt'
         ])
-        && hasRequiredFields(['studentUid', 'score'])
+        && hasRequiredFields(['studentUid'])
+        && (data.get('gradingStatus', 'graded') == 'submitted' || 'score' in data)
         && data.studentUid == studentUid
         && (!('id' in data) || data.id == studentUid)
         && isValidOptionalString(data, 'assignmentId', 100)
         && isValidOptionalString(data, 'studentEmail', 200)
         && isValidOptionalString(data, 'studentName', 100)
-        && data.score is number && data.score >= 0 && data.score <= 10
+        && (!('gradingStatus' in data) || data.gradingStatus in ['submitted', 'graded'])
+        && (!('rawAnswers' in data) || (data.rawAnswers is map && data.rawAnswers.size() <= 300))
+        && (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 10))
         && (!('earnedPoints' in data) || (data.earnedPoints is number && data.earnedPoints >= 0 && data.earnedPoints <= 500))
         && (!('total' in data) || (data.total is number && data.total >= 0 && data.total <= 500))
         && (!('correct' in data) || (data.correct is number && data.correct >= 0 && data.correct <= 500))
@@ -335,6 +384,8 @@ service cloud.firestore {
         && (!('aiArchetypes' in data) || isValidList(data.aiArchetypes, 20))
         && (!('predictedScore10' in data) || (data.predictedScore10 is number && data.predictedScore10 >= 0 && data.predictedScore10 <= 10))
         && (!('approvalStatus' in data) || data.approvalStatus in ['approved', 'rejected', 'flagged', 'pending'])
+        && isValidOptionalString(data, 'reviewedBy', 128)
+        && (!('reviewedAt' in data) || data.reviewedAt is number || data.reviewedAt is timestamp)
         && (!('submittedAt' in data) || data.submittedAt is number || data.submittedAt is timestamp);
     }
 
@@ -386,7 +437,7 @@ service cloud.firestore {
 
     function isValidTeacherExam(data) {
       return hasOnlyAllowedFields([
-          'id', 'code', 'isCustomTeacherExam', 'title', 'subjectId',
+          'id', 'code', 'isCustomTeacherExam', 'hasSeparateKeys', 'title', 'subjectId',
           'durationMin', 'classId', 'requireApproval', 'allowSelectiveHarvest',
           'analyticsTier', 'teacherId', 'teacherName',
           'questionCount', 'questionKeys', 'questions',
@@ -396,6 +447,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'id', 100)
         && isValidOptionalString(data, 'code', 16)
         && (!('isCustomTeacherExam' in data) || data.isCustomTeacherExam is bool)
+        && (!('hasSeparateKeys' in data) || data.hasSeparateKeys is bool)
         && data.title is string && data.title.size() > 0 && data.title.size() <= 200
         && data.subjectId is string && data.subjectId.size() <= 50
         && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 300))
@@ -560,7 +612,14 @@ service cloud.firestore {
     //    - DELETE: Giáo viên chủ nhiệm lớp hoặc Admin.
     // ------------------------------------------------------------------------
     match /classes/{classId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.teacherId == request.auth.uid
+          || request.auth.uid in resource.data.get('approvedStudentIds', [])
+          || request.auth.uid in resource.data.get('pendingStudentIds', [])
+        )
+      );
 
       allow create: if isTeacher()
         && request.resource.data.teacherId == request.auth.uid
@@ -581,13 +640,70 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------------
+    // 3b. Collection tra cứu mã lớp (`class_codes/{code}`) & mã đề (`exam_codes/{code}`)
+    //     - GET: Mọi người dùng đã đăng nhập (tra cứu 1 document theo mã).
+    //     - LIST: Cấm hoàn toàn để không lộ toàn bộ danh sách mã.
+    // ------------------------------------------------------------------------
+    match /class_codes/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidClassCode(request.resource.data, code);
+
+      allow update: if isSignedIn()
+        && isValidClassCode(request.resource.data, code)
+        && (
+          isAdmin()
+          || (
+            resource.data.teacherId == request.auth.uid
+            && request.resource.data.teacherId == resource.data.teacherId
+          )
+        );
+
+      allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+    }
+
+    match /exam_codes/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidExamCode(request.resource.data, code);
+
+      allow update: if isSignedIn()
+        && isValidExamCode(request.resource.data, code)
+        && (
+          isAdmin()
+          || (
+            resource.data.teacherId == request.auth.uid
+            && request.resource.data.teacherId == resource.data.teacherId
+          )
+        );
+
+      allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+    }
+
+    // ------------------------------------------------------------------------
     // 4. Collection `assignments/{examId}` & sub-collection `submissions/{studentUid}`
     //    - Đề thi online: `teacherId` bất biến khi cập nhật (trừ Admin).
     //    - Bài nộp (`submissions/{studentUid}`): Xác thực chặt `studentUid` thuộc
     //      đúng học sinh nộp bài; chỉ học sinh đó, giáo viên ra đề hoặc Admin được đọc/ghi.
     // ------------------------------------------------------------------------
     match /assignments/{examId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.teacherId == request.auth.uid
+          || (
+            resource.data.classId is string
+            && exists(/databases/$(database)/documents/classes/$(resource.data.classId))
+            && request.auth.uid in get(/databases/$(database)/documents/classes/$(resource.data.classId)).data.get('approvedStudentIds', [])
+          )
+        )
+      );
 
       allow create: if isTeacher()
         && request.resource.data.teacherId == request.auth.uid
@@ -635,6 +751,13 @@ service cloud.firestore {
               && get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid
             )
             || canStudentRetakeSubmission(examId, studentUid)
+            || (
+              isOwner(studentUid)
+              && resource.data.studentUid == request.auth.uid
+              && resource.data.get('gradingStatus', '') == 'submitted'
+              && request.resource.data.get('gradingStatus', '') == 'graded'
+              && request.resource.data.get('rawAnswers', {}) == resource.data.get('rawAnswers', {})
+            )
           );
 
         allow delete: if isAdmin();
@@ -644,7 +767,7 @@ service cloud.firestore {
     // ------------------------------------------------------------------------
     // 5. Lớp phủ Ngân hàng Câu hỏi Delta-Sync (`system_meta` & `question_packs_overlay`)
     //    - READ: Mọi người dùng đã đăng nhập.
-    //    - CREATE / UPDATE: Chỉ Giáo viên (`users/{uid}.role in ['teacher', 'admin']`) hoặc Admin.
+    //    - CREATE / UPDATE: Chỉ duy nhất Admin.
     //    - DELETE: Chỉ duy nhất Admin.
     // ------------------------------------------------------------------------
     match /system_meta/{docId} {
@@ -685,13 +808,42 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------------
+    // 6b. Đáp án Đề riêng Giáo viên (`teacher_exam_keys/{examId}`) — Commit-then-Reveal
+    //     - Chỉ mở khóa GET cho học sinh sau khi đã ghi `submissions/{uid}` lên Firestore.
+    //     - LIST: Cấm hoàn toàn.
+    // ------------------------------------------------------------------------
+    match /teacher_exam_keys/{examId} {
+      allow get: if isAdmin()
+        || (isSignedIn() && resource.data.teacherId == request.auth.uid)
+        || (isSignedIn() && exists(/databases/$(database)/documents/assignments/$(examId)/submissions/$(request.auth.uid)));
+      allow list: if false;
+
+      allow create: if isTeacher()
+        && request.resource.data.teacherId == request.auth.uid
+        && isValidTeacherExamKeys(request.resource.data, examId);
+
+      allow update: if isSignedIn()
+        && isValidTeacherExamKeys(request.resource.data, examId)
+        && (
+          isAdmin()
+          || (
+            resource.data.teacherId == request.auth.uid
+            && request.resource.data.teacherId == resource.data.teacherId
+          )
+        );
+
+      allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
+    }
+
+    // ------------------------------------------------------------------------
     // 7. Kho ứng viên thu nhận có chọn lọc (`candidate_questions/{qId}`)
+    //    - READ: Chỉ Giáo viên hoặc Admin.
     //    - CREATE: Chỉ Giáo viên/Admin và `contributorUid == request.auth.uid`.
     //    - UPDATE: Chỉ tác giả (`contributorUid` bất biến) hoặc Admin.
     //    - DELETE: Chỉ Admin.
     // ------------------------------------------------------------------------
     match /candidate_questions/{qId} {
-      allow read: if isSignedIn();
+      allow read: if isTeacher() || isAdmin();
 
       allow create: if (isAdmin() || isTeacher())
         && request.resource.data.contributorUid == request.auth.uid
@@ -717,7 +869,7 @@ service cloud.firestore {
     //    - DELETE: Chỉ người báo lỗi hoặc Admin.
     // ------------------------------------------------------------------------
     match /question_reports/{reportId} {
-      allow read: if isSignedIn();
+      allow read: if isTeacher() || isAdmin() || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
 
       allow create: if isSignedIn()
         && request.resource.data.reporterUid == request.auth.uid

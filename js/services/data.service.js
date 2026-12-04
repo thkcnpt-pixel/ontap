@@ -18,6 +18,7 @@ import {
   doc,
   getDoc,
   setDoc,
+  writeBatch,
   serverTimestamp,
 } from '../core/firebase.js';
 
@@ -755,16 +756,25 @@ export async function upsertQuestionsToPackOverlay(targetPackId, newOrUpdatedQue
   packCache.delete(targetPackId);
 
   if (typeof navigator === 'undefined' || navigator.onLine) {
-    await setDoc(doc(db, COLLECTIONS.PACKS_OVERLAY, targetPackId), {
-      ...packRecord,
-      serverUpdatedAt: serverTimestamp(),
-    }, { merge: true });
-
-    await setDoc(doc(db, COLLECTIONS.SYSTEM_META, 'catalog_manifest'), {
-      packs: { [targetPackId]: overlayManifest.packs[targetPackId] },
-      updatedAt: Date.now(),
-      serverUpdatedAt: serverTimestamp(),
-    }, { merge: true });
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, COLLECTIONS.PACKS_OVERLAY, targetPackId),
+      {
+        ...packRecord,
+        serverUpdatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    batch.set(
+      doc(db, COLLECTIONS.SYSTEM_META, 'catalog_manifest'),
+      {
+        packs: { [targetPackId]: overlayManifest.packs[targetPackId] },
+        updatedAt: Date.now(),
+        serverUpdatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await batch.commit();
   }
 
   await loadSubjects();

@@ -7,7 +7,7 @@
 - Python helpers: scripts/build_bank.py (build question bank), scripts/train_cognitive_ai.py
 
 ## Entry points
-- index.html (student app, 104KB) → js/app.js | teacher_studio.html (140KB) | geogebra.html
+- index.html (student + teacher LMS app) → js/app.js | teacher_studio.html (redirect → index.html#teacher) | geogebra.html
 - service-worker.js (cache/offline; bump cache version when assets change)
 
 ## Modules
@@ -16,7 +16,7 @@
 - js/services/: auth, classroom, data, history, profile, offline, audit, ai-diagnostic,
   exam-ingest, exam-print, knowledge-graph, question-harvester (all >25KB except auth/audit/offline)
 - js/ui/: accordion, swipe, theme, smart-header, modals (settings/guide/geogebra), ai-lms-dashboard,
-  ai-lms-heavy (120KB)
+  student-ai-view, teacher-lms-view, teacher-print-studio
 - css/: variables, base, layout, components (84KB), teacher
 - design-system/MASTER.md + pages/*.md (UI rules, small)
 - cloudflare-worker/: gemini-proxy.js, wrangler.jsonc (KV AI_CACHE_KV; secret GEMINI_API_KEY on Worker)
@@ -29,5 +29,5 @@
 - .git/, .agent/, .agents/, .specify/, specs/
 - Root handoff/plan docs: SYSTEM_HANDOFF.md, UI_UPGRADE_PLAN.md, AI_HANDOFF_TRACKER.md, PENDING_UPGRADES_ROADMAP.md
 - Types: *.png *.jpg *.webp *.svg *.mp4 *.mp3 *.pdf *.ggb *.zip, large *.json, lockfiles, logs, node_modules, dist/build
-- Large source: don't read whole index.html, teacher_studio.html, firestore.rules, js/ui/ai-lms-heavy.js,
+- Large source: don't read whole index.html, firestore.rules, js/ui/teacher-lms-view.js,
   js/services/knowledge-graph.service.js — grep then read the relevant range

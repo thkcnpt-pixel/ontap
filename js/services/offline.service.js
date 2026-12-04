@@ -96,13 +96,15 @@ function readQueue() {
   }
 }
 
-/** @param {QueueItem[]} queue */
+/** @param {QueueItem[]} queue @returns {boolean} */
 function writeQueue(queue) {
   try {
     localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+    return true;
   } catch (err) {
     // QuotaExceededError: localStorage đầy (~5MB)
     console.error('[offline] Không thể ghi hàng đợi vào localStorage:', err);
+    return false;
   }
 }
 
@@ -132,9 +134,9 @@ export function enqueue({ type, uid, payload, dedupeKey }) {
   let queue = readQueue();
   if (dedupeKey) queue = queue.filter((i) => i.dedupeKey !== dedupeKey);
   queue.push(item);
-  writeQueue(queue);
+  const ok = writeQueue(queue);
   refreshPendingCount();
-  return item;
+  return { ...item, queued: ok, ...(ok ? {} : { error: 'QUOTA_EXCEEDED' }) };
 }
 
 /**

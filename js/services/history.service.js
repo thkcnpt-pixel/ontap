@@ -37,6 +37,57 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const WRITE_TIMEOUT_MS = 8000;
 const READ_TIMEOUT_MS = 6000;
 const CLEAN_BATCH_SIZE = 400; // < 500 (giới hạn writeBatch)
+const ATTEMPT_SNAPSHOT_KEY = 'thkc_attempt_snapshots_v1';
+const MAX_LOCAL_SNAPSHOTS = 20;
+
+/**
+ * Lưu nhanh danh sách mã câu & đáp án đã chọn của 20 bài gần nhất vào localStorage
+ * để học sinh bấm xem lại chi tiết lịch sử bài làm cũ.
+ */
+export function saveLocalAttemptSnapshot(attemptId, result) {
+  const uid = auth.currentUser?.uid || 'anon';
+  if (!attemptId || !Array.isArray(result?.questions)) return;
+  try {
+    const key = `${ATTEMPT_SNAPSHOT_KEY}_${uid}`;
+    const raw = JSON.parse(localStorage.getItem(key) || '{}');
+    const entries = Object.entries(raw && typeof raw === 'object' ? raw : {});
+    entries.unshift([
+      attemptId,
+      {
+        id: attemptId,
+        subjectId: result.subjectId,
+        subjectName: result.subjectName,
+        topicId: result.topicId || null,
+        levelId: result.levelId || null,
+        score: result.score,
+        earnedPoints: result.earnedPoints,
+        maxPoints: result.maxPoints,
+        correct: result.correct,
+        wrong: result.wrong,
+        unanswered: result.unanswered,
+        total: result.total,
+        durationSec: result.durationSec,
+        createdAt: result.createdAt || Date.now(),
+        questionKeys: result.questions.map((q) => q.key),
+        answers: result.answers || {},
+      },
+    ]);
+    const trimmed = Object.fromEntries(entries.slice(0, MAX_LOCAL_SNAPSHOTS));
+    localStorage.setItem(key, JSON.stringify(trimmed));
+  } catch { /* ignore quota */ }
+}
+
+/** Đọc snapshot bài làm cũ theo `attemptId` (trả `null` nếu không có). */
+export function loadLocalAttemptSnapshot(attemptId) {
+  const uid = auth.currentUser?.uid || 'anon';
+  if (!attemptId) return null;
+  try {
+    const raw = JSON.parse(localStorage.getItem(`${ATTEMPT_SNAPSHOT_KEY}_${uid}`) || '{}');
+    return raw?.[attemptId] || null;
+  } catch {
+    return null;
+  }
+}
 
 /** @param {string} uid */
 const historyCol = (uid) => collection(db, COLLECTIONS.USERS, uid, COLLECTIONS.HISTORY);
@@ -314,6 +365,7 @@ export async function saveResult(result) {
   if (!uid) throw new Error('Chưa đăng nhập — không thể lưu kết quả.');
 
   const record = buildRecord(result, uid);
+  saveLocalAttemptSnapshot(record.id, result);
   applyRecordToProgress(record);
   saveProgressToLocal(uid);
 

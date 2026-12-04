@@ -159,6 +159,14 @@ export const SUBJECT_SKILL_AXES = Object.freeze({
     { id: 'sh_sinhthai', label: 'Sinh thái học & Hệ sinh thái', short: 'Sinh thái' },
     { id: 'sh_thucnghiem', label: 'Bài tập Phả hệ & Vận dụng thực tế', short: 'Phả hệ & VD' },
   ],
+  tienganh: [
+    { id: 'ta_nguphap', label: 'Ngữ pháp & Cấu trúc câu', short: 'Ngữ pháp' },
+    { id: 'ta_tuvung', label: 'Từ vựng & Cụm động từ', short: 'Từ vựng' },
+    { id: 'ta_docdien', label: 'Đọc điền thông báo / tờ rơi', short: 'Đọc điền' },
+    { id: 'ta_sapxep', label: 'Sắp xếp hội thoại / đoạn văn', short: 'Sắp xếp câu' },
+    { id: 'ta_dochieu', label: 'Đọc hiểu văn bản dài', short: 'Đọc hiểu' },
+    { id: 'ta_giaotiep', label: 'Ngữ cảnh & Giao tiếp thực tế', short: 'Ngữ cảnh' },
+  ],
 });
 
 /* --------------------------------------------------------------------------
@@ -313,6 +321,9 @@ const TOPIC_TO_AXIS = Object.freeze({
   'hoahoc:POLIME': 'hh_polime', 'hoahoc:DIENHOA': 'hh_dienhoa', 'hoahoc:KIMLOAI': 'hh_kimloai',
   'sinhhoc:DTPT': 'sh_dtpt', 'sinhhoc:DTNST': 'sh_dtnst', 'sinhhoc:DTQT': 'sh_dtqt',
   'sinhhoc:TIENHOA': 'sh_tienhoa', 'sinhhoc:SINHTHAI': 'sh_sinhthai',
+  'tienganh:NGUPHAP': 'ta_nguphap', 'tienganh:TUVUNG': 'ta_tuvung',
+  'tienganh:DOCDIEN': 'ta_docdien', 'tienganh:DOCHIEU': 'ta_dochieu',
+  'tienganh:SAPXEP': 'ta_sapxep', 'tienganh:GIAOTIEP': 'ta_giaotiep',
 });
 
 /**
@@ -353,6 +364,15 @@ export function inferSkillAxisId(q) {
     if (/mạng|ip|tcp|router|bảo mật|an toàn|giao thức/.test(text)) return 'th_mang';
     if (/trí tuệ nhân tạo|ai|học máy|nhận dạng|robot/.test(text)) return 'th_ai';
     return 'th_hethong';
+  }
+
+  if (subj === 'tienganh') {
+    if (/read the following passage/.test(text)) return 'ta_dochieu';
+    if (/advertisement|leaflet|announcement|notice/.test(text)) return 'ta_docdien';
+    if (/arrangement|conversation|utterances|sentences to make/.test(text)) return 'ta_sapxep';
+    if (/communicative|response|exchange/.test(text)) return 'ta_giaotiep';
+    if (/the more|the higher|since |while |had |have been|relative|passive/.test(text)) return 'ta_nguphap';
+    return 'ta_tuvung';
   }
 
   return `${subj}_core`;
@@ -676,16 +696,30 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
  * @param {number} [targetCount=12]
  * @returns {Promise<{subjectId: string, subjectName: string, questions: Array<Object>, focusSummary: string}>}
  */
-export async function generateAdaptiveRemedialQuiz(preferredSubjectId = 'toan', targetCount = 12) {
+export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, targetCount = 12) {
   const model = getState('aiModel') || hydrateAiModel();
   const wrongList = Object.values(model.wrongQuestionBank || {});
 
   // Xác định môn học học sinh đang có nhiều lỗ hổng nhất nếu chưa chỉ định
-  let subjectId = preferredSubjectId || 'toan';
-  if (wrongList.length > 0 && !preferredSubjectId) {
+  const loadedSubjects = getState('subjects') || [];
+  const availableSubjIds = new Set(loadedSubjects.map((s) => s.id));
+  let subjectId = preferredSubjectId || '';
+
+  if (!subjectId && wrongList.length > 0) {
     const countsBySubj = {};
-    wrongList.forEach((w) => { countsBySubj[w.subjectId] = (countsBySubj[w.subjectId] || 0) + w.count; });
-    subjectId = Object.entries(countsBySubj).sort((a, b) => b[1] - a[1])[0]?.[0] || 'toan';
+    wrongList.forEach((w) => {
+      if (!availableSubjIds.size || availableSubjIds.has(w.subjectId)) {
+        countsBySubj[w.subjectId] = (countsBySubj[w.subjectId] || 0) + (Number(w.count) || 1);
+      }
+    });
+    subjectId = Object.entries(countsBySubj).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  }
+
+  if (!subjectId) {
+    const recentHist = Array.isArray(model.scoreHistory) && model.scoreHistory.length
+      ? model.scoreHistory[model.scoreHistory.length - 1]?.subjectId
+      : '';
+    subjectId = recentHist || getState('selection')?.subjectId || loadedSubjects[0]?.id || 'toan';
   }
 
   const subjectNames = {

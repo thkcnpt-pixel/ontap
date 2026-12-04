@@ -15,6 +15,7 @@
 import {
   auth,
   db,
+  ADMIN_EMAIL,
   COLLECTIONS,
   doc,
   getDoc,
@@ -27,9 +28,11 @@ import {
   orderBy,
   limit,
   getDocs,
+  writeBatch,
   serverTimestamp,
   arrayUnion,
   arrayRemove,
+  deleteField,
 } from '../core/firebase.js';
 
 import { getState } from '../core/state.js';
@@ -54,6 +57,20 @@ function generateShortCode(length = 6, digitsOnly = false) {
     out += chars.charAt(Math.floor(Math.random() * chars.length));
   }
   return out;
+}
+
+async function pickUniqueCode(collectionName, length = 6, digitsOnly = false) {
+  for (let i = 0; i < 5; i += 1) {
+    const code = generateShortCode(length, digitsOnly);
+    if (!isOnline()) return code;
+    try {
+      const snap = await withTimeout(getDoc(doc(db, collectionName, code)), 3000, 'Kiểm tra mã trùng');
+      if (!snap.exists()) return code;
+    } catch {
+      return code;
+    }
+  }
+  return generateShortCode(length, digitsOnly);
 }
 
 function currentCacheUid() {
@@ -93,7 +110,7 @@ export async function createClassroom({ name, subjectId = 'toan', grade = '12', 
     );
   }
 
-  const code = generateShortCode(6, false);
+  const code = await pickUniqueCode(COLLECTIONS.CLASS_CODES, 6, false);
   const classId = `cls_${code}_${Date.now().toString(36)}`;
   const now = Date.now();
 
@@ -120,14 +137,23 @@ export async function createClassroom({ name, subjectId = 'toan', grade = '12', 
 
   if (isOnline()) {
     try {
-      await withTimeout(
-        setDoc(doc(db, COLLECTIONS.CLASSES, classId), {
-          ...classDoc,
-          updatedAt: serverTimestamp(),
-        }),
-        TIMEOUT_MS,
-        'Tạo lớp học'
-      );
+      const batch = writeBatch(db);
+      batch.set(doc(db, COLLECTIONS.CLASSES, classId), {
+        ...classDoc,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, COLLECTIONS.CLASS_CODES, code), {
+        code,
+        classId,
+        name: cleanName,
+        subjectId,
+        grade: String(grade || '12'),
+        teacherId: user.uid,
+        teacherName: classDoc.teacherName,
+        requireApproval: Boolean(requireApproval),
+        createdAt: now,
+      });
+      await withTimeout(batch.commit(), TIMEOUT_MS, 'Tạo lớp học');
     } catch (err) {
       console.warn('[classroom] Lưu lớp lên Firestore lỗi (đã lưu bản local):', err);
     }
@@ -181,16 +207,18 @@ export async function deleteClassroom(classId) {
   if (!cleanId) throw new Error('Thiếu mã định danh lớp học.');
 
   const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
+  const deletedTarget = localList.find((c) => c.id === cleanId);
   const nextLocal = localList.filter((c) => c.id !== cleanId);
   writeLocalCache(LOCAL_CLASSES_KEY, nextLocal);
 
   if (isOnline()) {
     try {
-      await withTimeout(
-        deleteDoc(doc(db, COLLECTIONS.CLASSES, cleanId)),
-        TIMEOUT_MS,
-        'Xóa lớp học'
-      );
+      const batch = writeBatch(db);
+      batch.delete(doc(db, COLLECTIONS.CLASSES, cleanId));
+      if (deletedTarget?.code) {
+        batch.delete(doc(db, COLLECTIONS.CLASS_CODES, String(deletedTarget.code).toUpperCase()));
+      }
+      await withTimeout(batch.commit(), TIMEOUT_MS, 'Xóa lớp học');
     } catch (err) {
       console.warn('[classroom] Xóa lớp trên Firestore lỗi:', err);
       throw new Error('Không thể xóa lớp trên máy chủ lúc này. Vui lòng thử lại khi có mạng.');
@@ -215,18 +243,19 @@ export async function requestJoinClassByCode({ classCode, studentName, studentCl
 
   let targetClass = null;
 
-  // 1) Tìm trên Firestore trước
+  // 1) Tìm trên Firestore qua `class_codes/{code}` (không cần quyền list toàn trường)
   if (isOnline()) {
     try {
-      const q = query(
-        collection(db, COLLECTIONS.CLASSES),
-        where('code', '==', cleanCode),
-        limit(1)
-      );
-      const snap = await withTimeout(getDocs(q), TIMEOUT_MS, 'Tìm mã lớp');
-      if (!snap.empty) {
-        const d = snap.docs[0];
-        targetClass = { ...d.data(), id: d.id };
+      const codeSnap = await withTimeout(getDoc(doc(db, COLLECTIONS.CLASS_CODES, cleanCode)), TIMEOUT_MS, 'Tìm mã lớp');
+      if (codeSnap.exists() && codeSnap.data()?.classId) {
+        const clsSnap = await withTimeout(
+          getDoc(doc(db, COLLECTIONS.CLASSES, codeSnap.data().classId)),
+          TIMEOUT_MS,
+          'Tải thông tin lớp'
+        );
+        if (clsSnap.exists()) {
+          targetClass = { ...clsSnap.data(), id: clsSnap.id };
+        }
       }
     } catch (err) {
       console.warn('[classroom] Tìm mã lớp trên Firestore lỗi:', err);
@@ -343,8 +372,7 @@ export async function reviewClassMember(classId, studentUid, decision = 'approve
       } else {
         await withTimeout(
           updateDoc(ref, {
-            [`membersMap.${studentUid}.status`]: 'rejected',
-            [`membersMap.${studentUid}.rejectedAt`]: Date.now(),
+            [`membersMap.${studentUid}`]: deleteField(),
             pendingStudentIds: arrayRemove(studentUid),
             approvedStudentIds: arrayRemove(studentUid),
             updatedAt: serverTimestamp(),
@@ -692,6 +720,9 @@ export async function createOnlineAssignment({
   part2Count = 4,
   part3Count = 6,
   requireApproval = true,
+  allowRetake = false,
+  deadlineAt = null,
+  maxAttempts = null,
   customQuestionKeys = null,
   blueprintRows = null,
 }) {
@@ -727,7 +758,7 @@ export async function createOnlineAssignment({
     throw new Error('Không tìm thấy câu hỏi phù hợp với ma trận bạn chọn.');
   }
 
-  const examCode = generateShortCode(6, true); // Mã đề 6 chữ số (VD: 849201)
+  const examCode = await pickUniqueCode(COLLECTIONS.EXAM_CODES, 6, true); // Mã đề 6 chữ số (VD: 849201)
   const examId = `exam_${examCode}_${Date.now().toString(36)}`;
   const now = Date.now();
 
@@ -746,6 +777,9 @@ export async function createOnlineAssignment({
     questionKeys: selectedKeys,
     questionCount: selectedKeys.length,
     requireApproval: Boolean(requireApproval),
+    allowRetake: Boolean(allowRetake),
+    deadlineAt: Number(deadlineAt) > 0 ? Number(deadlineAt) : null,
+    maxAttempts: Number(maxAttempts) > 0 ? Number(maxAttempts) : null,
     status: 'open', // 'open' | 'closed'
     createdAt: now,
   };
@@ -756,14 +790,18 @@ export async function createOnlineAssignment({
 
   if (isOnline()) {
     try {
-      await withTimeout(
-        setDoc(doc(db, COLLECTIONS.ASSIGNMENTS, examId), {
-          ...assignmentDoc,
-          updatedAt: serverTimestamp(),
-        }),
-        TIMEOUT_MS,
-        'Phát hành đề thi online'
-      );
+      const batch = writeBatch(db);
+      batch.set(doc(db, COLLECTIONS.ASSIGNMENTS, examId), {
+        ...assignmentDoc,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, COLLECTIONS.EXAM_CODES, examCode), {
+        code: examCode,
+        examId,
+        teacherId: user.uid,
+        createdAt: now,
+      });
+      await withTimeout(batch.commit(), TIMEOUT_MS, 'Phát hành đề thi online');
     } catch (err) {
       console.warn('[classroom] Lưu đề thi lên Firestore lỗi (đã lưu bản local):', err);
     }
@@ -814,16 +852,18 @@ export async function deleteAssignment(assignmentId) {
   if (!cleanId) throw new Error('Thiếu mã định danh đề thi.');
 
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  const deletedTarget = localExams.find((e) => e.id === cleanId);
   const nextLocal = localExams.filter((e) => e.id !== cleanId);
   writeLocalCache(LOCAL_ASSIGNMENTS_KEY, nextLocal);
 
   if (isOnline()) {
     try {
-      await withTimeout(
-        deleteDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId)),
-        TIMEOUT_MS,
-        'Xóa đề thi'
-      );
+      const batch = writeBatch(db);
+      batch.delete(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId));
+      if (deletedTarget?.code) {
+        batch.delete(doc(db, COLLECTIONS.EXAM_CODES, String(deletedTarget.code)));
+      }
+      await withTimeout(batch.commit(), TIMEOUT_MS, 'Xóa đề thi');
     } catch (err) {
       console.warn('[classroom] Xóa đề thi trên Firestore lỗi:', err);
       throw new Error('Không thể xóa đề thi trên máy chủ lúc này. Vui lòng thử lại khi có mạng.');
@@ -831,6 +871,65 @@ export async function deleteAssignment(assignmentId) {
   }
 
   return { deletedId: cleanId };
+}
+
+/**
+ * Giáo viên đóng hoặc mở lại đề thi online (`open` <-> `closed`).
+ * @param {string} assignmentId
+ * @param {'open'|'closed'} nextStatus
+ */
+export async function toggleAssignmentStatus(assignmentId, nextStatus = 'closed') {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập.');
+  const cleanId = String(assignmentId || '').trim();
+  const status = nextStatus === 'open' ? 'open' : 'closed';
+
+  const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  const idx = localExams.findIndex((e) => e.id === cleanId);
+  if (idx >= 0) {
+    localExams[idx].status = status;
+    writeLocalCache(LOCAL_ASSIGNMENTS_KEY, localExams);
+  }
+
+  if (isOnline()) {
+    await withTimeout(
+      updateDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId), {
+        status,
+        updatedAt: serverTimestamp(),
+      }),
+      TIMEOUT_MS,
+      'Cập nhật trạng thái đề thi'
+    );
+  }
+  return { id: cleanId, status };
+}
+
+/**
+ * Giáo viên hậu kiểm / hủy kết quả bài nộp nghi vấn gian lận (`approved` | `rejected`).
+ */
+export async function setSubmissionApprovalStatus(assignmentId, studentUid, approvalStatus = 'rejected') {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập.');
+  const status = approvalStatus === 'approved' ? 'approved' : 'rejected';
+
+  const allSubs = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
+  if (allSubs[assignmentId]?.[studentUid]) {
+    allSubs[assignmentId][studentUid].approvalStatus = status;
+    writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubs);
+  }
+
+  if (isOnline()) {
+    await withTimeout(
+      updateDoc(doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, studentUid), {
+        approvalStatus: status,
+        reviewedBy: user.uid,
+        reviewedAt: Date.now(),
+      }),
+      TIMEOUT_MS,
+      'Hậu kiểm bài nộp'
+    );
+  }
+  return { assignmentId, studentUid, approvalStatus: status };
 }
 
 /**
@@ -847,15 +946,16 @@ export async function findAssignmentByCode(examCode) {
 
   if (isOnline()) {
     try {
-      const q = query(
-        collection(db, COLLECTIONS.ASSIGNMENTS),
-        where('code', '==', cleanCode),
-        limit(1)
-      );
-      const snap = await withTimeout(getDocs(q), TIMEOUT_MS, 'Tìm mã đề thi');
-      if (!snap.empty) {
-        const d = snap.docs[0];
-        exam = { ...d.data(), id: d.id };
+      const codeSnap = await withTimeout(getDoc(doc(db, COLLECTIONS.EXAM_CODES, cleanCode)), TIMEOUT_MS, 'Tìm mã đề thi');
+      if (codeSnap.exists() && codeSnap.data()?.examId) {
+        const examSnap = await withTimeout(
+          getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, codeSnap.data().examId)),
+          TIMEOUT_MS,
+          'Tải đề thi'
+        );
+        if (examSnap.exists()) {
+          exam = { ...examSnap.data(), id: examSnap.id };
+        }
       }
     } catch (err) {
       console.warn('[classroom] Tìm mã đề trên Firestore lỗi:', err);
@@ -873,6 +973,10 @@ export async function findAssignmentByCode(examCode) {
 
   if (exam.status === 'closed') {
     throw new Error('Đề thi này đã được giáo viên đóng nhận bài.');
+  }
+
+  if (Number(exam.deadlineAt) > 0 && Date.now() > Number(exam.deadlineAt)) {
+    throw new Error('Đề thi này đã quá hạn nộp bài.');
   }
 
   // Nếu đề gắn với 1 lớp học và yêu cầu học sinh phải được giáo viên duyệt trong lớp đó
@@ -968,6 +1072,58 @@ registerFlusher('assignment_submission', writeAssignmentSubmissionRemote);
  * @param {Object} fullResult
  * @param {Object} sessionDiagnosis
  */
+/**
+ * Commit-then-Reveal: Học sinh ghi trước `rawAnswers` bất biến lên `submissions/{uid}` ở trạng thái `submitted`,
+ * sau đó mới mở khóa `teacher_exam_keys/{examId}` để chấm điểm và xem lời giải (chống lộ đáp án trước khi nộp).
+ * @param {string} assignmentId
+ * @param {Array<Object>} questions
+ * @param {Object} rawAnswers
+ * @param {{durationSec?: number, tabSwitches?: number}} [meta]
+ * @returns {Promise<Array<Object>>}
+ */
+export async function commitAndRevealAssignmentAnswers(assignmentId, questions, rawAnswers = {}, meta = {}) {
+  const user = getState('user') || auth.currentUser;
+  if (!assignmentId || !user?.uid || !Array.isArray(questions) || !questions.length) return questions;
+
+  const needsReveal = questions.some(
+    (q) => q.answer === undefined && !(Array.isArray(q.statements) && q.statements.some((s) => typeof s.answer === 'boolean'))
+  );
+  if (!needsReveal) return questions;
+
+  if (isOnline()) {
+    try {
+      await withTimeout(
+        setDoc(
+          doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, user.uid),
+          {
+            id: user.uid,
+            assignmentId,
+            studentUid: user.uid,
+            studentEmail: user.email || '',
+            studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
+            gradingStatus: 'submitted',
+            rawAnswers,
+            durationSec: Number(meta.durationSec) || 0,
+            tabSwitches: Number(meta.tabSwitches) || 0,
+            approvalStatus: 'approved',
+            submittedAt: Date.now(),
+            syncedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        TIMEOUT_MS,
+        'Ghi nhận bài làm'
+      );
+    } catch (err) {
+      console.warn('[classroom] Ghi commit rawAnswers lỗi (tiếp tục thử mở khóa key nếu đã nộp trước đó):', err);
+    }
+  }
+
+  const { loadCustomTeacherExamAnswerKey, mergeExamAnswerKey } = await import('./exam-ingest.service.js');
+  const keyDoc = await loadCustomTeacherExamAnswerKey(assignmentId);
+  return keyDoc ? mergeExamAnswerKey(questions, keyDoc) : questions;
+}
+
 export async function submitAssignmentResult(assignmentId, fullResult, sessionDiagnosis) {
   const user = getState('user') || auth.currentUser;
   if (!assignmentId || !user?.uid) return null;
@@ -978,6 +1134,8 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
     studentUid: user.uid,
     studentEmail: user.email || '',
     studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
+    gradingStatus: 'graded',
+    rawAnswers: fullResult.answers || {},
     score: Number(fullResult.score) || 0,
     earnedPoints: Number(fullResult.earnedPoints) || 0,
     total: Number(fullResult.total) || 0,
@@ -1057,9 +1215,11 @@ export async function fetchSubmissionsAndAnalyzeClass(assignmentId, assignmentDo
   const submissions = [...byUid.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
   const report = buildClassPedagogicalAiReport(submissions, assignmentDoc);
 
-  // Tự động chạy Bộ máy Thu nhận Câu hỏi Có Chọn Lọc khi đề riêng đạt >= 10 học sinh nộp bài
+  // Tự động chạy Bộ máy Thu nhận Câu hỏi Có Chọn Lọc khi đề riêng đạt >= 10 học sinh nộp bài (chỉ Admin mới ghi overlay)
   let harvestSummary = null;
-  if (assignmentDoc?.allowSelectiveHarvest && submissions.length >= 10) {
+  const currentUser = getState('user') || auth.currentUser;
+  const isAdminUser = currentUser?.role === 'admin' || currentUser?.email === ADMIN_EMAIL;
+  if (isAdminUser && assignmentDoc?.allowSelectiveHarvest && submissions.length >= 10) {
     try {
       const { evaluateAndHarvestExamCandidates } = await import('./question-harvester.service.js');
       harvestSummary = await evaluateAndHarvestExamCandidates(assignmentId, submissions);

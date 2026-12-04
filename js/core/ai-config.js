@@ -7,6 +7,8 @@
    Dev by Thkc
    ========================================================================== */
 
+import { auth } from './firebase.js';
+
 export const DEFAULT_AI_PROXY_URL = 'https://thkc-gemini-proxy.thkc-ontap.workers.dev';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
@@ -67,12 +69,22 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
   const useProxy = Boolean(proxyUrl) && !preferDirect;
 
   const callEndpoint = async (useProxyFlag) => {
+    let idToken = '';
+    if (useProxyFlag) {
+      try {
+        idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+      } catch {
+        idToken = '';
+      }
+      if (!idToken) return null;
+    }
+
     const endpoint = useProxyFlag
       ? proxyUrl
       : `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent`;
 
     const headers = useProxyFlag
-      ? { 'Content-Type': 'application/json' }
+      ? { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` }
       : { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
 
     const bodyStr = JSON.stringify(
@@ -123,7 +135,8 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
 
   const primaryOut = await callEndpoint(useProxy);
   if (primaryOut !== null) return primaryOut;
-  // Fallback sang Direct Key nếu Proxy lỗi (hoặc ngược lại)
+  // Fallback 2 chiều: Proxy -> Direct Key (hoặc Direct Key -> Proxy nếu đã đăng nhập)
   if (useProxy && apiKey) return callEndpoint(false);
+  if (!useProxy && proxyUrl && auth.currentUser) return callEndpoint(true);
   return null;
 }
