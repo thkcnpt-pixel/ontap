@@ -2791,6 +2791,12 @@ body.has-ggb-modal {
   z-index: var(--z-sticky);
 }
 
+@media (max-width: 640px) {
+  #screen-login {
+    padding-top: calc(var(--sp-12) + var(--sp-5) + var(--safe-top));
+  }
+}
+
 /* ---------- Thẻ đăng nhập thân thiện, có ánh sáng dịu ---------- */
 .auth-card {
   position: relative;

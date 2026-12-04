@@ -153,9 +153,20 @@
 
       /* Surfaces */
       :root[data-theme="dark"] #app-ui .bg-white,
-      :root[data-theme="dark"] #export-modal .bg-white,
+      :root[data-theme="dark"] #export-modal .bg-white:not(#export-live-preview),
       :root[data-theme="dark"] #matrix-modal .bg-white {
         background-color: var(--c-bg-elevated);
+      }
+      :root[data-theme="dark"] #export-live-preview {
+        background-color: #ffffff !important;
+        color: #000000 !important;
+      }
+      :root[data-theme="dark"] #app-ui #questions-grid > article {
+        background-color: var(--c-bg-elevated) !important;
+        color: var(--c-text);
+      }
+      :root[data-theme="dark"] #app-ui #questions-grid > article.border-emerald-500 {
+        background-color: rgba(74, 222, 128, 0.12) !important;
       }
       :root[data-theme="dark"] #app-ui #questions-grid img {
         background-color: #f8fafc;
@@ -166,6 +177,8 @@
       :root[data-theme="dark"] #app-ui .bg-slate-100,
       :root[data-theme="dark"] #export-modal .bg-slate-50,
       :root[data-theme="dark"] #export-modal .bg-slate-100,
+      :root[data-theme="dark"] #export-modal .bg-slate-100\/80,
+      :root[data-theme="dark"] #export-modal .bg-slate-200\/70,
       :root[data-theme="dark"] #matrix-modal .bg-slate-50,
       :root[data-theme="dark"] #matrix-modal .bg-slate-100 {
         background-color: var(--c-surface);
@@ -294,15 +307,30 @@
       :root[data-theme="dark"] #app-ui .bg-indigo-50\/80,
       :root[data-theme="dark"] #app-ui .hover\:bg-indigo-50:hover,
       :root[data-theme="dark"] #export-modal .bg-indigo-50,
-      :root[data-theme="dark"] #export-modal .hover\:bg-indigo-50:hover {
-        background-color: rgba(110, 160, 255, 0.14);
+      :root[data-theme="dark"] #export-modal .bg-indigo-50\/70,
+      :root[data-theme="dark"] #export-modal .hover\:bg-indigo-50:hover,
+      :root[data-theme="dark"] #matrix-modal .bg-indigo-50,
+      :root[data-theme="dark"] #matrix-modal .bg-indigo-50\/80 {
+        background-color: rgba(110, 160, 255, 0.16);
       }
       :root[data-theme="dark"] #app-ui .hover\:bg-indigo-50\/40:hover {
         background-color: rgba(110, 160, 255, 0.10);
       }
       :root[data-theme="dark"] #app-ui .bg-indigo-100,
-      :root[data-theme="dark"] #app-ui .hover\:bg-indigo-100:hover {
+      :root[data-theme="dark"] #app-ui .hover\:bg-indigo-100:hover,
+      :root[data-theme="dark"] #export-modal .bg-indigo-100,
+      :root[data-theme="dark"] #matrix-modal .hover\:bg-indigo-100:hover {
         background-color: rgba(110, 160, 255, 0.22);
+      }
+      :root[data-theme="dark"] #export-modal .bg-emerald-50,
+      :root[data-theme="dark"] #export-modal .hover\:bg-emerald-100:hover {
+        background-color: rgba(74, 222, 128, 0.14);
+      }
+      :root[data-theme="dark"] #export-modal .text-emerald-800 {
+        color: var(--c-success);
+      }
+      :root[data-theme="dark"] #export-modal .border-emerald-400 {
+        border-color: rgba(74, 222, 128, 0.36);
       }
       :root[data-theme="dark"] #app-ui .border-indigo-100,
       :root[data-theme="dark"] #app-ui .border-indigo-200,
@@ -330,17 +358,18 @@
         color: var(--c-text);
       }
       :root[data-theme="dark"] #app-ui #filter-buttons .filter-btn.bg-indigo-600 {
-        background-color: var(--c-primary);
-        color: var(--c-text-invert);
+        background-color: var(--c-primary) !important;
+        color: var(--c-text-invert) !important;
+        border: 1px solid transparent;
       }
       :root[data-theme="dark"] #app-ui #filter-buttons .filter-btn.bg-slate-100 {
-        background-color: var(--c-surface);
-        color: var(--c-text-muted);
+        background-color: var(--c-surface) !important;
+        color: var(--c-text-muted) !important;
         border: 1px solid var(--c-border);
       }
       :root[data-theme="dark"] #app-ui #filter-buttons .filter-btn.bg-slate-100:hover {
-        background-color: var(--c-surface-hover);
-        color: var(--c-text);
+        background-color: var(--c-surface-hover) !important;
+        color: var(--c-text) !important;
       }
 
       /* Part I (Blue / Info) */
@@ -646,68 +675,9 @@
                 </select>
               </div>
             </div>
-            <button
-              type="button"
-              onclick="loadSelectedBankPacks()"
-              class="w-full px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer"
-            >
-              Nạp câu hỏi từ Ngân hàng
-            </button>
-          </div>
-
-          <!-- Load from URL / Custom JSON -->
-          <div class="border-t border-slate-100 pt-3 space-y-2">
-            <label for="json-url-input" class="block text-xs font-medium text-slate-600">
-              Hoặc nạp pack / URL file JSON riêng
-            </label>
-            <div class="flex gap-2">
-              <input
-                id="json-url-input"
-                type="text"
-                value="data/bank/toan/HHKG-VD.json"
-                placeholder="https://... hoặc data/bank/toan/HHKG-VD.json"
-                class="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
-              />
-              <button
-                type="button"
-                onclick="loadFromUrl()"
-                class="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 transition cursor-pointer"
-              >
-                Nạp URL
-              </button>
-            </div>
-            <div class="flex flex-wrap gap-1.5 pt-1">
-              <button type="button" onclick="quickLoadUrl('data/bank/toan/HHKG-VD.json')" class="text-[11px] px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 font-medium transition cursor-pointer">
-                TOAN · HHKG-VD
-              </button>
-              <button type="button" onclick="quickLoadUrl('data/bank/vatly/HATNHAN-TH.json')" class="text-[11px] px-2 py-1 rounded bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-600 font-medium transition cursor-pointer">
-                VATLY · HATNHAN-TH
-              </button>
-              <button type="button" onclick="loadBuiltInDemo()" class="text-[11px] px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium transition cursor-pointer">
-                Dữ liệu mẫu
-              </button>
-            </div>
-          </div>
-
-          <div class="border-t border-slate-100 pt-3">
-            <label class="block text-xs font-medium text-slate-600 mb-2">
-              Hoặc tải lên file <code>.json</code> của giáo viên
-            </label>
-            <label class="file-upload-label relative flex items-center justify-center gap-2 w-full px-3 py-2.5 rounded-lg border-2 border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/40 text-xs font-medium text-slate-600 cursor-pointer transition">
-              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span>Chọn file .json</span>
-              <input id="json-file-input" type="file" accept=".json,application/json" class="sr-only" onchange="handleFileUpload(event)" />
-            </label>
-          </div>
-
-          <!-- Optional Topic/Pack Selector -->
-          <div id="lesson-filter-wrapper" class="hidden border-t border-slate-100 pt-3 space-y-1.5">
-            <label for="lesson-select" class="block text-xs font-medium text-slate-600">
-              Lọc nhanh theo Pack / Chuyên đề
-            </label>
-            <select id="lesson-select" onchange="selectLessonFilter(this.value)" class="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="all">Tất cả các mục</option>
-            </select>
+            <p class="text-[11px] text-slate-500 leading-snug">
+              Tự động nạp khi đổi bộ lọc. Các câu đã chọn được giữ nguyên trong Giỏ đề khi chuyển chuyên đề.
+            </p>
           </div>
         </div>
 
@@ -753,6 +723,15 @@
             <span>Trạng thái trộn đề:</span>
             <span id="shuffle-status-text" class="font-semibold text-slate-700">Theo thứ tự gốc</span>
           </div>
+
+          <button
+            type="button"
+            id="btn-toggle-cart-view"
+            onclick="toggleCartOnlyView()"
+            class="w-full px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition cursor-pointer"
+          >
+            Xem danh sách câu đã chọn
+          </button>
         </div>
 
         <!-- Copyright Footer in Sidebar -->
@@ -838,7 +817,7 @@
           </div>
           <h3 class="text-sm font-bold text-slate-700">Chưa có câu hỏi nào được hiển thị</h3>
           <p class="text-xs text-slate-600">
-            Hãy nạp file JSON từ URL hoặc tải lên từ máy tính ở cột bên trái.
+            Hãy chọn Môn học, Chuyên đề hoặc Mức độ khác ở cột bên trái.
           </p>
         </div>
 
@@ -864,7 +843,7 @@
       </div>
 
       <!-- Body -->
-      <div class="p-5 space-y-4 overflow-y-auto flex-1">
+      <div class="p-5 pb-7 space-y-4 overflow-y-auto flex-1">
         <!-- Subject + Presets -->
         <div class="flex flex-wrap items-end justify-between gap-3">
           <div class="w-full sm:w-64">
@@ -1091,6 +1070,12 @@
             <span class="text-xs font-bold text-slate-700 uppercase tracking-wide">Xem trước bản in A4 (Trực tiếp)</span>
             <span id="preview-badge-info" class="text-[11px] font-medium text-slate-600">Mẫu chuẩn Bộ GD&amp;ĐT</span>
           </div>
+          <div id="preview-truncation-banner" class="hidden mb-2 px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-indigo-900">
+            <span id="preview-truncation-text">Đang xem trước 6 câu đầu — File xuất PDF/Word sẽ đầy đủ toàn bộ đề.</span>
+            <button type="button" id="btn-toggle-full-preview" onclick="toggleFullPrintPreview()" class="px-2.5 py-1 rounded-md bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-700 font-semibold transition cursor-pointer shrink-0">
+              Xem toàn bộ đề
+            </button>
+          </div>
           <div class="flex-1 overflow-y-auto rounded-xl border border-slate-300 bg-slate-200/70 p-3">
             <div id="export-live-preview" class="bg-white text-black shadow-md mx-auto p-5 sm:p-6 max-w-[680px] min-h-[420px]" style="font-family: 'Times New Roman', Times, serif; font-size: 10.5pt; line-height: 1.38;">
               <!-- Live rendered by JS -->
@@ -1131,8 +1116,10 @@
   <script>
     // Global State
     const state = {
-      questions: [],          // Normalized question cards
-      selectedIds: new Set(), // Selected card IDs
+      questions: [],          // Normalized question cards in current view
+      selectedIds: new Set(), // Selected card IDs (persistent across topics)
+      selectedMap: new Map(), // uid -> question object (multi-topic cart)
+      viewCartOnly: false,    // Toggle to inspect only selected questions
       activeFilter: 'all',    // 'all' | 'mcq' | 'truefalse' | 'short'
       activeLesson: 'all',    // Lesson filter if nested JSON
       lessonsList: [],        // List of loaded pack/lesson groups
@@ -1141,6 +1128,39 @@
       showAllSolutions: false,
       shuffledOrderIds: null  // Array of card IDs if shuffled, plus shuffled options map
     };
+
+    function addSelectedQuestion(q) {
+      if (!q || !q.uid) return;
+      state.selectedIds.add(q.uid);
+      state.selectedMap.set(q.uid, q);
+    }
+
+    function removeSelectedQuestion(uid) {
+      state.selectedIds.delete(uid);
+      state.selectedMap.delete(uid);
+    }
+
+    function clearAllSelected() {
+      state.selectedIds.clear();
+      state.selectedMap.clear();
+      state.shuffledOrderIds = null;
+      state.viewCartOnly = false;
+    }
+
+    function getSelectedQuestionsList() {
+      return Array.from(state.selectedMap.values());
+    }
+
+    function toggleCartOnlyView() {
+      if (!state.viewCartOnly && state.selectedMap.size === 0) {
+        showToast('Giỏ đề đang trống. Hãy chọn ít nhất 1 câu hỏi trước.', 'info');
+        return;
+      }
+      state.viewCartOnly = !state.viewCartOnly;
+      state.renderLimit = state.pageSize;
+      updateStats();
+      renderWorkspace();
+    }
 
     // Letters helper
     const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -1546,48 +1566,6 @@
       }
     }
 
-    async function loadFromUrl() {
-      const urlInput = document.getElementById('json-url-input');
-      const url = urlInput.value.trim();
-      if (!url) {
-        showToast('Vui lòng nhập URL file JSON.', 'error');
-        return;
-      }
-
-      try {
-        showToast('Đang nạp dữ liệu từ URL...', 'info');
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}: Không thể tải ${url}`);
-        const json = await res.json();
-        loadQuestionsIntoState(json, url);
-      } catch (err) {
-        console.error(err);
-        showToast(`Lỗi nạp URL: ${err.message}`, 'error');
-      }
-    }
-
-    function quickLoadUrl(url) {
-      document.getElementById('json-url-input').value = url;
-      loadFromUrl();
-    }
-
-    function handleFileUpload(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const json = JSON.parse(e.target.result);
-          loadQuestionsIntoState(json, file.name);
-        } catch (err) {
-          showToast(`Lỗi đọc file JSON: ${err.message}`, 'error');
-        }
-      };
-      reader.readAsText(file, 'UTF-8');
-      event.target.value = '';
-    }
-
     function loadBuiltInDemo() {
       // Demo array specifically showcasing split Part 2 IDs (cau_01a..cau_01d)
       const demoJson = [
@@ -1653,18 +1631,28 @@
       loadQuestionsIntoState(demoJson, 'Dữ liệu mẫu (Gom ID Part 2)');
     }
 
-    function loadQuestionsIntoState(rawJson, sourceLabel) {
+    function loadQuestionsIntoState(rawJson, sourceLabel, { preserveSelection = true } = {}) {
       try {
         const normalized = normalizeData(rawJson);
         state.questions = normalized;
-        state.selectedIds.clear();
-        state.shuffledOrderIds = null;
+        if (!preserveSelection) {
+          clearAllSelected();
+        } else {
+          // Đồng bộ lại các câu đã chọn trước đó nếu xuất hiện lại trong bộ câu hỏi mới
+          normalized.forEach((q) => {
+            if (state.selectedIds.has(q.uid) && !state.selectedMap.has(q.uid)) {
+              state.selectedMap.set(q.uid, q);
+            }
+          });
+          state.viewCartOnly = false;
+        }
         state.renderLimit = state.pageSize;
 
         populateLessonFilter(normalized);
         updateStats();
         renderWorkspace();
-        showToast(`Đã nạp ${normalized.length} câu hỏi từ ${sourceLabel}.`, 'success');
+        const cartNote = state.selectedMap.size > 0 ? ` (Giữ nguyên ${state.selectedMap.size} câu trong Giỏ đề)` : '';
+        showToast(`Đã nạp ${normalized.length} câu hỏi từ ${sourceLabel}.${cartNote}`, 'success');
       } catch (err) {
         console.error(err);
         showToast(`Lỗi chuẩn hóa dữ liệu: ${err.message}`, 'error');
@@ -1686,12 +1674,12 @@
 
       state.lessonsList = Array.from(lessonsMap.values());
 
-      if (state.lessonsList.length > 0) {
-        wrapper.classList.remove('hidden');
+      if (state.lessonsList.length > 1) {
+        if (wrapper) wrapper.classList.remove('hidden');
         state.activeLesson = 'all';
         renderLessonListSidebar();
       } else {
-        wrapper.classList.add('hidden');
+        if (wrapper) wrapper.classList.add('hidden');
         state.activeLesson = 'all';
         document.getElementById('active-lesson-banner').classList.add('hidden');
       }
@@ -1780,8 +1768,8 @@
       const lessonQs = state.questions.filter((q) => q.lessonId === lessonId);
       const allSelected = lessonQs.length > 0 && lessonQs.every((q) => state.selectedIds.has(q.uid));
       lessonQs.forEach((q) => {
-        if (allSelected) state.selectedIds.delete(q.uid);
-        else state.selectedIds.add(q.uid);
+        if (allSelected) removeSelectedQuestion(q.uid);
+        else addSelectedQuestion(q);
       });
       state.shuffledOrderIds = null;
       updateStats();
@@ -1798,8 +1786,8 @@
         : state.questions.filter((q) => q.lessonId === state.activeLesson);
 
       targets.forEach((q) => {
-        if (shouldSelect) state.selectedIds.add(q.uid);
-        else state.selectedIds.delete(q.uid);
+        if (shouldSelect) addSelectedQuestion(q);
+        else removeSelectedQuestion(q.uid);
       });
       state.shuffledOrderIds = null;
       updateStats();
@@ -1812,10 +1800,11 @@
     function getFilteredQuestions() {
       const searchTerm = (document.getElementById('search-input').value || '').trim().toLowerCase();
       const lessonVal = state.activeLesson || 'all';
+      const sourceList = state.viewCartOnly ? getSelectedQuestionsList() : state.questions;
 
-      return state.questions.filter((q) => {
+      return sourceList.filter((q) => {
         if (state.activeFilter !== 'all' && q.type !== state.activeFilter) return false;
-        if (lessonVal !== 'all' && q.lessonId !== lessonVal) return false;
+        if (!state.viewCartOnly && lessonVal !== 'all' && q.lessonId !== lessonVal) return false;
         if (searchTerm) {
           const haystack = `${q.id} ${q.question} ${q.lessonName || ''}`.toLowerCase();
           if (!haystack.includes(searchTerm)) return false;
@@ -1856,33 +1845,40 @@
 
     function toggleSelectQuestion(uid) {
       if (state.selectedIds.has(uid)) {
-        state.selectedIds.delete(uid);
+        removeSelectedQuestion(uid);
       } else {
-        state.selectedIds.add(uid);
+        const q = state.questions.find((item) => item.uid === uid) || state.selectedMap.get(uid);
+        if (q) addSelectedQuestion(q);
       }
       state.shuffledOrderIds = null;
+      if (state.viewCartOnly && state.selectedMap.size === 0) {
+        state.viewCartOnly = false;
+      }
       updateStats();
-      updateCardSelectionUI(uid);
-      if (state.lessonsList.length > 0) renderLessonListSidebar();
+      if (state.viewCartOnly) {
+        renderWorkspace();
+      } else {
+        updateCardSelectionUI(uid);
+      }
+      if (state.lessonsList.length > 1) renderLessonListSidebar();
     }
 
     function selectAllFiltered() {
       const filtered = getFilteredQuestions();
-      filtered.forEach((q) => state.selectedIds.add(q.uid));
+      filtered.forEach((q) => addSelectedQuestion(q));
       state.shuffledOrderIds = null;
       updateStats();
-      if (state.lessonsList.length > 0) renderLessonListSidebar();
+      if (state.lessonsList.length > 1) renderLessonListSidebar();
       renderWorkspace();
       showToast(`Đã chọn ${filtered.length} câu đang hiển thị.`, 'success');
     }
 
     function deselectAll() {
-      state.selectedIds.clear();
-      state.shuffledOrderIds = null;
+      clearAllSelected();
       updateStats();
-      if (state.lessonsList.length > 0) renderLessonListSidebar();
+      if (state.lessonsList.length > 1) renderLessonListSidebar();
       renderWorkspace();
-      showToast('Đã bỏ chọn toàn bộ câu hỏi.', 'info');
+      showToast('Đã bỏ chọn toàn bộ câu hỏi trong Giỏ đề.', 'info');
     }
 
     function toggleAllSolutions() {
@@ -1912,7 +1908,7 @@
     }
 
     function updateStats() {
-      const selected = state.questions.filter((q) => state.selectedIds.has(q.uid));
+      const selected = getSelectedQuestionsList();
       const p1 = selected.filter((q) => q.part === 1).length;
       const p2 = selected.filter((q) => q.part === 2).length;
       const p3 = selected.filter((q) => q.part === 3).length;
@@ -1924,6 +1920,17 @@
       document.getElementById('stat-part1').textContent = p1;
       document.getElementById('stat-part2').textContent = p2;
       document.getElementById('stat-part3').textContent = p3;
+
+      const cartBtn = document.getElementById('btn-toggle-cart-view');
+      if (cartBtn) {
+        if (state.viewCartOnly) {
+          cartBtn.textContent = `Đang xem Giỏ đề (${total} câu) · Quay lại Ngân hàng`;
+          cartBtn.className = 'w-full px-3 py-2 rounded-lg border border-emerald-500 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition cursor-pointer';
+        } else {
+          cartBtn.textContent = total > 0 ? `Xem Giỏ đề đã chọn (${total} câu)` : 'Xem danh sách câu đã chọn';
+          cartBtn.className = 'w-full px-3 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition cursor-pointer';
+        }
+      }
 
       const shuffleText = document.getElementById('shuffle-status-text');
       if (state.shuffledOrderIds) {
@@ -1946,7 +1953,7 @@
     }
 
     function shuffleSelectedOrder() {
-      const selected = state.questions.filter((q) => state.selectedIds.has(q.uid));
+      const selected = getSelectedQuestionsList();
       if (selected.length === 0) {
         showToast('Hãy chọn ít nhất 1 câu hỏi trước khi trộn đề.', 'error');
         return;
@@ -2194,7 +2201,7 @@
 
     // ==================== 6. EXPORT MODAL & PRINT / WORD ENGINE ====================
     function getOrderedSelectedQuestions() {
-      let selected = state.questions.filter((q) => state.selectedIds.has(q.uid));
+      let selected = getSelectedQuestionsList();
       if (state.shuffledOrderIds) {
         const orderMap = new Map(state.shuffledOrderIds.map((id, i) => [id, i]));
         selected.sort((a, b) => (orderMap.get(a.uid) ?? 9999) - (orderMap.get(b.uid) ?? 9999));
@@ -2533,8 +2540,8 @@
 
         // Nạp vào workspace và tự động chọn toàn bộ vào Giỏ đề
         state.questions = picked;
-        state.selectedIds = new Set(picked.map((q) => q.uid));
-        state.shuffledOrderIds = null;
+        clearAllSelected();
+        picked.forEach((q) => addSelectedQuestion(q));
         state.activeLesson = 'all';
         state.renderLimit = Math.max(state.pageSize, picked.length);
 
@@ -2673,9 +2680,19 @@
       previewDebounceTimer = setTimeout(renderLivePrintPreview, 120);
     }
 
+    let isFullPrintPreview = false;
+
+    function toggleFullPrintPreview() {
+      isFullPrintPreview = !isFullPrintPreview;
+      renderLivePrintPreview();
+    }
+
     function renderLivePrintPreview() {
       const previewEl = document.getElementById('export-live-preview');
       const badgeEl = document.getElementById('preview-badge-info');
+      const bannerEl = document.getElementById('preview-truncation-banner');
+      const bannerTextEl = document.getElementById('preview-truncation-text');
+      const toggleBtnEl = document.getElementById('btn-toggle-full-preview');
       const svc = getPrintSvc();
       if (!previewEl || !svc) return;
 
@@ -2687,9 +2704,33 @@
         badgeEl.textContent = `${tplObj.name}${varTxt}`;
       }
 
-      // Xem trước tối đa 6 câu đầu + đáp án để phản hồi mượt tức thì, nhưng giữ đúng tổng số câu ở tiêu đề
-      const previewQuestions = selected.slice(0, 6);
-      const previewMeta = { ...meta, variantCount: 1, displayTotalCount: selected.length };
+      const fullPartCounts = {
+        part1: selected.filter((q) => q.part === 1).length,
+        part2: selected.filter((q) => q.part === 2).length,
+        part3: selected.filter((q) => q.part === 3).length,
+      };
+      const PREVIEW_LIMIT = 6;
+      const shouldTruncate = selected.length > PREVIEW_LIMIT && !isFullPrintPreview;
+      const previewQuestions = shouldTruncate ? selected.slice(0, PREVIEW_LIMIT) : selected;
+
+      if (bannerEl && bannerTextEl && toggleBtnEl) {
+        if (selected.length > PREVIEW_LIMIT) {
+          bannerEl.classList.remove('hidden');
+          bannerTextEl.textContent = shouldTruncate
+            ? `Đang xem trước ${PREVIEW_LIMIT}/${selected.length} câu đầu cho mượt — File PDF/Word xuất ra sẽ đủ ${selected.length} câu.`
+            : `Đang hiển thị toàn bộ ${selected.length} câu trong đề.`;
+          toggleBtnEl.textContent = shouldTruncate ? `Xem đủ ${selected.length} câu` : `Thu gọn (${PREVIEW_LIMIT} câu)`;
+        } else {
+          bannerEl.classList.add('hidden');
+        }
+      }
+
+      const previewMeta = {
+        ...meta,
+        variantCount: 1,
+        displayTotalCount: selected.length,
+        displayPartCounts: fullPartCounts,
+      };
       previewEl.innerHTML = svc.buildExamDocumentHTML({
         questions: previewQuestions,
         roleMode: 'teacher',
@@ -2725,6 +2766,7 @@
 
       const modal = document.getElementById('export-modal');
       exportModalTriggerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      isFullPrintPreview = false;
       modal.classList.remove('hidden');
 
       renderLivePrintPreview();
@@ -2831,8 +2873,8 @@
         const payload = JSON.parse(raw);
         if (!payload || !Array.isArray(payload.questions) || payload.questions.length === 0) return false;
 
-        loadQuestionsIntoState(payload.questions, `Ma trận: ${payload.title || 'Đề giáo viên'}`);
-        state.questions.forEach((q) => state.selectedIds.add(q.uid));
+        loadQuestionsIntoState(payload.questions, `Ma trận: ${payload.title || 'Đề giáo viên'}`, { preserveSelection: false });
+        state.questions.forEach((q) => addSelectedQuestion(q));
         state.activeLesson = 'all';
         updateStats();
         renderWorkspace();

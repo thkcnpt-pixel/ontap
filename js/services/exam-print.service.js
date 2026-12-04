@@ -675,10 +675,11 @@ function renderVariantBody(variant, meta, forWord) {
 }
 
 /** Tính gợi ý thang điểm chuẩn Bộ GD&ĐT 2025 */
-function renderScoreScaleBox(sampleVariant) {
-  const n1 = sampleVariant.part1.length;
-  const n2 = sampleVariant.part2.length;
-  const n3 = sampleVariant.part3.length;
+function renderScoreScaleBox(sampleVariant, meta = null) {
+  const counts = meta && meta.displayPartCounts ? meta.displayPartCounts : null;
+  const n1 = counts ? Number(counts.part1) || 0 : sampleVariant.part1.length;
+  const n2 = counts ? Number(counts.part2) || 0 : sampleVariant.part2.length;
+  const n3 = counts ? Number(counts.part3) || 0 : sampleVariant.part3.length;
   const p1Max = +(n1 * 0.25).toFixed(2);
   const p2Max = +(n2 * 1.0).toFixed(2);
   const p3Max = +(n3 * 0.5).toFixed(2);
@@ -928,7 +929,7 @@ export function buildExamDocumentHTML({
     `;
 
     if (safeRole === 'teacher' && mergedMeta.includeScoreScale !== false && showAnswerKey) {
-      contentHtml += renderScoreScaleBox(variants[0]);
+      contentHtml += renderScoreScaleBox(variants[0], mergedMeta);
     }
 
     if (showAnswerKey) {
