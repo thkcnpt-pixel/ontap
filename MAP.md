@@ -1,0 +1,33 @@
+# MAP.md — ontap (Ôn Tập Trắc Nghiệm Đa Môn, Dev by Thkc)
+
+## Stack
+- Vanilla HTML/CSS/JS (ES modules, no bundler/package.json), PWA (manifest.json + service-worker.js)
+- Firebase Firestore (project `thkc-project`, rules: firestore.rules), Cloudflare Worker (Gemini proxy + KV cache)
+- Hosting: static (GitHub Pages via `CNAME` → onluyendevbythkc.click); CI/CD: `.github/workflows/` (ci, deploy-worker, deploy-firestore)
+- Python helpers: scripts/build_bank.py (build question bank), scripts/train_cognitive_ai.py
+
+## Entry points
+- index.html (student app, 104KB) → js/app.js | teacher_studio.html (140KB) | geogebra.html
+- service-worker.js (cache/offline; bump cache version when assets change)
+
+## Modules
+- js/core/: ai-config, dom, firebase, router, state, storage
+- js/quiz/: controller, grader, renderer, shuffle
+- js/services/: auth, classroom, data, history, profile, offline, audit, ai-diagnostic,
+  exam-ingest, exam-print, knowledge-graph, question-harvester (all >25KB except auth/audit/offline)
+- js/ui/: accordion, swipe, theme, smart-header, modals (settings/guide/geogebra), ai-lms-dashboard,
+  ai-lms-heavy (120KB)
+- css/: variables, base, layout, components (84KB), teacher
+- design-system/MASTER.md + pages/*.md (UI rules, small)
+- cloudflare-worker/: gemini-proxy.js, wrangler.jsonc (KV AI_CACHE_KV; secret GEMINI_API_KEY on Worker)
+
+## Configs
+- firebase.json, .firebaserc, manifest.json, wrangler.jsonc, .specify/ + .agents/skills (speckit)
+
+## DO NOT READ (default; only targeted grep / ≤80-line slices when task requires)
+- assets/ (107MB: bank, geogebra, images), icons/, data/ (5MB: bank/, catalog/taxonomy/legacy-key-map/ai-neural-weights .json)
+- .git/, .agent/, .agents/, .specify/, specs/
+- Root handoff/plan docs: SYSTEM_HANDOFF.md, UI_UPGRADE_PLAN.md, AI_HANDOFF_TRACKER.md, PENDING_UPGRADES_ROADMAP.md
+- Types: *.png *.jpg *.webp *.svg *.mp4 *.mp3 *.pdf *.ggb *.zip, large *.json, lockfiles, logs, node_modules, dist/build
+- Large source: don't read whole index.html, teacher_studio.html, firestore.rules, js/ui/ai-lms-heavy.js,
+  js/services/knowledge-graph.service.js — grep then read the relevant range

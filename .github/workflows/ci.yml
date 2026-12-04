@@ -1,0 +1,47 @@
+name: CI — Syntax & JSON Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check JS syntax
+        run: |
+          set -e
+          for f in service-worker.js $(find js cloudflare-worker -name '*.js'); do
+            node --check "$f"
+          done
+          echo "All JS files passed syntax check."
+
+      - name: Validate JSON files
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const targets = ["manifest.json", "firebase.json", ".firebaserc"];
+            function walk(dir) {
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, e.name);
+                if (e.isDirectory()) walk(p);
+                else if (e.name.endsWith(".json")) targets.push(p);
+              }
+            }
+            if (fs.existsSync("data")) walk("data");
+            for (const f of targets) {
+              if (!fs.existsSync(f)) continue;
+              JSON.parse(fs.readFileSync(f, "utf8"));
+            }
+            console.log(`Validated ${targets.length} JSON files.`);
+          '
