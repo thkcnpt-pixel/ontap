@@ -3,6 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://cdn.jsdelivr.net; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';"
+  />
   <meta name="theme-color" content="#09090b" />
   <meta name="color-scheme" content="dark light" />
   <title>Teacher Studio - Dev by Thkc</title>
@@ -16,12 +20,41 @@
         if (t === 'light' || t === 'dark') {
           document.documentElement.setAttribute('data-theme', t);
           var tc = document.querySelector('meta[name="theme-color"]');
-          if (tc) tc.setAttribute('content', t === 'light' ? '#f4f6fb' : '#111622');
+          if (tc) tc.setAttribute('content', t === 'light' ? '#f8fafc' : '#09090b');
           var ms = document.querySelector('meta[name="color-scheme"]');
           if (ms) ms.setAttribute('content', t);
         }
       } catch (e) {}
     })();
+  </script>
+
+  <!-- Cổng gác phân quyền Giáo viên / Admin (chặn học sinh truy cập trực tiếp Teacher Studio) -->
+  <script type="module">
+    import { watchAuth } from './js/services/auth.service.js';
+    import { loadUserProfile } from './js/services/profile.service.js';
+    import { loadQuestions } from './js/services/data.service.js';
+    window.__studioLoadQuestionsWithOverlay = (subjectId, opts) => loadQuestions(subjectId, opts || {});
+    document.documentElement.style.visibility = 'hidden';
+    watchAuth(async (fbUser) => {
+      if (!fbUser) {
+        window.location.replace('index.html');
+        return;
+      }
+      try {
+        const profile = await loadUserProfile({
+          uid: fbUser.uid,
+          email: fbUser.email || '',
+          displayName: fbUser.displayName || '',
+        });
+        if (profile?.role !== 'teacher' && profile?.role !== 'admin') {
+          window.location.replace('index.html');
+          return;
+        }
+        document.documentElement.style.visibility = '';
+      } catch {
+        window.location.replace('index.html');
+      }
+    });
   </script>
 
   <!-- Font tiếng Việt thân thiện -->
@@ -46,6 +79,7 @@
     html, body {
       overflow-x: clip;
     }
+    .hidden { display: none !important; }
 
     .ui-icon {
       width: 1.125rem;
@@ -1409,8 +1443,8 @@
         // Case: Part 1 (mcq)
         if (inferredType === 'mcq' || inferredPart === 1) {
           const options = (item.options || []).map((opt) => {
-            if (typeof opt === 'string') return { text: opt, shuffle: true };
-            return { text: opt.text || '', shuffle: opt.shuffle !== false };
+            if (typeof opt === 'string') return { text: opt, image: null, shuffle: true };
+            return { text: opt.text || '', image: opt.image || null, shuffle: opt.shuffle !== false };
           });
 
           normalized.push({
@@ -1959,12 +1993,15 @@
         return;
       }
 
-      // Group by part (1 -> 2 -> 3) and shuffle within each part
-      const p1 = shuffleArray(selected.filter((q) => q.part === 1));
+      // Group by part (1 -> 2 -> 3) and shuffle within each part (không mutate trực tiếp object gốc)
+      const p1 = shuffleArray(selected.filter((q) => q.part === 1)).map((q) => ({
+        ...q,
+        options: Array.isArray(q.options) ? q.options.map((o) => ({ ...o })) : [],
+      }));
       const p2 = shuffleArray(selected.filter((q) => q.part === 2));
       const p3 = shuffleArray(selected.filter((q) => q.part === 3));
 
-      // Also shuffle MCQ options where shuffle === true
+      // Also shuffle MCQ options where shuffle === true (giữ nguyên opt.image)
       p1.forEach((q) => {
         if (!q.options || q.options.length === 0) return;
         const indexed = q.options.map((opt, idx) => ({ ...opt, isCorrect: idx === q.answer }));
@@ -1972,8 +2009,12 @@
         const shuffledMovable = shuffleArray(movable);
         let mIdx = 0;
         const newOptions = indexed.map((o) => (o.shuffle !== false ? shuffledMovable[mIdx++] : o));
-        q.options = newOptions.map((o) => ({ text: o.text, shuffle: o.shuffle }));
+        q.options = newOptions.map((o) => ({ text: o.text, image: o.image || null, shuffle: o.shuffle }));
         q.answer = newOptions.findIndex((o) => o.isCorrect);
+      });
+
+      p1.forEach((shuffledQ) => {
+        state.selectedMap.set(shuffledQ.uid, shuffledQ);
       });
 
       state.shuffledOrderIds = [...p1, ...p2, ...p3].map((q) => q.uid);
@@ -1988,11 +2029,12 @@
     }
 
     function escapeHtml(str) {
-      return String(str || '')
+      return String(str ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function formatTextWithBreaks(str) {

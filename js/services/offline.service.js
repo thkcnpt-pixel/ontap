@@ -197,7 +197,19 @@ export function registerFlusher(type, fn) {
  */
 export function flushQueue() {
   if (flushing) return flushing;
-  flushing = doFlush().finally(() => { flushing = null; });
+  const runWithCrossTabLock = async () => {
+    if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+      return navigator.locks.request('thkc_offline_flush', { ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          const uid = auth.currentUser?.uid;
+          return { synced: 0, remaining: uid ? getQueue(uid).length : 0 };
+        }
+        return doFlush();
+      });
+    }
+    return doFlush();
+  };
+  flushing = runWithCrossTabLock().finally(() => { flushing = null; });
   return flushing;
 }
 
@@ -211,6 +223,9 @@ async function doFlush() {
   const snapshot = getQueue(uid).sort((a, b) => a.createdAt - b.createdAt);
 
   for (const item of snapshot) {
+    // Chốt chặn: nếu user đã đăng xuất hoặc chuyển tài khoản giữa chừng thì dừng ngay
+    if (auth.currentUser?.uid !== item.uid) break;
+
     const fn = flushers.get(item.type);
     if (!fn) {
       console.warn(`[offline] Chưa có flusher cho loại "${item.type}" — giữ lại.`);

@@ -7,9 +7,9 @@
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#131722",
-  "theme_color": "#131722",
+  "orientation": "any",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
   "categories": ["education", "productivity"],
   "icons": [
     {

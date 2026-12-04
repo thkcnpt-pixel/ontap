@@ -51,6 +51,12 @@ export function initSwipeGesture(containerEl, { onSwipeLeft, onSwipeRight } = {}
   );
 
   containerEl.addEventListener(
+    'touchcancel',
+    () => { validStart = false; },
+    { passive: true }
+  );
+
+  containerEl.addEventListener(
     'touchend',
     (e) => {
       if (!validStart || containerEl.dataset.mode !== 'single' || e.changedTouches.length !== 1) {
@@ -91,11 +97,17 @@ export function initSwipeGesture(containerEl, { onSwipeLeft, onSwipeRight } = {}
  */
 function shouldIgnoreTarget(el) {
   if (!el || typeof el.closest !== 'function') return false;
-  if (el.closest('input, textarea, select, range')) return true;
+  if (el.closest('input, textarea, select, button, a')) return true;
 
-  const scrollableMath = el.closest('.katex-display, pre');
-  if (scrollableMath && scrollableMath.scrollWidth > scrollableMath.clientWidth) {
-    return true;
+  let cur = el;
+  while (cur && cur !== document.body) {
+    if (cur.scrollWidth > cur.clientWidth + 2) {
+      const ov = getComputedStyle(cur).overflowX;
+      if (ov === 'auto' || ov === 'scroll' || cur.matches('.katex-display, pre, table')) {
+        return true;
+      }
+    }
+    cur = cur.parentElement;
   }
   return false;
 }

@@ -485,7 +485,6 @@
       });
     })();
   </script>
-  <script src="https://www.geogebra.org/apps/deployggb.js"></script>
   <script>
     (function () {
       const params = new URLSearchParams(window.location.search);
@@ -500,6 +499,13 @@
       const btnReset = document.getElementById('btn-reset');
       const stageEl = document.querySelector('.ggb-stage');
 
+      // Giải phóng ngữ cảnh WebGL chủ động khi đóng modal trên thiết bị di động RAM thấp
+      window.addEventListener('pagehide', () => {
+        document.querySelectorAll('canvas').forEach((c) => {
+          try { c.getContext('webgl')?.getExtension('WEBGL_lose_context')?.loseContext(); } catch {}
+        });
+      });
+
       // Chỉ cho phép đường dẫn nội bộ hợp lệ tới file .ggb
       const isValidPath = /^assets\/geogebra\/[a-zA-Z0-9_\/-]+\.ggb$/.test(rawFile);
       if (!isValidPath) {
@@ -512,12 +518,17 @@
       btnDownload.href = rawFile;
       btnErrorDownload.href = rawFile;
 
-      if (typeof window.GGBApplet !== 'function') {
-        loadingEl.hidden = true;
-        btnDownload.hidden = false;
-        btnErrorDownload.hidden = false;
-        errorEl.hidden = false;
-        return;
+      function loadDeployGgb(timeoutMs = 12000) {
+        if (typeof window.GGBApplet === 'function') return Promise.resolve();
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://www.geogebra.org/apps/deployggb.js';
+          s.async = true;
+          const t = setTimeout(() => reject(new Error('Hết thời gian kết nối GeoGebra')), timeoutMs);
+          s.onload = () => { clearTimeout(t); resolve(); };
+          s.onerror = () => { clearTimeout(t); reject(new Error('Không tải được thư viện GeoGebra')); };
+          document.head.appendChild(s);
+        });
       }
 
       function arrayBufferToBase64(buffer) {
@@ -530,8 +541,9 @@
         return btoa(binary);
       }
 
-      fetch(rawFile)
-        .then((res) => {
+      Promise.all([
+        loadDeployGgb(12000),
+        fetch(rawFile).then((res) => {
           if (!res.ok) {
             const err = new Error('HTTP ' + res.status);
             err.status = res.status;
@@ -540,10 +552,23 @@
           btnDownload.hidden = false;
           btnErrorDownload.hidden = false;
           return res.arrayBuffer();
-        })
-        .then((buf) => {
+        }),
+      ])
+        .then(([, buf]) => {
+          if (typeof window.GGBApplet !== 'function') {
+            throw new Error('Trình khởi tạo GeoGebra chưa sẵn sàng');
+          }
           const base64 = arrayBufferToBase64(buf);
           const rect = stageEl.getBoundingClientRect();
+
+          let loaded = false;
+          const injectWatchdog = setTimeout(() => {
+            if (!loaded) {
+              loadingEl.hidden = true;
+              errorMsgEl.textContent = 'Khởi tạo GeoGebra quá chậm. Bạn có thể tải file .ggb bên dưới để mở trực tiếp.';
+              errorEl.hidden = false;
+            }
+          }, 18000);
 
           const applet = new window.GGBApplet({
             appName: rawApp,
@@ -559,14 +584,26 @@
             language: 'vi',
             ggbBase64: base64,
             appletOnLoad: function (api) {
+              loaded = true;
+              clearTimeout(injectWatchdog);
               loadingEl.hidden = true;
               btnReset.hidden = false;
               btnReset.addEventListener('click', () => api.reset());
+              let resizeRaf = 0;
+              let lastW = 0;
+              let lastH = 0;
               window.addEventListener('resize', () => {
-                const r = stageEl.getBoundingClientRect();
-                if (typeof api.setSize === 'function') {
-                  api.setSize(Math.max(320, Math.floor(r.width)), Math.max(320, Math.floor(r.height)));
-                }
+                if (resizeRaf) cancelAnimationFrame(resizeRaf);
+                resizeRaf = requestAnimationFrame(() => {
+                  const r = stageEl.getBoundingClientRect();
+                  const w = Math.max(320, Math.floor(r.width));
+                  const h = Math.max(320, Math.floor(r.height));
+                  if ((w !== lastW || h !== lastH) && typeof api.setSize === 'function') {
+                    lastW = w;
+                    lastH = h;
+                    api.setSize(w, h);
+                  }
+                });
               });
             }
           }, true);
@@ -575,12 +612,12 @@
         })
         .catch((err) => {
           loadingEl.hidden = true;
+          btnDownload.hidden = err?.status === 404;
+          btnErrorDownload.hidden = err?.status === 404;
           if (err && err.status === 404) {
-            btnDownload.hidden = true;
-            btnErrorDownload.hidden = true;
             errorMsgEl.textContent = 'Không tìm thấy tệp mô hình trên máy chủ (HTTP 404).';
           } else {
-            errorMsgEl.textContent = 'Không tải được dữ liệu mô hình (' + err.message + '). Bạn vẫn có thể tải file .ggb bên dưới.';
+            errorMsgEl.textContent = 'Không tải được trình xem trực tuyến (' + err.message + '). Bạn vẫn có thể tải file .ggb bên dưới.';
           }
           errorEl.hidden = false;
         });

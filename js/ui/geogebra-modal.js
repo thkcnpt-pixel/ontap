@@ -12,6 +12,8 @@ let initialized = false;
 let isOpen = false;
 /** @type {HTMLElement|null} */
 let lastFocusedEl = null;
+/** @type {HTMLIFrameElement|null} */
+let activeFrame = null;
 
 /**
  * Khởi tạo modal xem GeoGebra toàn màn hình. Gọi 1 lần trong `app.js`.
@@ -40,9 +42,10 @@ export function initGeoGebraModal() {
     openGeoGebraModal(href, link);
   });
 
-  // Nhận tín hiệu đóng từ nút ✕ bên trong iframe `geogebra.html`
+  // Nhận tín hiệu đóng từ nút ✕ bên trong đúng iframe `geogebra.html` đang mở
   window.addEventListener('message', (e) => {
     if (e.origin !== window.location.origin) return;
+    if (activeFrame && e.source !== activeFrame.contentWindow) return;
     if (e.data?.type === 'ggb-close') {
       closeGeoGebraModal();
     }
@@ -89,9 +92,12 @@ export function openGeoGebraModal(url, triggerEl = null) {
   frame.title = 'Trình xem GeoGebra tương tác';
   frame.allowFullscreen = true;
   frame.src = url;
+  activeFrame = frame;
 
   modal.replaceChildren(frame);
   modal.hidden = false;
+  const appRoot = document.getElementById('app');
+  if (appRoot) appRoot.inert = true;
   document.body.classList.add('has-ggb-modal');
 
   frame.focus();
@@ -108,10 +114,15 @@ export function closeGeoGebraModal({ fromPop = false } = {}) {
   const modal = /** @type {HTMLElement|null} */ (document.getElementById('geogebra-modal'));
 
   if (modal) {
+    if (activeFrame) {
+      try { activeFrame.contentWindow?.location.replace('about:blank'); } catch { /* ignore */ }
+    }
+    activeFrame = null;
     modal.hidden = true;
-    // Hủy iframe để giải phóng ngay WebGL context và không thêm lịch sử about:blank
     modal.replaceChildren();
   }
+  const appRoot = document.getElementById('app');
+  if (appRoot) appRoot.inert = false;
   document.body.classList.remove('has-ggb-modal');
 
   if (!fromPop && history.state?.ggbModal) {

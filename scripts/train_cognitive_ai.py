@@ -33,6 +33,10 @@ import json
 import math
 import os
 import random
+import sys
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 random.seed(42)
 

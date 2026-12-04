@@ -1,5 +1,12 @@
 name: CI — Syntax & JSON Check
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [main]
@@ -17,13 +24,46 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Check JS syntax
+      - name: Check JS syntax & inline HTML scripts
         run: |
           set -e
           for f in service-worker.js $(find js cloudflare-worker -name '*.js'); do
             node --check "$f"
           done
-          echo "All JS files passed syntax check."
+          node -e '
+            const fs = require("fs");
+            const vm = require("vm");
+            for (const htmlFile of ["index.html", "geogebra.html", "teacher_studio.html"]) {
+              if (!fs.existsSync(htmlFile)) continue;
+              const html = fs.readFileSync(htmlFile, "utf8");
+              const scripts = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
+              scripts.forEach((m, i) => {
+                if (m[0].includes("type=\"module\"")) return;
+                new vm.Script(m[1], { filename: `${htmlFile}#script-${i}` });
+              });
+            }
+            console.log("All JS & inline HTML scripts passed syntax check.");
+          '
+
+      - name: Check Python scripts & CNAME
+        run: |
+          set -e
+          test -s CNAME
+          python3 -m py_compile scripts/build_bank.py scripts/train_cognitive_ai.py
+
+      - name: Verify Service Worker precache coverage
+        run: |
+          node -e '
+            const fs = require("fs");
+            const sw = fs.readFileSync("service-worker.js", "utf8");
+            const refs = [...sw.matchAll(/["\x27](\.\/[^"\x27]+)["\x27]/g)].map((m) => m[1].slice(2));
+            for (const rel of refs) {
+              if (rel && !fs.existsSync(rel)) {
+                throw new Error(`Missing precache file referenced in service-worker.js: ${rel}`);
+              }
+            }
+            console.log(`Verified ${refs.length} local paths in service-worker.js.`);
+          '
 
       - name: Validate JSON files
         run: |

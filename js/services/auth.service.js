@@ -101,6 +101,7 @@ export async function loginWithGoogle() {
       err?.code === 'auth/popup-blocked' ||
       err?.code === 'auth/operation-not-supported-in-this-environment'
     ) {
+      try { sessionStorage.setItem('thkc_redirect_login', '1'); } catch { /* ignore */ }
       await signInWithRedirect(auth, provider);
       return null;
     }

@@ -93,11 +93,23 @@ export function formatLatexForWord(raw) {
 }
 
 function cleanMathExpr(m) {
-  return String(m || '')
+  let s = String(m || '')
     .replace(/\\(?:text|mathrm|mathbf|mathbb|textbf)\{([^}]*)\}/g, '$1')
+    .replace(/\^\{([^}]+)\}/g, '<sup>$1</sup>')
+    .replace(/\^([0-9a-zA-Z+-])/g, '<sup>$1</sup>')
+    .replace(/_\{([^}]+)\}/g, '<sub>$1</sub>')
+    .replace(/_([0-9a-zA-Z])/g, '<sub>$1</sub>');
+
+  // Chạy 2 lượt từ trong ra ngoài để xử lý phân số lồng nhau
+  for (let pass = 0; pass < 2; pass += 1) {
+    s = s
+      .replace(/\\(?:d|t)?frac\{([^{}]*)\}\{([^{}]*)\}/g, '($1)/($2)')
+      .replace(/\\sqrt\[([^\]]+)\]\{([^{}]*)\}/g, '<sup>$1</sup>&radic;($2)')
+      .replace(/\\sqrt\{([^{}]*)\}/g, '&radic;($1)');
+  }
+
+  return s
     .replace(/\\(?:d|t)?frac\{([^}]*)\}\{([^}]*)\}/g, '($1)/($2)')
-    .replace(/\\sqrt\[([^\]]+)\]\{([^}]*)\}/g, '<sup>$1</sup>&radic;($2)')
-    .replace(/\\sqrt\{([^}]*)\}/g, '&radic;($1)')
     .replace(/\\(?:vec|overrightarrow)\{([^}]*)\}/g, '$1&#8407;')
     .replace(/\\widehat\{([^}]*)\}/g, '&#8736;$1')
     .replace(/\\overline\{([^}]*)\}/g, '<span style="text-decoration:overline;">$1</span>')
@@ -146,10 +158,6 @@ function cleanMathExpr(m) {
     .replace(/\\rightarrow|\\to\b/g, '&rarr;')
     .replace(/\\perp/g, '&perp;')
     .replace(/\\[,;:! ]/g, ' ')
-    .replace(/\^\{([^}]+)\}/g, '<sup>$1</sup>')
-    .replace(/\^([0-9a-zA-Z+-])/g, '<sup>$1</sup>')
-    .replace(/_\{([^}]+)\}/g, '<sub>$1</sub>')
-    .replace(/_([0-9a-zA-Z])/g, '<sub>$1</sub>')
     .replace(/[{}]/g, '');
 }
 
@@ -236,15 +244,22 @@ export function normalizeQuestionForPrint(q, idx = 0) {
   }
 
   // Part 1: MCQ
-  const options = (Array.isArray(q.options) ? q.options : []).map((opt) => {
-    if (typeof opt === 'string') return { text: opt, shuffle: true };
-    return { text: opt?.text || '', shuffle: opt?.shuffle !== false };
+  const rawOptions = Array.isArray(q.options) ? q.options : [];
+  const options = rawOptions.map((opt) => {
+    if (typeof opt === 'string') return { text: opt, image: null, shuffle: true };
+    return { text: opt?.text || '', image: opt?.image || null, shuffle: opt?.shuffle !== false };
   });
 
-  // Hỗ trợ đáp án từ app chính (đã shuffle với correctIndex / answer)
-  const answerIdx = typeof q.correctIndex === 'number'
-    ? q.correctIndex
-    : (typeof q.answer === 'number' ? q.answer : 0);
+  // Ánh xạ lại vị trí đáp án đúng nếu câu hỏi đã đi qua bộ trộn `shuffle.js` (có `opt.index`)
+  let answerIdx = 0;
+  if (typeof q.correctIndex === 'number') {
+    answerIdx = q.correctIndex;
+  } else if (typeof q.answer === 'number') {
+    const mappedIdx = rawOptions.findIndex(
+      (o) => typeof o === 'object' && o !== null && typeof o.index === 'number' && o.index === q.answer
+    );
+    answerIdx = mappedIdx >= 0 ? mappedIdx : q.answer;
+  }
 
   return {
     id: String(q.id || q.key || `mcq_${idx + 1}`),
@@ -570,7 +585,11 @@ function renderVariantBody(variant, meta, forWord) {
         for (let c = 0; c < cols; c++) {
           const opt = opts[r + c];
           if (opt) {
-            optsTable += `<td style="width: ${colWidth}; vertical-align: top; padding: 2px 6px 2px 0;"><strong>${LETTERS[r + c]}.</strong> ${fmt(opt.text)}</td>`;
+            const optImgSrc = opt.image ? resolveImgSrc(opt.image, forWord) : '';
+            const optImg = optImgSrc
+              ? `<div style="margin-top:3px;"><img src="${escapeHtml(optImgSrc)}" style="max-height:90px;max-width:100%;" /></div>`
+              : '';
+            optsTable += `<td style="width: ${colWidth}; vertical-align: top; padding: 2px 6px 2px 0;"><strong>${LETTERS[r + c]}.</strong> ${fmt(opt.text)}${optImg}</td>`;
           } else {
             optsTable += `<td style="width: ${colWidth};"></td>`;
           }
@@ -965,7 +984,7 @@ export function buildExamDocumentHTML({
     `;
   }
 
-  // Với PDF in trình duyệt: dùng table > tfoot để chân trang lặp lại chuẩn trên MỌI trang A4!
+  // Với PDF in trình duyệt: mỗi khối là 1 <tr> riêng để không kẹt ngắt trang A4
   return `
     <table class="exam-print-shell" style="width: 100%; border-collapse: collapse; font-family: 'Times New Roman', Times, serif; font-size: ${fontSize}; color: #000; line-height: 1.4;">
       <tbody>
@@ -1076,7 +1095,7 @@ export function downloadExamWord({ questions, roleMode = 'teacher', meta = {}, s
 }
 
 /** Render vào vùng in ẩn, chạy KaTeX và kích hoạt window.print() */
-export function printExamToPdf({
+export async function printExamToPdf({
   printAreaEl,
   questions,
   roleMode = 'teacher',
@@ -1107,9 +1126,21 @@ export function printExamToPdf({
     });
   }
 
-  setTimeout(() => {
-    window.print();
-  }, 260);
+  // Đợi font KaTeX và toàn bộ ảnh tải xong (tối đa 2.5s) trước khi mở hộp thoại in
+  const imgs = Array.from(printAreaEl.querySelectorAll('img')).map((img) => {
+    if (img.complete) return Promise.resolve();
+    return new Promise((res) => {
+      img.addEventListener('load', res, { once: true });
+      img.addEventListener('error', res, { once: true });
+    });
+  });
+  const fontsReady = typeof document !== 'undefined' && document.fonts?.ready ? document.fonts.ready : Promise.resolve();
+  await Promise.race([
+    Promise.all([fontsReady, ...imgs]),
+    new Promise((res) => setTimeout(res, 2500)),
+  ]);
+  await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+  window.print();
 }
 
 // Cho phép các trang non-module (như teacher_studio.html) truy cập trực tiếp

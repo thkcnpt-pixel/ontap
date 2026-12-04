@@ -20,13 +20,36 @@ export function normalizeShortAnswer(input) {
   if (input === null || input === undefined) return '';
   return String(input)
     .normalize('NFC')
+    .replace(/[\u2212\u2013\u2014]/g, '-')
     .trim()
     .toLowerCase()
+    .replace(/(^|[+-]|\s)[.,](\d)/g, '$10.$2')
     .replace(/(\d),(\d)/g, '$1.$2')
-    .replace(/(?<!\d)\.|\.(?!\d)/g, ' ')
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/(^|[^\d])\.(?=\s|$)|\.(?!\d)/g, '$1 ')
     .replace(/[!"#$%&'()*,:;<=>?@[\\\]^_`{|}~…“”‘’«»]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Chuyển đổi 1 biểu thức số thuần hoặc phân số `a/b` sang giá trị số thực.
+ * Từ chối chuỗi chứa nhiều số rời nhau (VD `"1 2"` -> `NaN`).
+ * @param {string} str
+ * @returns {number}
+ */
+function parseMathNumeric(str) {
+  const s = String(str || '').trim();
+  if (!s) return Number.NaN;
+  if (/^[+-]?\d+(\.\d+)?$/.test(s)) return Number(s);
+  const frac = s.match(/^([+-]?\d+(?:\.\d+)?)\s*\/\s*([+-]?\d+(?:\.\d+)?)$/);
+  if (frac) {
+    const den = Number(frac[2]);
+    if (Number.isFinite(den) && Math.abs(den) > 1e-12) {
+      return Number(frac[1]) / den;
+    }
+  }
+  return Number.NaN;
 }
 
 /**
@@ -76,18 +99,19 @@ export function isAnswered(userAnswer, question) {
  * @param {string} targetRaw
  * @returns {boolean}
  */
-function matchShortKeyword(userRaw, targetRaw) {
+function matchShortKeyword(userRaw, targetRaw, tolerance = 1e-6) {
   const u = normalizeShortAnswer(userRaw);
   const t = normalizeShortAnswer(targetRaw);
   if (!u || !t) return false;
 
   if (u === t) return true;
 
-  // So sánh số học nếu cả 2 đều biểu diễn 1 số
-  const uNum = Number(u.replace(/\s+/g, ''));
-  const tNum = Number(t.replace(/\s+/g, ''));
-  if (!Number.isNaN(uNum) && !Number.isNaN(tNum) && /^[+-]?\d+(\.\d+)?$/.test(t)) {
-    if (Math.abs(uNum - tNum) < 1e-9) return true;
+  // So sánh số học (hỗ trợ cả số thập phân và phân số tối giản a/b)
+  const uNum = parseMathNumeric(u);
+  const tNum = parseMathNumeric(t);
+  if (Number.isFinite(uNum) && Number.isFinite(tNum)) {
+    const tol = Number.isFinite(Number(tolerance)) ? Math.max(1e-9, Number(tolerance)) : 1e-6;
+    if (Math.abs(uNum - tNum) <= tol) return true;
   }
 
   // Khớp chính xác khi bỏ dấu tiếng Việt
@@ -95,14 +119,32 @@ function matchShortKeyword(userRaw, targetRaw) {
   const tAscii = stripDiacritics(t);
   if (uAscii === tAscii) return true;
 
-  // Khớp chứa từ khóa (chỉ áp dụng cho từ khóa chữ có độ dài >= 2 để tránh dương tính giả với số "1" trong "10")
-  if (t.length >= 2 && !/^[+-]?\d+(\.\d+)?$/.test(t)) {
-    const escaped = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const boundaryRegex = new RegExp(`(^|\\s)${escaped}(\\s|$)`, 'i');
-    if (boundaryRegex.test(u)) return true;
+  // Khớp tiền tố diễn đạt tự nhiên (VD "đáp án là ...") cho từ khóa chữ, chặn nhồi nhiều đáp án
+  if (t.length >= 2 && !Number.isFinite(tNum) && u.length <= t.length + 14) {
+    const strippedPrefix = uAscii.replace(/^(dap an la|dap an|ket qua la|ket qua|la)\s+/, '').trim();
+    if (strippedPrefix === tAscii) return true;
   }
 
   return false;
+}
+
+/**
+ * Xác định điểm tối đa của 1 câu theo thang chuẩn THPT 2025 của Bộ GD&ĐT.
+ * - Ưu tiên `question.points` nếu giáo viên chỉ định cụ thể.
+ * - Phần I (MCQ): 0.25đ | Phần II (Đúng/Sai 4 ý): 1.0đ | Phần III (Trả lời ngắn): 0.5đ (Toán) / 0.25đ (môn khác).
+ * @param {import('../services/data.service.js').Question} question
+ * @param {string} [subjectId]
+ * @returns {number}
+ */
+export function getQuestionMaxPoints(question, subjectId = '') {
+  const customPts = Number(question?.points);
+  if (Number.isFinite(customPts) && customPts > 0) return customPts;
+  if (question?.type === 'truefalse') return 1.0;
+  if (question?.type === 'mcq') return 0.25;
+  const subj = String(subjectId || question?.subjectId || '').toLowerCase();
+  const keyPrefix = String(question?.key || question?.id || '').toUpperCase();
+  const isMath = subj === 'toan' || keyPrefix.startsWith('TOAN-');
+  return isMath ? 0.5 : 0.25;
 }
 
 /**
@@ -122,7 +164,9 @@ function matchShortKeyword(userRaw, targetRaw) {
  *   correctDisplay: string
  * }}
  */
-export function gradeQuestion(question, userAnswer) {
+export function gradeQuestion(question, userAnswer, opts = {}) {
+  const maxPoints = getQuestionMaxPoints(question, opts.subjectId);
+
   if (question.type === 'truefalse' && Array.isArray(question.statements) && question.statements.length > 0) {
     const stmts = question.statements;
     const ansObj = userAnswer && typeof userAnswer === 'object' ? userAnswer : {};
@@ -144,12 +188,13 @@ export function gradeQuestion(question, userAnswer) {
     const isFullyAnswered = answeredCount === totalStatements;
     const isCorrect = correctCount === totalStatements;
 
-    let points = 0;
+    let ratio = 0;
     if (totalStatements === 4) {
-      points = TF_POINTS_MAP[correctCount] ?? 0;
+      ratio = TF_POINTS_MAP[correctCount] ?? 0;
     } else if (totalStatements > 0) {
-      points = Math.round((correctCount / totalStatements) * 100) / 100;
+      ratio = correctCount / totalStatements;
     }
+    const points = Math.round(ratio * maxPoints * 1000) / 1000;
 
     const correctDisplay = stmts
       .map((s) => `${s.id}) ${s.answer ? 'Đúng' : 'Sai'}`)
@@ -160,7 +205,7 @@ export function gradeQuestion(question, userAnswer) {
       isFullyAnswered,
       isCorrect,
       points,
-      maxPoints: 1,
+      maxPoints,
       correctCount,
       totalStatements,
       correctDisplay,
@@ -170,15 +215,19 @@ export function gradeQuestion(question, userAnswer) {
   const answered = isAnswered(userAnswer, question);
 
   if (question.type === 'mcq') {
-    const correctOpt = question.options.find((o) => o.index === question.answer);
-    const correctDisplay = correctOpt ? correctOpt.text : '';
+    const correctPos = question.options.findIndex((o) => o.index === question.answer);
+    const correctOpt = correctPos >= 0 ? question.options[correctPos] : null;
+    const letter = correctPos >= 0 ? String.fromCharCode(65 + correctPos) : '';
+    const correctDisplay = correctOpt
+      ? (correctOpt.text ? `${letter ? `${letter}. ` : ''}${correctOpt.text}` : (letter ? `Phương án ${letter}` : ''))
+      : '';
     const isCorrect = answered && Number(userAnswer) === Number(question.answer);
     return {
       answered,
       isFullyAnswered: answered,
       isCorrect,
-      points: isCorrect ? 1 : 0,
-      maxPoints: 1,
+      points: isCorrect ? maxPoints : 0,
+      maxPoints,
       correctDisplay,
     };
   }
@@ -186,14 +235,14 @@ export function gradeQuestion(question, userAnswer) {
   // Câu trả lời ngắn (question.answer là mảng các đáp án chấp nhận)
   const acceptedList = Array.isArray(question.answer) ? question.answer : [question.answer];
   const correctDisplay = acceptedList.join(' / ');
-  const isCorrect = answered && acceptedList.some((target) => matchShortKeyword(String(userAnswer), String(target)));
+  const isCorrect = answered && acceptedList.some((target) => matchShortKeyword(String(userAnswer), String(target), question.tolerance));
 
   return {
     answered,
     isFullyAnswered: answered,
     isCorrect,
-    points: isCorrect ? 1 : 0,
-    maxPoints: 1,
+    points: isCorrect ? maxPoints : 0,
+    maxPoints,
     correctDisplay,
   };
 }
@@ -216,12 +265,13 @@ export function gradeQuestion(question, userAnswer) {
  *   details: Object<string, any>
  * }}
  */
-export function gradeQuiz(questions, answers = {}) {
+export function gradeQuiz(questions, answers = {}, opts = {}) {
   const total = Array.isArray(questions) ? questions.length : 0;
   let correct = 0;
   let wrong = 0;
   let unanswered = 0;
   let rawPoints = 0;
+  let totalMaxPoints = 0;
   /** @type {string[]} */
   const wrongIds = [];
   /** @type {Object<string, any>} */
@@ -229,9 +279,10 @@ export function gradeQuiz(questions, answers = {}) {
 
   for (const q of questions || []) {
     const userAnswer = answers[q.key];
-    const res = gradeQuestion(q, userAnswer);
+    const res = gradeQuestion(q, userAnswer, opts);
     details[q.key] = { ...res, userAnswer };
     rawPoints += res.points;
+    totalMaxPoints += res.maxPoints;
 
     if (!res.answered) {
       unanswered += 1;
@@ -245,8 +296,9 @@ export function gradeQuiz(questions, answers = {}) {
   }
 
   const earnedPoints = Math.round(rawPoints * 100) / 100;
-  const score = total > 0 ? Math.round((rawPoints / total) * 1000) / 100 : 0;
-  const percent = total > 0 ? Math.round((rawPoints / total) * 100) : 0;
+  const maxPoints = Math.round(totalMaxPoints * 100) / 100;
+  const score = totalMaxPoints > 0 ? Math.round((rawPoints / totalMaxPoints) * 1000) / 100 : 0;
+  const percent = totalMaxPoints > 0 ? Math.round((rawPoints / totalMaxPoints) * 100) : 0;
 
   return {
     total,
@@ -254,6 +306,7 @@ export function gradeQuiz(questions, answers = {}) {
     wrong,
     unanswered,
     earnedPoints,
+    maxPoints,
     score,
     percent,
     wrongIds,

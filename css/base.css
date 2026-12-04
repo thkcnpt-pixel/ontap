@@ -213,6 +213,7 @@ textarea:disabled,
 }
 
 input,
+select,
 textarea {
   font-size: max(16px, 1rem); /* iOS không tự zoom khi focus */
 }

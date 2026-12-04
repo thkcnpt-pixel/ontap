@@ -21,6 +21,7 @@ import {
   getDoc,
   setDoc,
   getDocs,
+  writeBatch,
   collection,
   query,
   where,
@@ -102,15 +103,25 @@ const AUTO_TAG_RULES = Object.freeze({
  */
 export function sanitizeQuestionText(raw) {
   if (typeof raw !== 'string') return '';
-  return raw
+  // Bảo vệ các vùng công thức toán $...$ và $$...$$ để không cắt nhầm dấu <, > bất đẳng thức
+  const mathPlaceholders = [];
+  const stash = (m) => {
+    const idx = mathPlaceholders.length;
+    mathPlaceholders.push(m);
+    return `\u0000MATH_${idx}\u0000`;
+  };
+  let text = raw
     .replace(/\r\n/g, '\n')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/p>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
     .replace(/\\\(([\s\S]*?)\\\)/g, '$$$1$$')
     .replace(/\\\[([\s\S]*?)\\\]/g, '$$$$$1$$$$')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/\$\$[\s\S]*?\$\$/g, stash)
+    .replace(/\$[^$\n]+?\$/g, stash)
+    .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*?)?\/?>/g, '');
+
+  text = text.replace(/\u0000MATH_(\d+)\u0000/g, (_, idx) => mathPlaceholders[Number(idx)] || '');
+  return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /**
@@ -379,30 +390,47 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
   };
 
   const geminiModel = 'gemini-3.5-flash-lite';
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 45000) : null;
   let res;
-  if (proxyUrl) {
-    res = await fetch(proxyUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'parse-exam',
-        model: geminiModel,
-        payload: geminiPayload,
-      }),
-    });
-  } else {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${encodeURIComponent(directKey)}`;
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(geminiPayload),
-    });
+  try {
+    if (proxyUrl) {
+      res = await fetch(proxyUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'parse-exam',
+          model: geminiModel,
+          payload: geminiPayload,
+        }),
+        signal: controller?.signal,
+      });
+    } else {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`;
+      res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': directKey,
+        },
+        body: JSON.stringify(geminiPayload),
+        signal: controller?.signal,
+      });
+    }
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   if (!res.ok) throw new Error(`Gemini trả về HTTP ${res.status}`);
   const data = await res.json();
-  const textOut = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-  const parsed = JSON.parse(textOut);
+  const candidate = data?.candidates?.[0];
+  if (candidate?.finishReason === 'MAX_TOKENS') {
+    throw new Error('Đề thi quá dài khiến AI bị cắt giữa chừng. Vui lòng tách nhỏ đề (15–20 câu/lần) hoặc dùng Bóc Tách Nhanh Offline.');
+  }
+  const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+  const rawOut = parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('') || '{}';
+  const cleanJsonText = rawOut.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+  const parsed = JSON.parse(cleanJsonText);
   const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.questions) ? parsed.questions : []);
 
   return rawList.map((q) => {
@@ -530,44 +558,81 @@ export async function saveTeacherCustomExam({
     createdAt: now,
   };
 
+  // Nén ảnh thích ứng nếu tổng kích thước document vượt ngưỡng 800 KB (tránh chạm trần 1 MiB của Firestore)
+  const estimateBytes = (obj) => new Blob([JSON.stringify(obj)]).size;
+  if (estimateBytes(teacherExamDoc) > 800_000) {
+    const recompress = async (dataUrl) => {
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return dataUrl;
+      try {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        return await compressImageFileToDataUrl(blob, { maxDim: 720, quality: 0.62 });
+      } catch {
+        return dataUrl;
+      }
+    };
+    for (const q of teacherExamDoc.questions) {
+      if (q.image) q.image = await recompress(q.image);
+      if (Array.isArray(q.options)) {
+        for (const opt of q.options) {
+          if (opt && typeof opt === 'object' && opt.image) {
+            opt.image = await recompress(opt.image);
+          }
+        }
+      }
+    }
+  }
+
   // Lưu cache cục bộ trước để dùng ngay cả khi rớt mạng
   const localList = readLocalTeacherExams();
   localList.unshift(teacherExamDoc);
   writeLocalTeacherExams(localList);
 
+  let cloudPublished = false;
+  let cloudError = '';
   if (typeof navigator === 'undefined' || navigator.onLine) {
-    try {
-      await setDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, examId), {
-        ...teacherExamDoc,
-        updatedAt: serverTimestamp(),
-      });
-      // Đồng bộ luôn bản ghi nhẹ sang `assignments/{examId}` (nhúng kèm `customExamRef`) để học sinh nhập Mã đề 6 số mở thi như mọi đề khác
-      await setDoc(doc(db, COLLECTIONS.ASSIGNMENTS, examId), {
-        id: examId,
-        code,
-        isCustomTeacherExam: true,
-        customExamRef: examId,
-        allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
-        analyticsTier,
-        title: cleanTitle,
-        subjectId,
-        classId: classId || null,
-        teacherId: user.uid,
-        teacherName: teacherExamDoc.teacherName,
-        durationMin: teacherExamDoc.durationMin,
-        questionKeys: teacherExamDoc.questionKeys,
-        questionCount: preparedQuestions.length,
-        requireApproval: Boolean(requireApproval),
-        status: 'open',
-        createdAt: now,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (err) {
-      console.warn('[exam-ingest] Không ghi được teacher_exams lên Firestore (đã lưu cục bộ):', err);
+    const payloadSize = estimateBytes(teacherExamDoc);
+    if (payloadSize > 980_000) {
+      cloudError = `Đề thi có dung lượng quá lớn (${Math.round(payloadSize / 1024)} KB > 980 KB giới hạn Firestore). Vui lòng giảm bớt số lượng ảnh hoặc tách làm 2 đề.`;
+    } else {
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, COLLECTIONS.TEACHER_EXAMS, examId), {
+          ...teacherExamDoc,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, COLLECTIONS.ASSIGNMENTS, examId), {
+          id: examId,
+          code,
+          isCustomTeacherExam: true,
+          customExamRef: examId,
+          allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
+          analyticsTier,
+          title: cleanTitle,
+          subjectId,
+          classId: classId || null,
+          teacherId: user.uid,
+          teacherName: teacherExamDoc.teacherName,
+          durationMin: teacherExamDoc.durationMin,
+          questionKeys: teacherExamDoc.questionKeys,
+          questionCount: preparedQuestions.length,
+          requireApproval: Boolean(requireApproval),
+          status: 'open',
+          createdAt: now,
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        cloudPublished = true;
+      } catch (err) {
+        cloudError = err?.message || 'Lỗi đồng bộ Firestore';
+        console.warn('[exam-ingest] Không ghi được teacher_exams lên Firestore (đã lưu cục bộ):', err);
+      }
     }
+  } else {
+    cloudError = 'Thiết bị đang ngoại tuyến (offline).';
   }
 
-  return { teacherExamDoc, preparedQuestions };
+  return { teacherExamDoc, preparedQuestions, cloudPublished, cloudError };
 }
 
 /**
@@ -983,10 +1048,12 @@ export async function extractStructuredDocxFile(file) {
 
   async function extractParagraphText(pNode) {
     let out = '';
+    let prevMarkedLetterRun = false;
     for (const ch of pNode.childNodes || []) {
       if (ch.nodeType !== 1) continue;
       const tag = localName(ch);
       if (tag === 'oMath' || tag === 'oMathPara') {
+        prevMarkedLetterRun = false;
         const latex = ommlNodeToLatex(ch).trim();
         if (latex) {
           mathCount += 1;
@@ -1016,9 +1083,19 @@ export async function extractStructuredDocxFile(file) {
         }
         if (marked && /^\s*([A-D])\s*[.)]/.test(runText)) {
           runText = runText.replace(/^(\s*)([A-D]\s*[.)])/, '$1*$2');
+          prevMarkedLetterRun = false;
+        } else if (marked && /^\s*([A-D])\s*$/.test(runText)) {
+          runText = runText.replace(/^(\s*)([A-D])(\s*)$/, '$1*$2$3');
+          prevMarkedLetterRun = true;
+        } else {
+          if (prevMarkedLetterRun && !/^\s*[.)]/.test(runText)) {
+            out = out.replace(/\*([A-D])(\s*)$/, '$1$2');
+          }
+          prevMarkedLetterRun = false;
         }
         out += runText;
       } else if (tag === 'hyperlink') {
+        prevMarkedLetterRun = false;
         out += await extractParagraphText(ch);
       }
     }
@@ -1102,6 +1179,26 @@ export function reattachDocxImagesToQuestions(questions = [], imageMap = {}) {
         }
         return opt;
       });
+    }
+    if (Array.isArray(next.statements)) {
+      next.statements = next.statements.map((st) => {
+        const s = { ...st };
+        if (typeof s.text === 'string') {
+          const m = s.text.match(tokenRx);
+          if (m && m.length) {
+            if (!next.image && imageMap[m[0]]) next.image = imageMap[m[0]];
+            s.text = s.text.replace(tokenRx, '').replace(/\s{2,}/g, ' ').trim();
+          }
+        }
+        return s;
+      });
+    }
+    if (typeof next.explanation === 'string') {
+      const m = next.explanation.match(tokenRx);
+      if (m && m.length) {
+        if (!next.image && imageMap[m[0]]) next.image = imageMap[m[0]];
+        next.explanation = next.explanation.replace(tokenRx, '').replace(/\s{2,}/g, ' ').trim();
+      }
     }
     return next;
   });

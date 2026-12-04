@@ -77,13 +77,22 @@ export function prepareQuizQuestions(questions, settings = {}) {
 
   if (!shuffleOptions) return orderedQuestions;
 
+  const LETTER_REF_RE = /\b(cả|đáp án|phương án|ý)\s+[a-d]\b|\b[a-d]\s*(và|,|&|hoặc)\s*[a-d]\b|\bboth\s+[a-d]\b/i;
+  const LOCK_END_RE = /(tất cả|cả\s*3|cả\s*ba|mọi)\s*.*(đều\s*(đúng|sai)|trên)|all of the above|none of the above/i;
+
   return orderedQuestions.map((q) => {
     if (q.type !== 'mcq' || !Array.isArray(q.options) || q.options.length <= 1) {
       return q;
     }
+    const hasLetterRef = q.options.some((opt) => LETTER_REF_RE.test(String(opt?.text || '')));
+    if (hasLetterRef) return q;
+
     return {
       ...q,
-      options: shuffleWithLockedPositions(q.options, (opt) => opt.shuffle !== false),
+      options: shuffleWithLockedPositions(
+        q.options,
+        (opt) => opt.shuffle !== false && !LOCK_END_RE.test(String(opt?.text || ''))
+      ),
     };
   });
 }

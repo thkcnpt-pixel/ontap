@@ -55,53 +55,75 @@ export function saveGeminiKey(apiKey) {
  * @returns {Promise<string|null>}
  */
 export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cacheKey = '') {
+  let rawSavedProxy = '';
+  try { rawSavedProxy = String(localStorage.getItem(PROXY_URL_STORAGE) || '').trim(); } catch { /* ignore */ }
   const proxyUrl = getSavedAiProxyUrl();
   const apiKey = getSavedGeminiKey();
   if (!proxyUrl && !apiKey) return null;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
 
-  const endpoint = proxyUrl
-    ? proxyUrl
-    : `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  // Nếu người dùng đã nhập Gemini API Key cá nhân (và không tự cấu hình proxy riêng), gọi trực tiếp Gemini API
+  const preferDirect = Boolean(apiKey) && (!rawSavedProxy || rawSavedProxy === DEFAULT_AI_PROXY_URL);
+  const useProxy = Boolean(proxyUrl) && !preferDirect;
 
-  const bodyStr = JSON.stringify(
-    proxyUrl
-      ? { action, cacheKey, model: DEFAULT_GEMINI_MODEL, payload: geminiPayload }
-      : geminiPayload
-  );
+  const callEndpoint = async (useProxyFlag) => {
+    const endpoint = useProxyFlag
+      ? proxyUrl
+      : `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent`;
 
-  const FETCH_TIMEOUT_MS = 10000;
-  const delays = [1500];
-  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: bodyStr,
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+    const headers = useProxyFlag
+      ? { 'Content-Type': 'application/json' }
+      : { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey };
 
-      if (res.ok) {
-        const data = await res.json();
-        return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+    const bodyStr = JSON.stringify(
+      useProxyFlag
+        ? { action, cacheKey, model: DEFAULT_GEMINI_MODEL, payload: geminiPayload }
+        : geminiPayload
+    );
+
+    const timeoutMs = action === 'parse-exam' ? 45000 : 20000;
+    // Khi đi qua Worker, Worker đã tự retry nên Client không retry lặp tránh bão request
+    const delays = useProxyFlag ? [] : [1500];
+
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: bodyStr,
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+
+        if (res.ok) {
+          const data = await res.json();
+          const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
+          const text = parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
+          return text || null;
+        }
+
+        if ((res.status === 429 || res.status === 503) && attempt < delays.length) {
+          await sleep(delays[attempt]);
+          continue;
+        }
+        break;
+      } catch {
+        clearTimeout(timer);
+        if (attempt < delays.length) {
+          await sleep(delays[attempt]);
+          continue;
+        }
+        break;
       }
-
-      if ((res.status === 429 || res.status === 503) && attempt < delays.length) {
-        await sleep(delays[attempt]);
-        continue;
-      }
-      break;
-    } catch {
-      clearTimeout(timer);
-      if (attempt < delays.length) {
-        await sleep(delays[attempt]);
-        continue;
-      }
-      break;
     }
-  }
+    return null;
+  };
+
+  const primaryOut = await callEndpoint(useProxy);
+  if (primaryOut !== null) return primaryOut;
+  // Fallback sang Direct Key nếu Proxy lỗi (hoặc ngược lại)
+  if (useProxy && apiKey) return callEndpoint(false);
   return null;
 }

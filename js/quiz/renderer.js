@@ -5,7 +5,7 @@
    ========================================================================== */
 
 import { gradeQuestion, isAnswered } from './grader.js';
-import { scheduleMathRender } from '../core/dom.js';
+import { scheduleMathRender, renderMathNow, isSafeResourceUrl } from '../core/dom.js';
 
 const TYPE_BADGES = {
   mcq: 'Phần 1 · Trắc nghiệm',
@@ -97,7 +97,8 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
   // Hình minh họa (nếu có)
   const figureEl = /** @type {HTMLElement} */ (card.querySelector('.question-card__figure'));
   const imgEl = /** @type {HTMLImageElement} */ (card.querySelector('.question-card__image'));
-  if (question.image) {
+  if (question.image && isSafeResourceUrl(question.image)) {
+    imgEl.loading = 'lazy';
     imgEl.src = question.image;
     imgEl.alt = `Hình minh họa câu ${displayIndex + 1}`;
     imgEl.onerror = () => { figureEl.hidden = true; };
@@ -110,7 +111,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
   const ggbWrap = /** @type {HTMLElement|null} */ (card.querySelector('.question-card__geogebra'));
   const accTitleEl = /** @type {HTMLElement|null} */ (card.querySelector('.accordion__title'));
   if (ggbWrap) {
-    if (question.geogebra?.file) {
+    if (question.geogebra?.file && isSafeResourceUrl(question.geogebra.file, { allowDataImage: false })) {
       const ggbLink = /** @type {HTMLAnchorElement} */ (ggbWrap.querySelector('.geogebra-link'));
       const ggbDownload = /** @type {HTMLAnchorElement} */ (ggbWrap.querySelector('.geogebra-download'));
       const titleText = question.geogebra.title || `Câu ${displayIndex + 1} · Hình tương tác GeoGebra`;
@@ -138,6 +139,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
   if (question.type === 'mcq') {
     shortForm.hidden = true;
     optionsWrap.hidden = false;
+    optionsWrap.setAttribute('role', 'radiogroup');
     optionsWrap.setAttribute('aria-label', `Đáp án câu ${displayIndex + 1}`);
 
     question.options.forEach((opt, pos) => {
@@ -149,7 +151,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
 
       labelEl.textContent = String.fromCharCode(65 + pos); // A, B, C, D luôn theo thứ tự hiển thị
       textEl.textContent = opt.text || '';
-      if (opt.image) {
+      if (opt.image && isSafeResourceUrl(opt.image)) {
         const optImg = document.createElement('img');
         optImg.className = 'option__image';
         optImg.src = opt.image;
@@ -168,6 +170,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
   } else if (question.type === 'truefalse') {
     shortForm.hidden = true;
     optionsWrap.hidden = false;
+    optionsWrap.removeAttribute('role');
     optionsWrap.setAttribute('aria-label', `Các mệnh đề Đúng/Sai câu ${displayIndex + 1}`);
     card._tfAnswers = userAnswer && typeof userAnswer === 'object' ? { ...userAnswer } : {};
 
@@ -378,13 +381,14 @@ export function syncQuestionCardState(card, question, state = {}) {
         feedbackEl.textContent = `Đúng ${grade.correctCount}/${grade.totalStatements} ý (+${grade.points} điểm) — Đáp án: ${grade.correctDisplay}`;
       }
     } else if (grade.isCorrect) {
-      feedbackEl.textContent = '✓ Chính xác! (+1 điểm)';
+      feedbackEl.textContent = `✓ Chính xác! (+${grade.points} điểm)`;
     } else if (!grade.answered) {
       feedbackEl.textContent = `✕ Chưa trả lời — Đáp án đúng: ${grade.correctDisplay}`;
     } else {
       feedbackEl.textContent = `✕ Chưa đúng — Đáp án đúng: ${grade.correctDisplay}`;
     }
-    renderMath(feedbackEl);
+    delete feedbackEl.dataset.mathRendered;
+    renderMathNow(feedbackEl);
   } else {
     feedbackEl.hidden = true;
     feedbackEl.textContent = '';

@@ -492,7 +492,7 @@ export function mapQuestionToGraphTopic(q) {
    -------------------------------------------------------------------------- */
 
 export function ensureLongitudinalProfile(aiModel) {
-  aiModel.longitudinal = aiModel.longitudinal || {
+  const defaults = {
     testsCompleted: 0,
     avgScore10: 0,
     axesEma: {
@@ -509,13 +509,26 @@ export function ensureLongitudinalProfile(aiModel) {
       pacing: 0.75,
       resilience: 0.45,
     },
-    knowledgeNodes: {}, // topicId -> { theta, attempts, correct, pointsSum, confidence, lastPracticedAt, retentionFactor }
+    knowledgeNodes: {},
     watchlist: {
-      slips: {},         // topicId -> { topicId, topicName, count, streakClean, status: 'ACTIVE'|'ESCALATED'|'RESOLVED', lastSeenAt }
-      luckyGuesses: {},  // topicId -> { topicId, topicName, count, status: 'VERIFY_NEEDED'|'VERIFIED'|'EXPOSED_GAP', lastSeenAt }
-      prerequisites: {}, // topicId -> { topicId, topicName, prereqName, count, status: 'ACTIVE'|'ESCALATED'|'RESOLVED', theta }
+      slips: {},
+      luckyGuesses: {},
+      prerequisites: {},
     },
     lastSessionDiff: null,
+  };
+  const cur = aiModel.longitudinal && typeof aiModel.longitudinal === 'object' ? aiModel.longitudinal : {};
+  aiModel.longitudinal = {
+    ...defaults,
+    ...cur,
+    axesEma: { ...defaults.axesEma, ...(cur.axesEma || {}) },
+    prevAxesEma: { ...defaults.prevAxesEma, ...(cur.prevAxesEma || {}) },
+    knowledgeNodes: cur.knowledgeNodes && typeof cur.knowledgeNodes === 'object' ? cur.knowledgeNodes : {},
+    watchlist: {
+      slips: cur.watchlist?.slips && typeof cur.watchlist.slips === 'object' ? cur.watchlist.slips : {},
+      luckyGuesses: cur.watchlist?.luckyGuesses && typeof cur.watchlist.luckyGuesses === 'object' ? cur.watchlist.luckyGuesses : {},
+      prerequisites: cur.watchlist?.prerequisites && typeof cur.watchlist.prerequisites === 'object' ? cur.watchlist.prerequisites : {},
+    },
   };
   return aiModel.longitudinal;
 }
@@ -539,6 +552,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
   const timeMap = fullResult.timePerQuestion || {};
   const now = Date.now();
   const testsCompletedBefore = Number(longProfile.testsCompleted) || 0;
+  const isMathQuiz = (fullResult.subjectId || 'toan') === 'toan';
 
   // Lưu lại snapshot 5 trục cũ trước khi cập nhật bài mới
   const prevAxesSnapshot = { ...(longProfile.axesEma || {}) };
@@ -566,13 +580,6 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
       .map((p) => `${p.prereqName} -> ảnh hưởng ${p.topicName}`),
   };
 
-  // 1) Áp dụng Safe Time-Decay cho tất cả các nhánh đã học trước khi chấm bài mới
-  Object.values(longProfile.knowledgeNodes).forEach((node) => {
-    const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
-    node.theta = decayed.decayedTheta;
-    node.retentionFactor = decayed.retentionFactor;
-  });
-
   // Biến thống kê trong bài hiện tại để tính 5 trục phẩm chất & đối chiếu Watchlist
   let easyAttempted = 0;
   let easySlips = 0;
@@ -581,7 +588,8 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
   let pacingGoodCount = 0;
   let consistencyPenalty = 0;
 
-  const sessionTopicTouch = new Map(); // topicId -> { easyWrong: 0, easyRight: 0, hardRightFast: 0, hardRightSolid: 0, total: 0, right: 0 }
+  const sessionTopicTouch = new Map();
+  const decayedInSession = new Set();
   const fallbackAvgSec = questions.length > 0
     ? Math.min(MAX_QUESTION_TIME_SEC, Math.max(5, (Number(fullResult.durationSec) || 30) / questions.length))
     : 30;
@@ -590,13 +598,50 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
     const det = details[q.key];
     if (!det) return;
 
-    const mapped = mapQuestionToGraphTopic(q);
-    const topicMeta = getTopicMetadata(mapped.topicId) || { id: mapped.topicId, name: mapped.topicId, prereqName: 'Kiến thức nền tảng THPT' };
     const level = typeof inferLevelFn === 'function' ? inferLevelFn(q, idx) : 'TH';
-
-    // BẢN VÁ KỸ THUẬT #4: Đặt trần thời gian tối đa 300s cho mỗi câu hỏi để chống treo tab
     const rawSpentSec = Number(timeMap[q.key]) || fallbackAvgSec;
     const spentSec = Math.min(MAX_QUESTION_TIME_SEC, Math.max(1, rawSpentSec));
+
+    // Các môn ngoài Toán: chỉ cập nhật 5 trục phẩm chất làm bài chung, không làm nhiễm đồ thị Toán
+    if (!isMathQuiz) {
+      if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
+        const userAnsObj = det.userAnswer && typeof det.userAnswer === 'object' ? det.userAnswer : {};
+        q.statements.forEach((s) => {
+          const sId = String(s.id || 'a').toLowerCase();
+          const picked = userAnsObj[s.id];
+          const stmtCorrect = typeof picked === 'boolean' && picked === s.answer;
+          if (sId === 'a' || sId === 'b') {
+            easyAttempted += 1;
+            if (!stmtCorrect && spentSec < 12) easySlips += 1;
+          } else {
+            hardAttempted += 1;
+            if (stmtCorrect) hardCorrect += 1;
+          }
+        });
+        if (spentSec >= 45 && spentSec <= MAX_QUESTION_TIME_SEC) pacingGoodCount += 1;
+      } else {
+        const formatGroup = q.type === 'short' || q.part === 3 ? FIXED_IRT_3PL_PARAMS.short : FIXED_IRT_3PL_PARAMS.mcq;
+        const qParams = formatGroup[level] || formatGroup.TH;
+        const isCorrect = Boolean(det.isCorrect);
+        if (spentSec >= qParams.expectedSec * 0.35 && spentSec <= Math.min(MAX_QUESTION_TIME_SEC, qParams.expectedSec * 2.2)) {
+          pacingGoodCount += 1;
+        }
+        if (level === 'NB' || level === 'TH') {
+          easyAttempted += 1;
+          if (!isCorrect && spentSec < 12) {
+            easySlips += 1;
+            consistencyPenalty += 0.15;
+          }
+        } else {
+          hardAttempted += 1;
+          if (isCorrect) hardCorrect += 1;
+        }
+      }
+      return;
+    }
+
+    const mapped = mapQuestionToGraphTopic(q);
+    const topicMeta = getTopicMetadata(mapped.topicId) || { id: mapped.topicId, name: mapped.topicId, prereqName: 'Kiến thức nền tảng THPT' };
 
     const node = longProfile.knowledgeNodes[mapped.topicId] || {
       topicId: mapped.topicId,
@@ -608,6 +653,15 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
       lastPracticedAt: now,
       retentionFactor: 1.0,
     };
+
+    // Chỉ áp dụng Safe Time-Decay 1 lần duy nhất cho nhánh thực sự có câu hỏi trong bài này
+    if (!decayedInSession.has(mapped.topicId)) {
+      decayedInSession.add(mapped.topicId);
+      if (node.attempts > 0) {
+        const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
+        node.theta = decayed.decayedTheta;
+      }
+    }
 
     const touch = sessionTopicTouch.get(mapped.topicId) || {
       topicId: mapped.topicId,
@@ -650,6 +704,9 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
         }
       });
       node.pointsSum += Number(det.points) || 0;
+      if (spentSec >= 45 && spentSec <= MAX_QUESTION_TIME_SEC) {
+        pacingGoodCount += 1;
+      }
     } else {
       const formatGroup = q.type === 'short' || q.part === 3 ? FIXED_IRT_3PL_PARAMS.short : FIXED_IRT_3PL_PARAMS.mcq;
       const qParams = formatGroup[level] || formatGroup.TH;
@@ -1048,7 +1105,11 @@ export function buildEvaluatedKnowledgeTree(aiModel) {
       featureVector[i] = Math.min(0.98, Math.max(0.05, featureSums[i] / featureCounts[i]));
     }
   }
-  const getOpRate = (op) => (op && op.attempts > 0 ? Math.min(0.98, Math.max(0.05, op.correct / op.attempts)) : 0.5);
+  const getOpRate = (op) => {
+    const attempts = Number(op?.attempts) || 0;
+    const correct = Number(op?.correct) || 0;
+    return Math.min(0.98, Math.max(0.05, (correct + 1.5) / (attempts + 3.0)));
+  };
   featureVector[9] = getOpRate(opStats.modeling);
   featureVector[10] = getOpRate(opStats.calculation);
   featureVector[11] = getOpRate(opStats.spatial);

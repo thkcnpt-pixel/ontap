@@ -28,6 +28,15 @@ let leaveGuard = null;
 let accessControl = () => true;
 
 let initialized = false;
+let navToken = 0;
+let isHandlingPopState = false;
+/** @type {null | ((state: any) => boolean)} */
+let sameScreenPopHandler = null;
+
+/** Đăng ký bộ xử lý nút Back nội bộ trong cùng 1 màn hình (VD: lùi bước Wizard 3 -> 2 -> 1). */
+export function setSameScreenPopHandler(fn) {
+  sameScreenPopHandler = typeof fn === 'function' ? fn : null;
+}
 
 /* --------------------------------------------------------------------------
    Khởi tạo
@@ -113,6 +122,8 @@ export async function navigate(name, opts = {}) {
     return false;
   }
 
+  const myToken = ++navToken;
+
   // 2) Cùng màn hình: chỉ gọi lại enter để làm mới dữ liệu
   if (name === current) {
     try {
@@ -133,6 +144,7 @@ export async function navigate(name, opts = {}) {
     } catch (err) {
       console.error('[router] Leave guard lỗi:', err);
     }
+    if (myToken !== navToken) return false;
     if (!allowed) return false;
   }
   leaveGuard = null;
@@ -183,18 +195,30 @@ export async function navigate(name, opts = {}) {
 
 /** @param {PopStateEvent} event */
 async function handlePopState(event) {
+  if (isHandlingPopState) return;
   const target = event.state?.screen;
-  if (!target || target === current || !screens.has(target)) return;
+  if (!target || !screens.has(target)) return;
+
+  if (target === current) {
+    if (sameScreenPopHandler) {
+      try { sameScreenPopHandler(event.state); } catch { /* ignore */ }
+    }
+    return;
+  }
 
   if (leaveGuard) {
-    // Đẩy lại entry hiện tại để "hoàn tác" thao tác Back, rồi hỏi người dùng
+    isHandlingPopState = true;
+    const myToken = ++navToken;
     history.pushState({ screen: current }, '');
     let allowed = false;
     try {
       allowed = await leaveGuard(target);
     } catch (err) {
       console.error('[router] Leave guard lỗi:', err);
+    } finally {
+      isHandlingPopState = false;
     }
+    if (myToken !== navToken) return;
     if (allowed) await navigate(target, { replace: true, force: true });
     return;
   }

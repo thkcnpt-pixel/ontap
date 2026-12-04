@@ -10,6 +10,7 @@
 
 import { getState, setState, patchState } from '../core/state.js';
 import { navigate, setLeaveGuard } from '../core/router.js';
+import { escapeHtml, renderMathNow, resetMathObserver } from '../core/dom.js';
 import { saveResult } from '../services/history.service.js';
 import {
   updateAiModelAfterQuiz,
@@ -38,6 +39,12 @@ let timerId = null;
 
 /** Thời điểm lần cuối người dùng tương tác/chuyển câu (để tính timePerQuestion cho AI) */
 let lastInteractionAt = 0;
+
+/** Timer debounce ghi bản nháp khi đang gõ Phần 3 */
+let draftSaveTimer = null;
+
+/** Thời điểm bắt đầu bài theo đồng hồ đơn điệu (chống tua ngược giờ hệ thống) */
+let monotonicAnchorMs = 0;
 
 /** @type {Map<string, HTMLElement>} q.key -> .question-card trong màn làm bài */
 const cardMap = new Map();
@@ -115,13 +122,16 @@ export function initQuizController({ confirm, toast } = {}) {
   // Màn hình Kết quả: các nút hành động + nút Sinh Đề AI Lấp Lỗ Hổng + bộ lọc xem lại
   document.getElementById('btn-retry-wrong')?.addEventListener('click', () => retryWrongQuestions());
   document.getElementById('btn-retry-all')?.addEventListener('click', () => retryAllQuestions());
-  document.getElementById('btn-result-remedial-ai')?.addEventListener('click', async () => {
+  const remedialBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-result-remedial-ai'));
+  remedialBtn?.addEventListener('click', async () => {
+    if (remedialBtn.disabled) return;
+    remedialBtn.disabled = true;
     const last = getState('lastResult');
     const subj = last?.subjectId || 'toan';
     toastFn?.('🧠 AI đang phân tích lỗ hổng và rút trích đề khắc phục cá nhân hóa...', 'info');
     try {
       const remedial = await generateAdaptiveRemedialQuiz(subj, 12);
-      if (remedial.questions.length > 0) {
+      if (remedial?.questions?.length > 0) {
         await startQuiz({
           subjectId: remedial.subjectId,
           subjectName: remedial.subjectName,
@@ -129,10 +139,14 @@ export function initQuizController({ confirm, toast } = {}) {
           isRetry: false,
           isRemedial: true,
         });
+      } else {
+        toastFn?.('Chưa tìm thấy câu hỏi phù hợp cho môn này.', 'warning');
       }
     } catch (err) {
       console.error('[ai] Lỗi tạo đề khắc phục:', err);
       toastFn?.('Không thể tạo đề khắc phục lúc này.', 'error');
+    } finally {
+      remedialBtn.disabled = false;
     }
   });
   document.getElementById('btn-result-home')?.addEventListener('click', () => {
@@ -195,10 +209,12 @@ export async function startQuiz({
   const draftScope = assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}`;
   const draftKey = `thkc_quiz_draft_v1_${uid}_${draftScope}`;
   let restoredAnswers = {};
+  let restoredChecked = {};
   let restoredTimeMap = {};
   let restoredTabSwitches = 0;
   let restoredStartedAt = Date.now();
   let restoredCount = 0;
+  let forceAutoSubmit = false;
 
   if (!isRetry && !isRemedial) {
     const draft = loadQuizDraft(draftKey);
@@ -213,15 +229,27 @@ export async function startQuiz({
       if (restoredCount > 0) {
         restoredTimeMap = draft.timePerQuestion && typeof draft.timePerQuestion === 'object' ? { ...draft.timePerQuestion } : {};
         restoredTabSwitches = Number(draft.tabSwitches) || 0;
+        if (draft.checked && typeof draft.checked === 'object' && !assignmentId) {
+          Object.entries(draft.checked).forEach(([k, v]) => {
+            if (validKeys.has(k) && v) restoredChecked[k] = true;
+          });
+        }
         if (durationSec > 0 && Number(draft.startedAt) > 0) {
-          // Bảo toàn thời gian đã trôi qua, nhưng đảm bảo còn ít nhất 60s để kịp nộp
           const elapsed = Math.floor((Date.now() - Number(draft.startedAt)) / 1000);
-          const safeElapsed = Math.max(0, Math.min(elapsed, Math.max(0, durationSec - 60)));
-          restoredStartedAt = Date.now() - safeElapsed * 1000;
+          if (assignmentId) {
+            // Đề giao lớp học: giữ nguyên thời gian thực (wall-clock), hết giờ là thu bài ngay
+            restoredStartedAt = Number(draft.startedAt);
+            if (elapsed >= durationSec) forceAutoSubmit = true;
+          } else {
+            const safeElapsed = Math.max(0, Math.min(elapsed, Math.max(0, durationSec - 60)));
+            restoredStartedAt = Date.now() - safeElapsed * 1000;
+          }
         }
       }
     }
   }
+
+  monotonicAnchorMs = performance.now() - Math.max(0, Date.now() - restoredStartedAt);
 
   setState('quiz', {
     subjectId,
@@ -233,7 +261,7 @@ export async function startQuiz({
     draftKey,
     questions: prepared,
     answers: restoredAnswers,
-    checked: {},
+    checked: restoredChecked,
     timePerQuestion: restoredTimeMap,
     tabSwitches: restoredTabSwitches,
     currentIndex: 0,
@@ -247,18 +275,29 @@ export async function startQuiz({
   renderQuizScreen();
   await navigate('quiz', { force: true });
 
+  if (forceAutoSubmit) {
+    toastFn?.('Đã hết thời gian làm bài kiểm tra! Hệ thống tự động nộp phần đã lưu.', 'warning');
+    await submitQuiz({ auto: true });
+    return true;
+  }
+
   if (restoredCount > 0) {
     toastFn?.(`♻️ Đã tự động khôi phục ${restoredCount} câu bạn đã chọn trước khi tải lại trang.`, 'info');
   }
 
   // Đặt bảo vệ rời màn hình khi đang làm dở
   setLeaveGuard(async () => {
-    if (getState('quiz').submitted) return true;
-    return confirmFn({
+    const activeQuiz = getState('quiz');
+    if (activeQuiz.submitted) return true;
+    const ok = await confirmFn({
       title: 'Thoát bài đang làm?',
       message: 'Tiến độ làm bài hiện tại sẽ bị hủy và không được lưu.',
       okText: 'Thoát',
     });
+    if (ok && !activeQuiz.assignmentId) {
+      clearQuizDraft(activeQuiz.draftKey);
+    }
+    return ok;
   });
 
   startTimer();
@@ -268,6 +307,12 @@ export async function startQuiz({
 /** Dọn dẹp khi rời màn hình quiz (được gọi từ hook leave của router). */
 export function cleanupQuizScreen() {
   stopTimer();
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+  }
+  cardMap.clear();
+  resetMathObserver();
   document.body.classList.remove('has-quiz-nav');
 }
 
@@ -293,8 +338,15 @@ function renderQuizScreen() {
   const frag = document.createDocumentFragment();
 
   quiz.questions.forEach((q, idx) => {
+    const isChecked = !quiz.assignmentId && Boolean(quiz.checked?.[q.key]);
+    const userAnswer = quiz.answers?.[q.key];
+    const grade = isChecked ? gradeQuestion(q, userAnswer, { subjectId: quiz.subjectId }) : null;
     const card = createQuestionCard(q, idx, {
-      userAnswer: quiz.answers?.[q.key],
+      userAnswer,
+      revealed: isChecked,
+      showExplanation: isChecked && (!grade?.isCorrect || Boolean(q.explanation)),
+      openExplanation: isChecked && !grade?.isCorrect,
+      locked: isChecked,
       onAnswer: handleUserAnswer,
     });
     cardMap.set(q.key, card);
@@ -328,20 +380,26 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
   const question = quiz.questions.find((q) => q.key === questionKey);
   if (!question) return;
 
-  // Nếu câu này đã bị khóa do chấm tức thì trước đó -> bỏ qua
-  if (quiz.checked[questionKey] && question.type !== 'short') return;
+  // Nếu câu này đã bị khóa do chấm tức thì trước đó -> bỏ qua (kể cả câu Trả lời ngắn)
+  if (quiz.checked[questionKey]) return;
 
-  // Cộng dồn thời gian suy nghĩ cho câu hỏi này (phục vụ AI phát hiện Đoán mò < 11s hoặc Bẫy tính toán > 75s)
+  // Cộng dồn thời gian suy nghĩ chính xác (không ép tròn 1s cho từng phím gõ Phần 3)
   const now = Date.now();
-  const deltaSec = Math.min(180, Math.max(1, Math.round((now - (lastInteractionAt || quiz.startedAt || now)) / 1000)));
+  const deltaSec = Math.min(180, Math.max(0, (now - (lastInteractionAt || quiz.startedAt || now)) / 1000));
   lastInteractionAt = now;
   quiz.timePerQuestion = quiz.timePerQuestion || {};
-  quiz.timePerQuestion[questionKey] = (Number(quiz.timePerQuestion[questionKey]) || 0) + deltaSec;
+  quiz.timePerQuestion[questionKey] = Math.round(((Number(quiz.timePerQuestion[questionKey]) || 0) + deltaSec) * 10) / 10;
 
   quiz.answers[questionKey] = value;
-  saveQuizDraft(quiz);
+  if (question.type === 'short' && !meta.commit) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => saveQuizDraft(getState('quiz')), 300);
+  } else {
+    saveQuizDraft(quiz);
+  }
 
-  const explainMode = getState('settings').explainMode;
+  // Bài giao lớp học (assignmentId) luôn cưỡng bức chế độ thi nghiêm ngặt ('after')
+  const explainMode = quiz.assignmentId ? 'after' : getState('settings').explainMode;
   const shouldInstantCheck =
     explainMode === 'instant' &&
     isAnswered(value, question) &&
@@ -349,14 +407,14 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
 
   if (shouldInstantCheck) {
     quiz.checked[questionKey] = true;
-    const grade = gradeQuestion(question, value);
+    saveQuizDraft(quiz);
+    const grade = gradeQuestion(question, value, { subjectId: quiz.subjectId });
     syncQuestionCardState(card, question, {
       userAnswer: value,
       revealed: true,
-      // Theo SRS: xem giải thích "Ngay khi chọn sai" (chọn đúng vẫn báo đúng, chọn sai mở sẵn lời giải)
       showExplanation: !grade.isCorrect || Boolean(question.explanation),
       openExplanation: !grade.isCorrect,
-      locked: question.type !== 'short', // MCQ/TrueFalse khóa sau khi lộ đáp án
+      locked: true,
     });
   } else {
     syncQuestionCardState(card, question, {
@@ -534,7 +592,7 @@ function startTimer() {
     const quiz = getState('quiz');
     if (quiz.submitted) { stopTimer(); return; }
 
-    const elapsedSec = Math.floor((Date.now() - quiz.startedAt) / 1000);
+    const elapsedSec = Math.max(0, Math.floor((performance.now() - monotonicAnchorMs) / 1000));
 
     if (quiz.durationSec <= 0) {
       // Không giới hạn thời gian -> đếm xuôi
@@ -610,7 +668,7 @@ export async function submitQuiz(opts = {}) {
   setLeaveGuard(null);
 
   const durationSec = Math.max(1, Math.floor((Date.now() - quiz.startedAt) / 1000));
-  const graded = gradeQuiz(quiz.questions, quiz.answers);
+  const graded = gradeQuiz(quiz.questions, quiz.answers, { subjectId: quiz.subjectId });
 
   const fullResult = {
     ...graded,
@@ -681,10 +739,12 @@ export async function submitQuiz(opts = {}) {
 
     if (historyOk && submissionOk) {
       updateResultSyncBadge(historyOutcome.value?.status || 'synced');
-    } else if (submissionOk && !historyOk) {
-      updateResultSyncBadge('queued');
-    } else {
+    } else if (!historyOk && !submissionOk) {
       updateResultSyncBadge('error');
+    } else if (quiz.assignmentId && !submissionOk) {
+      updateResultSyncBadge('error');
+    } else {
+      updateResultSyncBadge('queued');
     }
   } catch (err) {
     console.error('[controller] Lỗi lưu kết quả:', err);
@@ -755,22 +815,25 @@ function renderResultScreen(result) {
     const diag = result.aiDiagnosis;
     const archHtml = Array.isArray(diag.topArchetypes) && diag.topArchetypes.length > 0
       ? `<div class="ai-tag-list">${diag.topArchetypes
-          .map((a) => `<span class="ai-archetype-chip" style="--arch-color:${a.color || '#7aa2f7'}">${a.icon} ${a.name} (${a.count} câu)</span>`)
+          .map((a) => {
+            const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(a.color || '')) ? a.color : '#7aa2f7';
+            return `<span class="ai-archetype-chip" style="--arch-color:${safeColor}">${escapeHtml(a.icon)} ${escapeHtml(a.name)} (${Number(a.count) || 0} câu)</span>`;
+          })
           .join('')}</div>`
       : '';
     const weakHtml = diag.weakestAxis
-      ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${diag.weakestAxis.label}</strong> (Xác suất thành thạo BKT: <strong>${diag.weakestAxis.masteryPercent}%</strong>)</p>`
+      ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${escapeHtml(diag.weakestAxis.label)}</strong> (Xác suất thành thạo BKT: <strong>${Number(diag.weakestAxis.masteryPercent) || 0}%</strong>)</p>`
       : '';
 
     aiBox.innerHTML = `
       <div class="ai-result-card">
         <div class="ai-result-card__head">
           <span class="badge badge--info">🧠 Chẩn đoán AI (BKT + IRT)</span>
-          <span class="small muted">Dự đoán năng lực: <strong>${diag.predictedScore10}đ</strong> · Độ hội tụ: <strong>${diag.confidencePercent}%</strong></span>
+          <span class="small muted">Dự đoán năng lực: <strong>${escapeHtml(diag.predictedScore10)}đ</strong> · Độ hội tụ: <strong>${Number(diag.confidencePercent) || 0}%</strong></span>
         </div>
-        <h3 class="ai-result-card__title">${diag.headline}</h3>
+        <h3 class="ai-result-card__title">${escapeHtml(diag.headline)}</h3>
         ${archHtml}
-        <p class="ai-result-card__desc">${diag.recommendation}</p>
+        <p class="ai-result-card__desc">${escapeHtml(diag.recommendation)}</p>
         ${weakHtml}
       </div>
     `;
@@ -827,15 +890,8 @@ function renderResultScreen(result) {
           const explanation = await explainMistakeWithAi(q, detail?.userAnswer, detail);
           tutorOutput.textContent = explanation;
           tutorOutput.hidden = false;
-          if (typeof window.renderMathInElement === 'function') {
-            window.renderMathInElement(tutorOutput, {
-              delimiters: [
-                { left: '$$', right: '$$', display: true },
-                { left: '$', right: '$', display: false },
-              ],
-              throwOnError: false,
-            });
-          }
+          delete tutorOutput.dataset.mathRendered;
+          renderMathNow(tutorOutput);
         } catch (err) {
           tutorOutput.textContent = 'Không thể phân tích lúc này.';
           tutorOutput.hidden = false;
@@ -989,6 +1045,7 @@ function saveQuizDraft(quiz) {
       quiz.draftKey,
       JSON.stringify({
         answers,
+        checked: quiz.checked || {},
         timePerQuestion: quiz.timePerQuestion || {},
         tabSwitches: Number(quiz.tabSwitches) || 0,
         startedAt: quiz.startedAt || Date.now(),

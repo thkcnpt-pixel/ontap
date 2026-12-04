@@ -10,28 +10,26 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.1.1';
+const CACHE_VERSION = 'thkc-quiz-v5.2.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
 /**
- * Danh sách tài nguyên App Shell cốt lõi cần lưu sẵn ngay khi cài đặt Service Worker.
- * Chỉ precache App Shell + danh mục nhẹ (`taxonomy.json`, `catalog.json` ~10KB).
- * Các pack câu hỏi (`data/bank/{môn}/{CHUYÊN ĐỀ}-{MỨC}.json`, ~20–90KB, URL gắn `?v=hash`)
- * được Lazy-Cache bất biến vào `STATIC_CACHE` khi học sinh mở chuyên đề đó:
- * mở lại là tức thì và dùng được offline; pack đổi nội dung thì hash đổi nên tự tải bản mới.
+ * Tài nguyên App Shell cốt lõi bắt buộc precache thành công nguyên tử (Promise.all).
+ * Các module riêng của Giáo viên (`ai-lms-heavy.js`, `teacher.css`, `teacher_studio.html`)
+ * được cache tự động qua Runtime Cache-First khi mở lần đầu để nhẹ băng thông cho Học sinh.
  */
-const PRECACHE_ASSETS = [
+const CORE_SHELL_ASSETS = [
   './',
   './index.html',
+  './geogebra.html',
   './manifest.json',
 
-  // CSS
+  // CSS cốt lõi
   './css/variables.css',
   './css/base.css',
   './css/layout.css',
   './css/components.css',
-  './css/teacher.css',
 
   // JS Core
   './js/app.js',
@@ -50,6 +48,7 @@ const PRECACHE_ASSETS = [
   './js/services/offline.service.js',
   './js/services/data.service.js',
   './js/services/ai-diagnostic.service.js',
+  './js/services/knowledge-graph.service.js',
   './js/services/classroom.service.js',
   './js/services/exam-ingest.service.js',
   './js/services/exam-print.service.js',
@@ -61,28 +60,21 @@ const PRECACHE_ASSETS = [
   './js/quiz/renderer.js',
   './js/quiz/controller.js',
 
-  // JS UI
+  // JS UI cốt lõi
   './js/ui/smart-header.js',
   './js/ui/swipe.js',
   './js/ui/accordion.js',
   './js/ui/settings-modal.js',
   './js/ui/geogebra-modal.js',
   './js/ui/ai-lms-dashboard.js',
-  './js/ui/ai-lms-heavy.js',
   './js/ui/theme.js',
   './js/ui/guide-modal.js',
 
-  // Data JSON danh mục nhẹ & Trọng số Mạng Nơ-ron AI
+  // Data JSON danh mục nhẹ
   './data/taxonomy.json',
   './data/catalog.json',
-  './data/ai-neural-weights.json',
 
-  // Icons PWA
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-512.png',
-
-  // CDN: KaTeX & Firebase v9 Modular SDK
+  // CDN cốt lõi: KaTeX & Firebase v9 Modular SDK
   'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css',
   'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js',
   'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js',
@@ -91,12 +83,26 @@ const PRECACHE_ASSETS = [
   'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js',
 ];
 
-/** Các tên miền CDN tĩnh được phép áp dụng Cache-First (KaTeX fonts, Firebase SDK, Google Fonts). */
+/** Tài nguyên bổ trợ (tải mềm bằng Promise.allSettled, không làm fail install khi mạng yếu). */
+const OPTIONAL_PRECACHE_ASSETS = [
+  './data/ai-neural-weights.json',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-maskable-512.png',
+  'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_Main-Regular.woff2',
+  'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_Math-Italic.woff2',
+  'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_Size1-Regular.woff2',
+  'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_Size2-Regular.woff2',
+  'https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/fonts/KaTeX_AMS-Regular.woff2',
+];
+
+/** Các tên miền CDN tĩnh được phép áp dụng Cache-First (KaTeX fonts, Firebase SDK, Google Fonts, Studio Tailwind). */
 const CACHEABLE_CDN_HOSTS = new Set([
   'cdn.jsdelivr.net',
   'www.gstatic.com',
   'fonts.googleapis.com',
   'fonts.gstatic.com',
+  'cdn.tailwindcss.com',
 ]);
 
 /** Các tên miền API động tuyệt đối KHÔNG lưu cache trong Service Worker. */
@@ -117,9 +123,19 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(STATIC_CACHE);
-      // Tải từng tài nguyên độc lập để nếu 1 CDN chậm cũng không làm hỏng toàn bộ quá trình cài đặt
+      // Tài nguyên lõi phải tải đủ 100% — nếu mạng đứt giữa chừng thì hủy install, giữ nguyên bản cache cũ
+      await Promise.all(
+        CORE_SHELL_ASSETS.map(async (url) => {
+          const req = new Request(url, { cache: 'reload' });
+          const res = await fetch(req);
+          if (!res.ok && res.type !== 'opaque') {
+            throw new Error(`[sw] Không precache được tệp lõi (${res.status}): ${url}`);
+          }
+          await cache.put(url, res);
+        })
+      );
       await Promise.allSettled(
-        PRECACHE_ASSETS.map(async (url) => {
+        OPTIONAL_PRECACHE_ASSETS.map(async (url) => {
           try {
             const req = new Request(url, { cache: 'reload' });
             const res = await fetch(req);
@@ -127,13 +143,21 @@ self.addEventListener('install', (event) => {
               await cache.put(url, res);
             }
           } catch (err) {
-            console.warn('[sw] Không precache được:', url, err);
+            console.warn('[sw] Không precache được tệp phụ:', url, err);
           }
         })
       );
-      await self.skipWaiting();
+      if (!self.registration.active) {
+        await self.skipWaiting();
+      }
     })()
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 /* --------------------------------------------------------------------------
@@ -238,7 +262,9 @@ async function networkFirstData(request) {
  * @returns {Promise<Response>}
  */
 async function cacheFirst(request) {
-  const cached = await caches.match(request, { ignoreSearch: false });
+  const url = new URL(request.url);
+  const isSameOrigin = url.origin === self.location.origin;
+  const cached = await caches.match(request, { ignoreSearch: isSameOrigin });
   if (cached) return cached;
 
   try {
@@ -249,7 +275,6 @@ async function cacheFirst(request) {
     }
     return response;
   } catch (err) {
-    // Fallback cuối cùng nếu có bản cache trùng đường dẫn không tính query
     const fallback = await caches.match(request, { ignoreSearch: true });
     if (fallback) return fallback;
     throw err;
@@ -269,20 +294,25 @@ async function handleNavigationRequest(request) {
 
   const cachedPage =
     (await caches.match(request, { ignoreSearch: isSubPage })) ||
-    (isSubPage ? null : (await caches.match('./index.html')) || (await caches.match('./')));
+    (isSubPage ? await caches.match(url.pathname) : (await caches.match('./index.html')) || (await caches.match('./')));
 
   if (cachedPage) return cachedPage;
 
   try {
     const networkResponse = await fetch(request);
-    if (!isSubPage && networkResponse.ok) {
-      const cache = await caches.open(STATIC_CACHE);
-      cache.put('./index.html', networkResponse.clone());
+    if (networkResponse.ok) {
+      if (isSubPage) {
+        const cache = await caches.open(RUNTIME_CACHE);
+        cache.put(url.pathname, networkResponse.clone());
+      } else if (url.pathname === '/' || url.pathname.endsWith('/index.html')) {
+        const cache = await caches.open(STATIC_CACHE);
+        cache.put('./index.html', networkResponse.clone());
+      }
     }
     return networkResponse;
   } catch {
     return new Response(
-      '<!doctype html><html lang="vi"><meta charset="utf-8"><title>Offline</title><body style="background:#1e1f24;color:#e4e6eb;font-family:sans-serif;display:grid;place-items:center;min-height:100vh;margin:0"><div><h1>Bạn đang Offline</h1><p>Vui lòng mở ứng dụng khi có mạng lần đầu để tải bộ đệm.</p></div></body></html>',
+      '<!doctype html><html lang="vi"><meta charset="utf-8"><title>Offline</title><body style="background:#09090b;color:#e4e6eb;font-family:sans-serif;display:grid;place-items:center;min-height:100vh;margin:0"><div><h1>Bạn đang Offline</h1><p>Vui lòng mở ứng dụng khi có mạng lần đầu để tải bộ đệm.</p></div></body></html>',
       { headers: { 'Content-Type': 'text/html; charset=utf-8' } }
     );
   }

@@ -219,6 +219,8 @@ export function resetQuiz() {
 
 /** Xóa toàn bộ dữ liệu phiên khi đăng xuất (giữ danh sách môn đã tải). */
 export function resetSession() {
+  const prevUser = state.user;
+  const prevPending = state.pendingCount;
   state.user = null;
   state.settings = { ...DEFAULT_SETTINGS };
   state.selection = {
@@ -232,11 +234,14 @@ export function resetSession() {
   };
   state.quiz = createEmptyQuiz();
   state.lastResult = null;
+  state.aiModel = null;
   state.pendingCount = 0;
+  emit('user', null, prevUser);
+  emit('pendingCount', 0, prevPending);
   emit('session', null, null);
 }
 
-/* Debug trong console (chỉ đọc): window.__thkcState */
-if (typeof window !== 'undefined') {
+/* Debug trong console chỉ bật khi chạy cục bộ (tránh lộ đáp án đề thi trên Production) */
+if (typeof window !== 'undefined' && /^(localhost|127\.0\.0\.1)$/i.test(window.location?.hostname || '')) {
   Object.defineProperty(window, '__thkcState', { get: () => state, configurable: true });
 }

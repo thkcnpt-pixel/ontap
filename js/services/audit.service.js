@@ -33,7 +33,7 @@ async function fetchIpFromUrl(url, timeoutMs) {
  * @param {number} [timeoutMs=2500]
  * @returns {Promise<string>}
  */
-export async function fetchPublicIp(timeoutMs = 2500) {
+export async function fetchPublicIp(timeoutMs = 1500) {
   const proxyBase = String(getSavedAiProxyUrl() || '').replace(/\/+$/, '');
   if (proxyBase) {
     const cfIp = await fetchIpFromUrl(`${proxyBase}/ip`, timeoutMs);
@@ -53,6 +53,7 @@ export async function logLogin(user) {
 
   try {
     const ip = await fetchPublicIp();
+    const expireAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000);
     await withTimeout(
       addDoc(collection(db, COLLECTIONS.LOGIN_LOGS), {
         timestamp: serverTimestamp(),                  // giờ máy chủ (tin cậy)
@@ -61,6 +62,7 @@ export async function logLogin(user) {
         ip,
         uid: user.uid,
         email: user.email || null,
+        expireAt,
       }),
       8000,
       'Ghi audit log'

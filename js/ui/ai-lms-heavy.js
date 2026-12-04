@@ -20,7 +20,7 @@
 
 import { getState } from '../core/state.js';
 import { navigate } from '../core/router.js';
-import { escapeHtml } from '../core/dom.js';
+import { escapeHtml, isSafeResourceUrl } from '../core/dom.js';
 import {
   getSavedAiProxyUrl,
   saveAiProxyUrl,
@@ -28,9 +28,6 @@ import {
   saveGeminiKey,
 } from '../core/ai-config.js';
 import {
-  switchUserRoleMode,
-  loadUserProfile,
-  getCachedTeacherRequestStatus,
   fetchMyTeacherRequest,
   submitTeacherRequest,
   cancelMyTeacherRequest,
@@ -51,18 +48,13 @@ import {
   createClassroom,
   deleteClassroom,
   fetchTeacherClasses,
-  requestJoinClassByCode,
   reviewClassMember,
   approveAllPendingStudents,
-  fetchStudentClasses,
   createOnlineAssignment,
   buildExamDraftFromBlueprint,
   swapDraftQuestion,
   fetchTeacherAssignments,
   deleteAssignment,
-  findAssignmentByCode,
-  loadQuestionsForAssignment,
-  fetchApprovedClassAssignmentsForStudent,
   fetchSubmissionsAndAnalyzeClass,
 } from '../services/classroom.service.js';
 import { ADMIN_EMAIL } from '../core/firebase.js';
@@ -513,147 +505,7 @@ async function triggerAdaptiveRemedialQuiz(subjectId = 'toan') {
    ĐỒNG BỘ CHẾ ĐỘ HỌC SINH <-> GIÁO VIÊN TRÊN TOPBAR & TRANG CHỦ
    -------------------------------------------------------------------------- */
 
-export function syncRoleModeUI() {
-  const user = getState('user');
-  const isTeacherOrAdmin = user?.role === 'teacher' || user?.role === 'admin';
-  const isAdmin = user?.role === 'admin' || user?.email === ADMIN_EMAIL;
-
-  const teacherEmailEl = document.getElementById('teacher-user-email');
-  if (teacherEmailEl && user?.email) {
-    teacherEmailEl.textContent = user.email;
-  }
-
-  // Nút chuyển sang Không gian Giáo viên: CHỈ hiện với teacher / admin
-  const switchRoleBtn = document.getElementById('btn-switch-role');
-  if (switchRoleBtn) {
-    switchRoleBtn.hidden = !isTeacherOrAdmin;
-  }
-
-  // Nút 1 chạm Xin quyền Giáo viên: CHỈ hiện với student
-  const reqTeacherBtn = document.getElementById('btn-request-teacher');
-  const reqTeacherLabel = document.getElementById('btn-request-teacher-label');
-  if (reqTeacherBtn) {
-    reqTeacherBtn.hidden = !user || isTeacherOrAdmin;
-    if (!reqTeacherBtn.hidden && reqTeacherLabel) {
-      const cached = getCachedTeacherRequestStatus(user.uid);
-      reqTeacherLabel.textContent = cached?.status === 'pending' ? '⏳ Chờ duyệt GV' : 'Xin quyền GV';
-    }
-  }
-
-  // Tab Duyệt Giáo viên & nút xuất gói cập nhật Git: CHỈ dành cho Admin
-  const adminTabBtn = document.getElementById('tab-admin-teachers');
-  if (adminTabBtn) {
-    adminTabBtn.hidden = !isAdmin;
-  }
-
-  const exportOverlayBtn = document.getElementById('btn-export-overlay-json');
-  if (exportOverlayBtn) {
-    exportOverlayBtn.hidden = !isAdmin;
-  }
-
-  refreshHomeAiSummaryBar();
-  refreshStudentClassroomWidget();
-}
-
-/**
- * Cập nhật thanh tóm tắt Năng lực AI trên Trang chủ (Home Step 1).
- */
-export function refreshHomeAiSummaryBar() {
-  const model = getState('aiModel') || hydrateAiModel();
-  const predEl = document.getElementById('home-ai-predicted-score');
-  const confEl = document.getElementById('home-ai-confidence');
-  const countEl = document.getElementById('home-ai-total-q');
-  const gapEl = document.getElementById('home-ai-primary-gap');
-
-  if (predEl) predEl.textContent = `${model.predictedScore10 || 5.5} đ`;
-  if (confEl) confEl.textContent = `${Math.round((model.confidence || 0.25) * 100)}%`;
-  if (countEl) countEl.textContent = `${model.totalQuestionsAnswered || 0} câu`;
-
-  if (gapEl) {
-    const entries = Object.entries(model.archetypeCounts || {}).filter(([, c]) => c > 0);
-    if (entries.length === 0) {
-      gapEl.textContent = 'Hãy làm 1 bài kiểm tra để AI bắt đầu huấn luyện hồ sơ năng lực của bạn.';
-    } else {
-      entries.sort((a, b) => b[1] - a[1]);
-      const topId = entries[0][0];
-      const arch = ERROR_ARCHETYPES[topId] || ERROR_ARCHETYPES.CONCEPT_GAP;
-      gapEl.textContent = `${arch.icon} Khuôn mẫu cần lưu ý: ${arch.name} (${entries[0][1]} lần)`;
-    }
-  }
-}
-
-/**
- * Cập nhật khung Lớp học của tôi & Bài tập Giáo viên giao trên Trang chủ Học sinh.
- */
-export async function refreshStudentClassroomWidget() {
-  const user = getState('user');
-  if (!user?.uid) return;
-
-  const nameInput = /** @type {HTMLInputElement} */ (document.getElementById('input-student-fullname'));
-  if (nameInput && !nameInput.value && user.displayName) {
-    nameInput.value = user.displayName;
-  }
-
-  const classesWrap = document.getElementById('student-my-classes-list');
-  const examsWrap = document.getElementById('student-assigned-exams-list');
-  if (!classesWrap || !examsWrap) return;
-
-  const myClasses = await fetchStudentClasses();
-  if (myClasses.length === 0) {
-    classesWrap.innerHTML = '<span class="muted small">Bạn chưa tham gia lớp học nào. Nhập Mã Lớp 6 ký tự ở trên để gửi yêu cầu duyệt.</span>';
-  } else {
-    classesWrap.innerHTML = myClasses
-      .map((c) => {
-        const isApproved = c.myStatus === 'approved';
-        return `
-          <div class="lms-class-chip ${isApproved ? 'is-approved' : 'is-pending'}">
-            <div>
-              <strong>🏫 ${escapeHtml(c.name)}</strong>
-              <small class="muted"> · Mã: ${escapeHtml(c.code)} · GV: ${escapeHtml(c.teacherName || 'Giáo viên')}</small>
-            </div>
-            <span class="status-badge ${isApproved ? 'status-badge--good' : 'status-badge--mid'}">
-              ${isApproved ? '✓ Đã được GV duyệt' : '⏳ Chờ GV duyệt'}
-            </span>
-          </div>
-        `;
-      })
-      .join('');
-  }
-
-  const assignedExams = await fetchApprovedClassAssignmentsForStudent();
-  if (assignedExams.length === 0) {
-    examsWrap.innerHTML = '<p class="muted small">Chưa có đề thi nào được giao cho lớp đã duyệt của bạn (hoặc bạn có thể nhập trực tiếp Mã Đề 6 số).</p>';
-  } else {
-    examsWrap.innerHTML = '';
-    assignedExams.forEach((ex) => {
-      const row = document.createElement('div');
-      row.className = 'lms-exam-item';
-      row.innerHTML = `
-        <div class="lms-exam-item__info">
-          <strong>📋 ${escapeHtml(ex.title)}</strong>
-          <small class="muted">Mã đề: <code>${escapeHtml(ex.code)}</code> · ${ex.questionCount || 0} câu · ${ex.durationMin || 45} phút</small>
-        </div>
-        <button type="button" class="btn btn--primary btn--sm">Làm đề ngay ›</button>
-      `;
-      row.querySelector('button')?.addEventListener('click', async () => {
-        const questions = await loadQuestionsForAssignment(ex);
-        if (!questions.length) {
-          toastFn('Không tải được câu hỏi của đề này.', 'error');
-          return;
-        }
-        await startQuiz({
-          subjectId: ex.subjectId,
-          subjectName: `📋 ${ex.title}`,
-          assignmentId: ex.id,
-          analyticsTier: ex.analyticsTier || (ex.isCustomTeacherExam && ex.allowSelectiveHarvest === false ? 'basic' : 'deep'),
-          customDurationMin: ex.durationMin,
-          questions,
-        });
-      });
-      examsWrap.appendChild(row);
-    });
-  }
-}
+/* (Các hàm nhẹ trên Trang chủ đã được tách sang js/ui/ai-lms-dashboard.js) */
 
 /* --------------------------------------------------------------------------
    MÀN HÌNH 5: TRUNG TÂM CHẨN ĐOÁN NĂNG LỰC AI (BKT + IRT + RADAR SVG)
@@ -1382,7 +1234,7 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
         if (members.length === 0) {
           memberSec.innerHTML = `<p class="small muted">Chưa có học sinh nào gửi yêu cầu. Hãy gửi mã <strong>${escapeHtml(cls.code)}</strong> cho học sinh nhập trên trang chủ.</p>`;
         } else {
-          members.forEach((m) => {
+          members.filter((m) => m.status !== 'rejected').forEach((m) => {
             const row = document.createElement('div');
             row.className = 'lms-member-row';
             const isPending = m.status === 'pending';
@@ -1403,9 +1255,16 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
               approveBtn.className = 'btn btn--primary btn--sm';
               approveBtn.textContent = '✓ Duyệt vào lớp';
               approveBtn.addEventListener('click', async () => {
-                await reviewClassMember(cls.id, m.uid, 'approved');
-                toastFn(`✓ Đã duyệt học sinh "${m.name}" vào lớp ${cls.name}.`, 'success');
-                await renderTeacherLmsScreen({ scope: 'classes' });
+                approveBtn.disabled = true;
+                try {
+                  await reviewClassMember(cls.id, m.uid, 'approved');
+                  toastFn(`✓ Đã duyệt học sinh "${m.name}" vào lớp ${cls.name}.`, 'success');
+                  await renderTeacherLmsScreen({ scope: 'classes' });
+                } catch (err) {
+                  toastFn(err?.message || 'Không duyệt được học sinh.', 'error');
+                } finally {
+                  approveBtn.disabled = false;
+                }
               });
               actWrap.appendChild(approveBtn);
             }
@@ -1414,9 +1273,16 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
             rejectBtn.className = 'btn btn--ghost btn--sm';
             rejectBtn.textContent = isPending ? '✕ Từ chối' : 'Xóa';
             rejectBtn.addEventListener('click', async () => {
-              await reviewClassMember(cls.id, m.uid, 'rejected');
-              toastFn(`Đã xóa "${m.name}" khỏi lớp.`, 'info');
-              await renderTeacherLmsScreen({ scope: 'classes' });
+              rejectBtn.disabled = true;
+              try {
+                await reviewClassMember(cls.id, m.uid, 'rejected');
+                toastFn(`Đã xóa "${m.name}" khỏi lớp.`, 'info');
+                await renderTeacherLmsScreen({ scope: 'classes' });
+              } catch (err) {
+                toastFn(err?.message || 'Không xóa được học sinh.', 'error');
+              } finally {
+                rejectBtn.disabled = false;
+              }
             });
             actWrap.appendChild(rejectBtn);
             memberSec.appendChild(row);
@@ -1585,8 +1451,11 @@ async function handleSaveAndPublishCustomExam() {
   const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-save-publish-custom-exam'));
 
   if (!customIngestQuestions.length && rawEl?.value?.trim()) {
-    const { parseWordTextToQuestions } = await loadExamIngest();
-    customIngestQuestions = parseWordTextToQuestions(rawEl.value, subjEl?.value || 'toan');
+    const { parseWordTextToQuestions, reattachDocxImagesToQuestions } = await loadExamIngest();
+    customIngestQuestions = reattachDocxImagesToQuestions(
+      parseWordTextToQuestions(rawEl.value, subjEl?.value || 'toan'),
+      lastDocxImageMap
+    );
   }
   if (!customIngestQuestions.length) {
     toastFn('Vui lòng dán nội dung đề hoặc tải file JSON và bấm Bóc tách trước khi lưu.', 'warning');
@@ -1848,10 +1717,10 @@ function openStudentSubmissionDetail(sub) {
 
   bodyEl.innerHTML = `
     <div class="analytics-kpi-grid">
-      <div class="analytics-kpi-card"><small>Điểm số</small><strong>${sub.score} đ</strong></div>
-      <div class="analytics-kpi-card"><small>Đúng / Tổng</small><strong>${sub.correct}/${sub.total}</strong></div>
+      <div class="analytics-kpi-card"><small>Điểm số</small><strong>${Number(sub.score) || 0} đ</strong></div>
+      <div class="analytics-kpi-card"><small>Đúng / Tổng</small><strong>${Number(sub.correct) || 0}/${Number(sub.total) || 0}</strong></div>
       <div class="analytics-kpi-card"><small>Thời gian làm</small><strong>${durStr}</strong></div>
-      <div class="analytics-kpi-card"><small>Rời màn hình</small><strong>${sub.tabSwitches || 0} lần</strong></div>
+      <div class="analytics-kpi-card"><small>Rời màn hình</small><strong>${Number(sub.tabSwitches) || 0} lần</strong></div>
     </div>
     ${aiInsightBoxHtml}
     <div class="lms-box">
@@ -1874,23 +1743,28 @@ function rerenderAnalyticsTableOnly() {
   const list = getFilteredSortedSubmissions();
 
   if (!list.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="muted small" style="text-align:center;padding:14px">Không có học sinh nào khớp bộ lọc.</td></tr>';
+    const emptyMsg = lastAnalyzedSubmissions.length === 0
+      ? 'Chưa có học sinh nào nộp bài cho đề thi này.'
+      : 'Không có học sinh nào khớp bộ lọc.';
+    tbody.innerHTML = `<tr><td colspan="7" class="muted small" style="text-align:center;padding:14px">${emptyMsg}</td></tr>`;
     return;
   }
 
   tbody.innerHTML = '';
   list.forEach((s, idx) => {
-    const badgeCls = s.score >= 8 ? 'status-badge--good' : s.score >= 5 ? 'status-badge--mid' : 'status-badge--low';
-    const cheatWarn = s.tabSwitches > 0
-      ? `<span class="badge badge--warn">⚠️ ${s.tabSwitches} lần</span>`
+    const sc = Number(s.score) || 0;
+    const tabs = Number(s.tabSwitches) || 0;
+    const badgeCls = sc >= 8 ? 'status-badge--good' : sc >= 5 ? 'status-badge--mid' : 'status-badge--low';
+    const cheatWarn = tabs > 0
+      ? `<span class="badge badge--warn">⚠️ ${tabs} lần</span>`
       : '<span class="small muted">Ổn định</span>';
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${idx + 1}</td>
       <td><strong>${escapeHtml(s.studentName)}</strong><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
-      <td><span class="status-badge ${badgeCls}">${s.score} đ</span></td>
-      <td>${s.correct}/${s.total}</td>
-      <td>${Math.floor((s.durationSec || 0) / 60)}p ${(s.durationSec || 0) % 60}s</td>
+      <td><span class="status-badge ${badgeCls}">${sc} đ</span></td>
+      <td>${Number(s.correct) || 0}/${Number(s.total) || 0}</td>
+      <td>${Math.floor((Number(s.durationSec) || 0) / 60)}p ${(Number(s.durationSec) || 0) % 60}s</td>
       <td>${cheatWarn}</td>
       <td><button type="button" class="btn btn--ghost btn--sm btn-student-detail">👁️ Chi tiết</button></td>
     `;
@@ -1898,6 +1772,8 @@ function rerenderAnalyticsTableOnly() {
     tbody.appendChild(tr);
   });
 }
+
+let analyticsReqSeq = 0;
 
 async function renderTeacherExamAnalytics(exam) {
   const wrap = document.getElementById('teacher-ai-analytics-panel');
@@ -1908,7 +1784,9 @@ async function renderTeacherExamAnalytics(exam) {
     return;
   }
 
+  const reqId = ++analyticsReqSeq;
   const { submissions, report } = await fetchSubmissionsAndAnalyzeClass(exam.id, exam);
+  if (reqId !== analyticsReqSeq) return;
   lastAnalyzedExam = exam;
   lastAnalyzedReport = report;
   lastAnalyzedSubmissions = submissions;
@@ -2658,7 +2536,7 @@ async function renderAdminTeacherRequestsPane() {
       <div>
         <strong>${escapeHtml(req.displayName || req.email || req.uid)}</strong>
         <small class="muted"> (${escapeHtml(req.email || req.uid)})</small>
-        <span class="status-badge ${meta.cls}">${meta.label}</span>
+        <span class="status-badge ${meta.cls}">${escapeHtml(meta.label)}</span>
         ${createdText ? `<div class="small muted">Gửi lúc: ${escapeHtml(createdText)}${req.rejectReason ? ` · Lý do: ${escapeHtml(req.rejectReason)}` : ''}</div>` : ''}
       </div>
       <div class="lms-member-actions"></div>

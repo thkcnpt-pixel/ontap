@@ -328,36 +328,30 @@ export async function reviewClassMember(classId, studentUid, decision = 'approve
   if (isOnline()) {
     try {
       const ref = doc(db, COLLECTIONS.CLASSES, classId);
-      const snap = await withTimeout(getDoc(ref), TIMEOUT_MS, 'Đọc lớp học');
-      if (snap.exists()) {
-        const data = snap.data();
-        const membersMap = { ...(data.membersMap || {}) };
-        if (decision === 'approved' && membersMap[studentUid]) {
-          membersMap[studentUid].status = 'approved';
-          membersMap[studentUid].approvedAt = Date.now();
-          await withTimeout(
-            updateDoc(ref, {
-              membersMap,
-              pendingStudentIds: arrayRemove(studentUid),
-              approvedStudentIds: arrayUnion(studentUid),
-              updatedAt: serverTimestamp(),
-            }),
-            TIMEOUT_MS,
-            'Duyệt học sinh'
-          );
-        } else {
-          delete membersMap[studentUid];
-          await withTimeout(
-            updateDoc(ref, {
-              membersMap,
-              pendingStudentIds: arrayRemove(studentUid),
-              approvedStudentIds: arrayRemove(studentUid),
-              updatedAt: serverTimestamp(),
-            }),
-            TIMEOUT_MS,
-            'Xóa học sinh khỏi lớp'
-          );
-        }
+      if (decision === 'approved') {
+        await withTimeout(
+          updateDoc(ref, {
+            [`membersMap.${studentUid}.status`]: 'approved',
+            [`membersMap.${studentUid}.approvedAt`]: Date.now(),
+            pendingStudentIds: arrayRemove(studentUid),
+            approvedStudentIds: arrayUnion(studentUid),
+            updatedAt: serverTimestamp(),
+          }),
+          TIMEOUT_MS,
+          'Duyệt học sinh'
+        );
+      } else {
+        await withTimeout(
+          updateDoc(ref, {
+            [`membersMap.${studentUid}.status`]: 'rejected',
+            [`membersMap.${studentUid}.rejectedAt`]: Date.now(),
+            pendingStudentIds: arrayRemove(studentUid),
+            approvedStudentIds: arrayRemove(studentUid),
+            updatedAt: serverTimestamp(),
+          }),
+          TIMEOUT_MS,
+          'Từ chối học sinh khỏi lớp'
+        );
       }
     } catch (err) {
       console.warn('[classroom] Cập nhật trạng thái duyệt trên Firestore lỗi:', err);
@@ -459,6 +453,7 @@ export async function fetchStudentClasses() {
       ]);
       snapApproved.forEach((d) => byId.set(d.id, { ...d.data(), id: d.id }));
       snapPending.forEach((d) => byId.set(d.id, { ...d.data(), id: d.id }));
+      writeLocalCache(LOCAL_CLASSES_KEY, [...byId.values()]);
     } catch (err) {
       console.warn('[classroom] Tải lớp của học sinh lỗi:', err);
     }
@@ -914,8 +909,8 @@ export async function loadQuestionsForAssignment(exam) {
 /**
  * Lấy danh sách đề thi được giao cho các lớp mà học sinh đã được duyệt (`approved`).
  */
-export async function fetchApprovedClassAssignmentsForStudent() {
-  const myClasses = await fetchStudentClasses();
+export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses = null) {
+  const myClasses = Array.isArray(preloadedClasses) ? preloadedClasses : await fetchStudentClasses();
   const approvedClassIds = myClasses.filter((c) => c.myStatus === 'approved').map((c) => c.id);
   if (!approvedClassIds.length) return [];
 
@@ -1045,7 +1040,7 @@ export async function fetchSubmissionsAndAnalyzeClass(assignmentId, assignmentDo
   if (isOnline() && assignmentId) {
     try {
       const snap = await withTimeout(
-        getDocs(collection(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS)),
+        getDocs(query(collection(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS), limit(200))),
         TIMEOUT_MS,
         'Tải bảng điểm lớp'
       );

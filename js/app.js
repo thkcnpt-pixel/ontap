@@ -29,6 +29,7 @@ import {
   onScreen,
   navigate,
   setAccessControl,
+  setSameScreenPopHandler,
   currentScreen,
 } from './core/router.js';
 
@@ -63,6 +64,7 @@ import {
   cleanupQuizScreen,
   nextQuestion,
   prevQuestion,
+  getQuizViewMode,
   updateResultSyncBadge,
 } from './quiz/controller.js';
 
@@ -84,6 +86,11 @@ import {
 
 /** Đánh dấu người dùng vừa bấm nút Đăng nhập (để chỉ ghi Audit Log đúng thời điểm này) */
 let explicitLoginPending = false;
+/** Chống race condition khi đổi tài khoản nhanh trong `handleAuthStateChange` */
+let authEpoch = 0;
+/** Hoãn reload bản cập nhật SW nếu người dùng đang làm bài hoặc soạn đề */
+let pendingSwReload = false;
+let pendingSwRegistration = null;
 
 /* ==========================================================================
    KHỞI ĐỘNG ỨNG DỤNG
@@ -106,14 +113,30 @@ function bootstrap() {
 
   onScreen('home', {
     enter: () => {
+      if (pendingSwReload) {
+        pendingSwReload = false;
+        if (pendingSwRegistration?.waiting) {
+          pendingSwRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+        } else {
+          window.location.reload();
+        }
+        return;
+      }
       refreshHomeHistory();
       refreshHomeAiSummaryBar();
       refreshStudentClassroomWidget();
       const subjects = getState('subjects');
       if (subjects && subjects.length) renderSubjectCards(subjects);
       const step = getState('selection').wizardStep || 1;
-      goToWizardStep(step);
+      goToWizardStep(step, { pushHistory: false });
     },
+  });
+
+  setSameScreenPopHandler((histState) => {
+    if (currentScreen() !== 'home') return false;
+    const step = Number(histState?.wizardStep) || 1;
+    goToWizardStep(step, { pushHistory: false });
+    return true;
   });
 
   onScreen('quiz', {
@@ -140,8 +163,8 @@ function bootstrap() {
   initQuizController({ confirm: showConfirm, toast: showToast });
   initAiLmsDashboard({ toast: showToast, confirm: showConfirm });
   initSwipeGesture(document.getElementById('quiz-container'), {
-    onSwipeLeft: () => nextQuestion(),
-    onSwipeRight: () => prevQuestion(),
+    onSwipeLeft: () => { if (getQuizViewMode() === 'single') nextQuestion(); },
+    onSwipeRight: () => { if (getQuizViewMode() === 'single') prevQuestion(); },
   });
 
   bindAuthEvents();
@@ -168,9 +191,19 @@ function bootstrap() {
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
+  const isBusyScreen = () => {
+    const scr = currentScreen();
+    return scr === 'quiz' || scr === 'teacher' || Boolean(document.querySelector('dialog[open]'));
+  };
+
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (refreshing) return;
+    if (isBusyScreen()) {
+      pendingSwReload = true;
+      showToast('Đã có bản cập nhật mới — sẽ tự làm mới sau khi bạn hoàn thành phiên hiện tại.', 'info');
+      return;
+    }
     refreshing = true;
     window.location.reload();
   });
@@ -179,6 +212,25 @@ function registerServiceWorker() {
     navigator.serviceWorker
       .register('./service-worker.js', { updateViaCache: 'none' })
       .then((reg) => {
+        pendingSwRegistration = reg;
+        const promptOrActivate = (sw) => {
+          if (!sw) return;
+          if (isBusyScreen()) {
+            pendingSwReload = true;
+            showToast('Đã tải sẵn bản cập nhật mới — sẽ áp dụng khi bạn về Trang chủ.', 'info');
+          } else {
+            sw.postMessage({ type: 'SKIP_WAITING' });
+          }
+        };
+        if (reg.waiting) promptOrActivate(reg.waiting);
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          nw?.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              promptOrActivate(nw);
+            }
+          });
+        });
         reg.update().catch(() => {});
       })
       .catch((err) => console.warn('[pwa] Không đăng ký được Service Worker:', err));
@@ -191,10 +243,14 @@ function registerServiceWorker() {
 
 async function handleAuthStateChange(fbUser) {
   const loader = document.getElementById('app-loader');
+  const myEpoch = ++authEpoch;
 
   if (!fbUser) {
     explicitLoginPending = false;
+    clearSessionCachesOnLogout();
     resetSession();
+    const joinNameInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-student-fullname'));
+    if (joinNameInput) joinNameInput.value = '';
     await navigate('login', { replace: true, force: true });
     hideLoader(loader);
     return;
@@ -212,31 +268,45 @@ async function handleAuthStateChange(fbUser) {
   const teacherEmailEl = document.getElementById('teacher-user-email');
   if (teacherEmailEl) teacherEmailEl.textContent = user.email || 'Giáo viên';
 
-  // Nếu vừa đăng nhập qua form -> đẩy Audit Log (IP + User-Agent + Timestamp)
-  if (explicitLoginPending) {
+  // Nếu vừa đăng nhập qua form hoặc Google Redirect -> đẩy Audit Log
+  const isRedirectLogin = (() => {
+    try {
+      const flag = sessionStorage.getItem('thkc_redirect_login') === '1';
+      if (flag) sessionStorage.removeItem('thkc_redirect_login');
+      return flag;
+    } catch { return false; }
+  })();
+  if (explicitLoginPending || isRedirectLogin) {
     explicitLoginPending = false;
     logLogin(user);
   }
-  touchLastLogin(user);
 
-  // Tải hồ sơ user (1 Read duy nhất lấy cả Settings + Role + ProgressSummary + AI Model)
+  // Throttle touchLastLogin tối đa 1 lần / 12 giờ cho mỗi UID để tiết kiệm Firestore Writes
+  const touchKey = `thkc_last_touch_${user.uid}`;
+  let shouldTouch = true;
+  try {
+    const lastTs = Number(localStorage.getItem(touchKey) || 0);
+    if (lastTs && Date.now() - lastTs < 12 * 60 * 60 * 1000) shouldTouch = false;
+    if (shouldTouch) localStorage.setItem(touchKey, String(Date.now()));
+  } catch { /* ignore */ }
+  if (shouldTouch) touchLastLogin(user);
+
+  // Tải song song Profile + Subjects với timeout 3.5s để không treo màn chờ trên mạng yếu
   refreshPendingCount();
-  const profileData = await loadUserProfile(user);
+  const withTimeout = (p, ms, fb) => Promise.race([p, new Promise((r) => setTimeout(() => r(fb), ms))]);
+  const [profileData, loadedSubjects] = await Promise.all([
+    withTimeout(loadUserProfile(user), 3500, null),
+    getState('subjects').length ? Promise.resolve(getState('subjects')) : loadSubjects().catch(() => []),
+  ]);
+  if (myEpoch !== authEpoch) return;
+
   hydrateAiModel(profileData?.aiModel || null);
   syncUserIdentityUI();
   syncRoleModeUI();
   syncStep3InlineSettingsUI();
 
-  // Đảm bảo danh sách môn đã được dựng trên Trang chủ
-  if (!getState('subjects').length) {
-    try {
-      const subjects = await loadSubjects();
-      renderSubjectCards(subjects);
-    } catch (err) {
-      console.warn('[app] Thử tải lại subjects lỗi:', err);
-    }
-  } else {
-    renderSubjectCards(getState('subjects'));
+  if (Array.isArray(loadedSubjects) && loadedSubjects.length) {
+    renderSubjectCards(loadedSubjects);
   }
 
   // Điều hướng thẳng vào không gian tương ứng theo vai trò (Học sinh hoặc Giáo viên)
@@ -245,11 +315,16 @@ async function handleAuthStateChange(fbUser) {
   if (!currentScreen() || currentScreen() === 'login') {
     await navigate(initialScreen, { replace: true, force: true });
   }
+  if (myEpoch !== authEpoch) return;
   hideLoader(loader);
 
   // Chạy ngầm: đồng bộ trạng thái bài đã làm từ progressSummary, đồng bộ 1-read Overlay Manifest, đẩy hàng đợi offline & dọn lịch sử > 365 ngày
-  syncBankOverlayManifest(false).then(() => loadSubjects().then((s) => renderSubjectCards(s))).catch(() => {});
+  syncBankOverlayManifest(false).then(() => {
+    if (myEpoch !== authEpoch) return;
+    loadSubjects().then((s) => { if (myEpoch === authEpoch) renderSubjectCards(s); });
+  }).catch(() => {});
   syncUserProgress(profileData?.progressSummary || null).then(() => {
+    if (myEpoch !== authEpoch) return;
     const subjects = getState('subjects');
     if (subjects && subjects.length) renderSubjectCards(subjects);
     if (currentScreen() === 'home') {
@@ -260,7 +335,7 @@ async function handleAuthStateChange(fbUser) {
     }
   });
   flushQueue().then(({ synced }) => {
-    if (synced > 0) refreshHomeHistory();
+    if (myEpoch === authEpoch && synced > 0) refreshHomeHistory();
   });
   scheduleAutoClean();
 }
@@ -624,13 +699,22 @@ function handleSubjectPick(subj) {
  * Chuyển đổi giữa các màn hình con trong Wizard Trang chủ (`1`, `2`, `3`).
  * @param {1|2|3} step
  */
-export function goToWizardStep(step) {
+export function goToWizardStep(step, { pushHistory = true } = {}) {
   const selection = getState('selection');
   const subject = getSubjectById(selection.subjectId);
 
   // Nếu chưa chọn môn mà đòi vào bước sau -> đưa về bước 1
   const targetStep = Number(!subject && step !== 1 ? 1 : step) || 1;
   patchState('selection', { wizardStep: targetStep });
+
+  if (pushHistory && currentScreen() === 'home') {
+    try {
+      const curStep = Number(history.state?.wizardStep) || 1;
+      if (history.state?.screen === 'home' && curStep !== targetStep) {
+        history.pushState({ screen: 'home', wizardStep: targetStep }, '');
+      }
+    } catch { /* ignore */ }
+  }
 
   [1, 2, 3].forEach((key) => {
     const el = document.getElementById(`wizard-step-${key}`);
@@ -662,6 +746,7 @@ async function populateStep2Topics(subject) {
   if (badgeEl) badgeEl.textContent = `${subject.icon} ${subject.name}`;
 
   const topics = await loadTopics(subject.id);
+  if (getState('selection').subjectId !== subject.id) return;
   renderTopicAccordion(subject, topics);
 }
 
@@ -843,6 +928,7 @@ async function updateStep3BreakdownAndPreview() {
   }
 
   const breakdown = await getQuestionBreakdown(subjectId, { topicId, levelId });
+  if (getState('selection').subjectId !== subjectId) return;
   const srcLabel = [topicName || 'Toàn môn', levelName].filter(Boolean).join(' · ');
 
   if (!breakdown) {
@@ -1012,6 +1098,11 @@ export function showConfirm({ title = 'Xác nhận', message = '', okText = 'Đ�
     return Promise.resolve(window.confirm(message));
   }
 
+  if (dialog.open) {
+    dialog.returnValue = 'cancel';
+    dialog.close();
+  }
+
   if (titleEl) titleEl.textContent = title;
   if (msgEl) msgEl.textContent = message;
   if (okBtn) okBtn.textContent = okText;
@@ -1077,7 +1168,15 @@ function initStudentPrintFlow() {
 
   const closeDialog = () => {
     if (dialog && dialog.open) dialog.close();
+    if (!document.querySelector('dialog[open]')) {
+      document.body.classList.remove('is-locked');
+    }
   };
+  dialog?.addEventListener('close', () => {
+    if (!document.querySelector('dialog[open]')) {
+      document.body.classList.remove('is-locked');
+    }
+  });
 
   const openDialogWithPayload = ({ questions, subjectName, duration, defaultScope }) => {
     if (!dialog || !questions || !questions.length) {
@@ -1103,6 +1202,7 @@ function initStudentPrintFlow() {
     );
     if (targetRadio) targetRadio.checked = true;
 
+    document.body.classList.add('is-locked');
     dialog.showModal();
   };
 
@@ -1137,13 +1237,16 @@ function initStudentPrintFlow() {
   });
 
   btnResult?.addEventListener('click', () => {
+    const last = getState('lastResult');
     const quiz = getState('quiz');
-    const questions = Array.isArray(quiz?.questions) ? quiz.questions : [];
+    const questions = Array.isArray(last?.questions) && last.questions.length
+      ? last.questions
+      : (Array.isArray(quiz?.questions) ? quiz.questions : []);
     if (!questions.length) {
       showToast('Không tìm thấy dữ liệu đề vừa làm để in.', 'warning');
       return;
     }
-    const subjectName = quiz?.subjectName || 'Đề ôn luyện';
+    const subjectName = last?.subjectName || quiz?.subjectName || 'Đề ôn luyện';
     const duration = getState('settings')?.timeLimit || 45;
     openDialogWithPayload({
       questions,

@@ -393,6 +393,11 @@ export async function submitTeacherRequest() {
     throw new Error('Cần kết nối Internet để gửi yêu cầu xin quyền Giáo viên.');
   }
 
+  const existingReq = await fetchMyTeacherRequest();
+  if (existingReq?.status === 'pending') {
+    throw new Error('Đơn xin quyền Giáo viên của bạn đang chờ Admin phê duyệt.');
+  }
+
   const reqPayload = {
     uid: user.uid,
     email: user.email || null,
@@ -549,11 +554,12 @@ export async function revokeTeacherRole(targetUid) {
     },
     { merge: true }
   );
-  batch.update(teacherReqDoc(cleanUid), {
+  batch.set(teacherReqDoc(cleanUid), {
+    uid: cleanUid,
     status: 'revoked',
     reviewedBy: admin.email || ADMIN_EMAIL,
     reviewedAt: Date.now(),
     updatedAt: serverTimestamp(),
-  });
+  }, { merge: true });
   await withTimeout(batch.commit(), WRITE_TIMEOUT_MS, 'Thu hồi quyền Giáo viên');
 }

@@ -170,14 +170,16 @@ service cloud.firestore {
     }
 
     function isValidLoginLog(data) {
-      return hasOnlyAllowedFields(['timestamp', 'clientTime', 'userAgent', 'ip', 'uid', 'email'])
+      return hasOnlyAllowedFields(['timestamp', 'clientTime', 'userAgent', 'ip', 'uid', 'email', 'expireAt'])
         && hasRequiredFields(['timestamp', 'userAgent', 'ip', 'uid'])
         && data.uid == request.auth.uid
+        && (!('email' in data) || data.email == request.auth.token.email)
         && data.timestamp is timestamp
         && data.userAgent is string && data.userAgent.size() <= 500
         && data.ip is string && data.ip.size() <= 100
         && isValidOptionalString(data, 'clientTime', 60)
-        && isValidNullableString(data, 'email', 200);
+        && isValidNullableString(data, 'email', 200)
+        && (!('expireAt' in data) || data.expireAt is timestamp);
     }
 
     function isValidClass(data) {
@@ -251,12 +253,24 @@ service cloud.firestore {
             && isOnlySelfAppended(oldApproved, request.resource.data.approvedStudentIds, uid)
           )
           ||
-          // Trường hợp 2: Lớp CÓ yêu cầu duyệt -> bắt buộc status == 'pending', chỉ được cập nhật pendingStudentIds
+          // Trường hợp 2: Lớp CÓ yêu cầu duyệt -> bắt buộc status == 'pending', hoặc thành viên đã 'approved' cập nhật thông tin cá nhân
           (
             resource.data.requireApproval != false
-            && changedKeys.hasOnly(['membersMap', 'pendingStudentIds', 'updatedAt'])
-            && newMembers[uid].status == 'pending'
-            && isOnlySelfAppended(oldPending, request.resource.data.pendingStudentIds, uid)
+            && (
+              (
+                changedKeys.hasOnly(['membersMap', 'pendingStudentIds', 'updatedAt'])
+                && newMembers[uid].status == 'pending'
+                && isOnlySelfAppended(oldPending, request.resource.data.pendingStudentIds, uid)
+              )
+              ||
+              (
+                uid in oldMembers
+                && oldMembers[uid] is map
+                && oldMembers[uid].get('status', '') == 'approved'
+                && changedKeys.hasOnly(['membersMap', 'updatedAt'])
+                && newMembers[uid].status == 'approved'
+              )
+            )
           )
         );
     }
@@ -322,6 +336,36 @@ service cloud.firestore {
         && (!('predictedScore10' in data) || (data.predictedScore10 is number && data.predictedScore10 >= 0 && data.predictedScore10 <= 10))
         && (!('approvalStatus' in data) || data.approvalStatus in ['approved', 'rejected', 'flagged', 'pending'])
         && (!('submittedAt' in data) || data.submittedAt is number || data.submittedAt is timestamp);
+    }
+
+    function canStudentCreateSubmission(examId, studentUid) {
+      let examRef = /databases/$(database)/documents/assignments/$(examId);
+      return request.auth.uid == studentUid
+        && request.resource.data.studentUid == request.auth.uid
+        && ('approvalStatus' in request.resource.data && request.resource.data.approvalStatus in ['pending', 'approved'])
+        && exists(examRef)
+        && get(examRef).data.status == 'open'
+        && (
+          !('classId' in get(examRef).data)
+          || get(examRef).data.classId == null
+          || !('requireApproval' in get(examRef).data)
+          || get(examRef).data.requireApproval != true
+          || (
+            exists(/databases/$(database)/documents/classes/$(get(examRef).data.classId))
+            && request.auth.uid in get(/databases/$(database)/documents/classes/$(get(examRef).data.classId)).data.get('approvedStudentIds', [])
+          )
+        );
+    }
+
+    function canStudentRetakeSubmission(examId, studentUid) {
+      let examRef = /databases/$(database)/documents/assignments/$(examId);
+      return isOwner(studentUid)
+        && resource.data.studentUid == request.auth.uid
+        && resource.data.get('approvalStatus', 'pending') != 'rejected'
+        && ('approvalStatus' in request.resource.data && request.resource.data.approvalStatus in ['pending', 'approved'])
+        && exists(examRef)
+        && get(examRef).data.status == 'open'
+        && get(examRef).data.get('allowRetake', false) == true;
     }
 
     function isValidSystemMeta(data) {
@@ -404,7 +448,7 @@ service cloud.firestore {
           'currentTopicId', 'currentLevelId', 'suggestedTopicId', 'suggestedLevelId',
           'issueType', 'note', 'questionSnapshot',
           'reporterUid', 'reporterEmail', 'status',
-          'createdAt', 'resolvedAt', 'updatedAt'
+          'createdAt', 'resolvedAt', 'resolvedBy', 'updatedAt'
         ])
         && hasRequiredFields(['questionId', 'issueType', 'reporterUid', 'status'])
         && isValidOptionalString(data, 'id', 100)
@@ -421,7 +465,8 @@ service cloud.firestore {
         && isValidOptionalString(data, 'reporterEmail', 200)
         && data.status in ['open', 'resolved', 'dismissed']
         && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp)
-        && (!('resolvedAt' in data) || data.resolvedAt is number || data.resolvedAt is timestamp);
+        && (!('resolvedAt' in data) || data.resolvedAt is number || data.resolvedAt is timestamp)
+        && isValidNullableString(data, 'resolvedBy', 200);
     }
 
     function isValidTeacherRequest(data, userId) {
@@ -483,7 +528,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin();
 
       match /history/{historyId} {
         allow read, delete: if isOwner(userId) || isAdmin();
@@ -561,27 +606,35 @@ service cloud.firestore {
       allow delete: if isSignedIn() && (resource.data.teacherId == request.auth.uid || isAdmin());
 
       match /submissions/{studentUid} {
-        allow read: if isSignedIn() && (
-          request.auth.uid == studentUid ||
-          get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
-          isAdmin()
+        allow read: if isAdmin() || (
+          isSignedIn() && (
+            request.auth.uid == studentUid ||
+            (exists(/databases/$(database)/documents/assignments/$(examId)) &&
+             get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid)
+          )
         );
 
         allow create: if isSignedIn()
           && isValidSubmission(request.resource.data, studentUid)
           && (
-            (request.auth.uid == studentUid && request.resource.data.studentUid == request.auth.uid) ||
-            get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
             isAdmin()
+            || (
+              exists(/databases/$(database)/documents/assignments/$(examId))
+              && get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid
+            )
+            || canStudentCreateSubmission(examId, studentUid)
           );
 
         allow update: if isSignedIn()
           && isValidSubmission(request.resource.data, studentUid)
           && request.resource.data.studentUid == resource.data.studentUid
           && (
-            (request.auth.uid == studentUid && resource.data.studentUid == request.auth.uid) ||
-            get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid ||
             isAdmin()
+            || (
+              exists(/databases/$(database)/documents/assignments/$(examId))
+              && get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid
+            )
+            || canStudentRetakeSubmission(examId, studentUid)
           );
 
         allow delete: if isAdmin();
@@ -596,13 +649,13 @@ service cloud.firestore {
     // ------------------------------------------------------------------------
     match /system_meta/{docId} {
       allow read: if isSignedIn();
-      allow create, update: if (isAdmin() || isTeacher()) && isValidSystemMeta(request.resource.data);
+      allow create, update: if isAdmin() && isValidSystemMeta(request.resource.data);
       allow delete: if isAdmin();
     }
 
     match /question_packs_overlay/{packId} {
       allow read: if isSignedIn();
-      allow create, update: if (isAdmin() || isTeacher()) && isValidPackOverlay(request.resource.data, packId);
+      allow create, update: if isAdmin() && isValidPackOverlay(request.resource.data, packId);
       allow delete: if isAdmin();
     }
 
@@ -611,7 +664,8 @@ service cloud.firestore {
     //    - `teacherId` bất biến khi cập nhật (trừ Admin).
     // ------------------------------------------------------------------------
     match /teacher_exams/{examId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn();
+      allow list: if isTeacher() || isAdmin();
 
       allow create: if isTeacher()
         && request.resource.data.teacherId == request.auth.uid
@@ -675,8 +729,15 @@ service cloud.firestore {
         && (
           isAdmin()
           || (
+            isTeacher()
+            && request.resource.data.reporterUid == resource.data.reporterUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolvedAt', 'resolvedBy', 'updatedAt'])
+          )
+          || (
             resource.data.reporterUid == request.auth.uid
             && request.resource.data.reporterUid == resource.data.reporterUid
+            && request.resource.data.status != 'resolved'
+            && (!('resolvedBy' in request.resource.data) || request.resource.data.resolvedBy == resource.data.get('resolvedBy', null))
           )
         );
 
@@ -713,7 +774,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isOwner(userId) || isAdmin();
+      allow delete: if isAdmin() || (isOwner(userId) && resource.data.status == 'pending');
     }
 
     // Mặc định từ chối mọi đường dẫn khác

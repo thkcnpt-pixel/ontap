@@ -26,7 +26,11 @@ import os
 import re
 import shutil
 import statistics
+import sys
 from collections import OrderedDict, defaultdict
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 
 LEVELS = [
     ("NB", "Nhận biết", 0.22),
@@ -79,6 +83,21 @@ TOPICS = OrderedDict([
         ("NGUPHAP", "Ngữ pháp", "🧱", "Thì, so sánh kép, cấu trúc câu"),
         ("TUVUNG", "Từ vựng", "📖", "Chọn từ phù hợp ngữ cảnh"),
         ("DOCDIEN", "Đọc điền từ", "📰", "Điền từ vào đoạn văn"),
+    ]),
+    ("hoahoc", [
+        ("ESTE", "Ester – Lipid & Xà phòng", "🫧", "Cấu tạo, danh pháp, phản ứng xà phòng hóa, chất béo"),
+        ("CACBO", "Carbohydrate", "🍬", "Glucose, fructose, saccharose, tinh bột, cellulose"),
+        ("AMINE", "Amine – Amino acid – Peptide & Protein", "⚗️", "Tính base của amine, tính lưỡng tính amino acid, phản ứng màu biuret"),
+        ("POLIME", "Polymer & Vật liệu polymer", "🧵", "Phản ứng trùng hợp, trùng ngưng, chất dẻo, tơ, cao su"),
+        ("DIENHOA", "Pin điện & Điện phân", "🔋", "Thế điện cực chuẩn, suất điện động pin, định luật Faraday"),
+        ("KIMLOAI", "Đại cương kim loại & Nguyên tố chuyển tiếp", "⚙️", "Tính chất kim loại, ăn mòn điện hóa, điều chế, phức chất"),
+    ]),
+    ("sinhhoc", [
+        ("DTPT", "Di truyền phân tử", "🔬", "ADN, nhân đôi, phiên mã, dịch mã, điều hòa biểu hiện gen & đột biến gen"),
+        ("DTNST", "Di truyền NST & Quy luật di truyền", "🌱", "Đột biến NST, quy luật Mendel, tương tác gen, liên kết & hoán vị gen"),
+        ("DTQT", "Di truyền học quần thể & Người", "👨‍👩‍👧‍👦", "Định luật Hardy–Weinberg, phả hệ, bệnh di truyền ở người"),
+        ("TIENHOA", "Tiến hóa & Phát sinh loài", "🦕", "Bằng chứng tiến hóa, học thuyết Darwin, thuyết tiến hóa tổng hợp hiện đại"),
+        ("SINHTHAI", "Sinh thái học & Môi trường", "🌍", "Quần thể, quần xã, hệ sinh thái, chuỗi thức ăn & sinh quyển"),
     ]),
 ])
 
@@ -279,11 +298,17 @@ def collect(src):
     return items
 
 
+ALLOWED_QUESTION_KEYS = {
+    "part", "type", "question", "options", "statements", "answer",
+    "explanation", "image", "geogebra", "tolerance", "shuffle", "points", "skill",
+}
+
+
 def clean_question(q, new_id, skill):
     out = OrderedDict()
     out["id"] = new_id
     for k, v in q.items():
-        if k == "id":
+        if k == "id" or k not in ALLOWED_QUESTION_KEYS:
             continue
         if k == "image" and not v:
             continue
@@ -410,17 +435,35 @@ def main():
         assign_levels(lst)
 
     bank_dir = os.path.join(args.out, "bank")
-    if os.path.isdir(bank_dir):
-        shutil.rmtree(bank_dir)
+    bank_tmp_dir = os.path.join(args.out, "bank.tmp")
+    if os.path.isdir(bank_tmp_dir):
+        shutil.rmtree(bank_tmp_dir)
+
+    existing_legacy = {}
+    legacy_path = os.path.join(args.out, "legacy-key-map.json")
+    if os.path.isfile(legacy_path):
+        with open(legacy_path, "r", encoding="utf-8") as f:
+            existing_legacy = json.load(f)
 
     packs = defaultdict(list)
     legacy = OrderedDict()
     counters = defaultdict(int)
+    for old_id in existing_legacy.values():
+        m = re.match(r"^([A-Z]+)-.+-(\d+)$", str(old_id))
+        if m:
+            for subj_key, meta in SUBJECTS.items():
+                if meta["code"] == m.group(1):
+                    counters[subj_key] = max(counters[subj_key], int(m.group(2)))
+
     for it in items:
         subj = it["subject"]
-        counters[subj] += 1
-        code = SUBJECTS[subj]["code"]
-        new_id = f"{code}-{it['topic']}-{it['level']}-{counters[subj]:06d}"
+        reused_id = existing_legacy.get(it["oldKey"])
+        if reused_id:
+            new_id = reused_id
+        else:
+            counters[subj] += 1
+            code = SUBJECTS[subj]["code"]
+            new_id = f"{code}-{it['topic']}-{it['level']}-{counters[subj]:06d}"
         legacy[it["oldKey"]] = new_id
         packs[(subj, it["topic"], it["level"])].append(clean_question(it["q"], new_id, it["skill"]))
 
@@ -434,17 +477,23 @@ def main():
                 pack_id = f"{SUBJECTS[subj]['code']}-{tid}-{lv}"
                 payload = {"packId": pack_id, "subject": subj, "topic": tid, "level": lv, "questions": qs}
                 raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-                path = os.path.join(bank_dir, subj, f"{tid}-{lv}.json")
+                path = os.path.join(bank_tmp_dir, subj, f"{tid}-{lv}.json")
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 with open(path, "w", encoding="utf-8") as f:
                     f.write(raw)
                 by_part = [0, 0, 0]
                 for q in qs:
-                    by_part[int(q.get("part") or 1) - 1] += 1
+                    p_idx = max(0, min(2, int(q.get("part") or 1) - 1))
+                    by_part[p_idx] += 1
                 manifest_packs[pack_id] = {
                     "n": len(qs), "p": by_part,
                     "v": hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8],
                 }
+
+    if os.path.isdir(bank_dir):
+        shutil.rmtree(bank_dir)
+    if os.path.isdir(bank_tmp_dir):
+        os.replace(bank_tmp_dir, bank_dir)
 
     taxonomy = {
         "version": 1,

@@ -228,13 +228,28 @@ export function hydrateAiModel(remoteModel = null) {
     chosen = { ...chosen, ...localModel };
   }
 
-  // Đảm bảo các nhánh con luôn tồn tại
-  chosen.cognitiveLevels = { ...createDefaultAiModel().cognitiveLevels, ...(chosen.cognitiveLevels || {}) };
-  chosen.statementBreakdown = { ...createDefaultAiModel().statementBreakdown, ...(chosen.statementBreakdown || {}) };
-  chosen.archetypeCounts = { ...createDefaultAiModel().archetypeCounts, ...(chosen.archetypeCounts || {}) };
+  // Đảm bảo các nhánh con luôn tồn tại và không chứa NaN
+  const defModel = createDefaultAiModel();
+  const nextCog = {};
+  for (const lv of ['NB', 'TH', 'VD', 'VDC']) {
+    const rawLv = chosen.cognitiveLevels?.[lv] || {};
+    const defLv = defModel.cognitiveLevels[lv];
+    const m = Number(rawLv.mastery);
+    nextCog[lv] = {
+      mastery: Number.isFinite(m) ? Math.min(0.99, Math.max(0.03, m)) : defLv.mastery,
+      attempts: Number.isFinite(Number(rawLv.attempts)) ? Number(rawLv.attempts) : 0,
+      correct: Number.isFinite(Number(rawLv.correct)) ? Number(rawLv.correct) : 0,
+    };
+  }
+  chosen.cognitiveLevels = nextCog;
+  chosen.statementBreakdown = { ...defModel.statementBreakdown, ...(chosen.statementBreakdown || {}) };
+  chosen.archetypeCounts = { ...defModel.archetypeCounts, ...(chosen.archetypeCounts || {}) };
   chosen.skills = chosen.skills || {};
   chosen.wrongQuestionBank = chosen.wrongQuestionBank || {};
   chosen.scoreHistory = Array.isArray(chosen.scoreHistory) ? chosen.scoreHistory.slice(-30) : [];
+  if (!Number.isFinite(Number(chosen.predictedScore10))) chosen.predictedScore10 = defModel.predictedScore10;
+  if (!Number.isFinite(Number(chosen.theta))) chosen.theta = defModel.theta;
+  if (!Number.isFinite(Number(chosen.confidence))) chosen.confidence = defModel.confidence;
 
   setState('aiModel', chosen);
   if (uid) saveAiModelLocal(uid, chosen);
@@ -484,11 +499,19 @@ export async function updateAiModelAfterQuiz(fullResult) {
     prevSkill.lastAt = now;
     model.skills[skillKey] = prevSkill;
 
-    // 3) Nhận diện Khuôn Mẫu Lỗi Sai cho câu làm sai
+    // 3) Nhận diện Khuôn Mẫu Lỗi Sai cho câu làm sai (tránh đếm đúp APPLICATION_DROP ở câu Đúng/Sai)
     if (!isCorrect) {
       let primaryArchetype = 'CONCEPT_GAP';
 
-      if (answered && qTimeSec < 11 && level !== 'NB') {
+      if (q.type === 'truefalse') {
+        if (q.geogebra || /Oxyz|hình chóp|lăng trụ|không gian|mặt cầu/.test(`${q.question}`.toLowerCase())) {
+          primaryArchetype = 'SPATIAL_3D_GAP';
+        } else if (answered && qTimeSec < 15) {
+          primaryArchetype = 'RUSH_GUESSING';
+        } else {
+          primaryArchetype = null;
+        }
+      } else if (answered && qTimeSec < 11 && level !== 'NB') {
         primaryArchetype = 'RUSH_GUESSING';
       } else if (q.geogebra || ['chuong_2', 'chuong_5', 'chuong_6'].includes(axisId)) {
         if (q.geogebra || /thể tích|khối tròn xoay|oxyz|mặt phẳng|mặt cầu|hình chóp|lăng trụ|khoảng cách/.test(`${q.question}`.toLowerCase())) {
@@ -500,11 +523,13 @@ export async function updateAiModelAfterQuiz(fullResult) {
         primaryArchetype = 'APPLICATION_DROP';
       }
 
-      model.archetypeCounts[primaryArchetype] = (model.archetypeCounts[primaryArchetype] || 0) + 1;
-      detectedArchetypesInSession.set(
-        primaryArchetype,
-        (detectedArchetypesInSession.get(primaryArchetype) || 0) + 1
-      );
+      if (primaryArchetype) {
+        model.archetypeCounts[primaryArchetype] = (model.archetypeCounts[primaryArchetype] || 0) + 1;
+        detectedArchetypesInSession.set(
+          primaryArchetype,
+          (detectedArchetypesInSession.get(primaryArchetype) || 0) + 1
+        );
+      }
 
       // Đưa câu sai vào Ngân hàng câu hỏi cần khắc phục (Spaced Repetition Queue)
       const prevWrong = model.wrongQuestionBank[q.key];
@@ -515,7 +540,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
         levelId: q.levelId || fullResult.levelId || null,
         axisId,
         level,
-        archetype: primaryArchetype,
+        archetype: primaryArchetype || 'APPLICATION_DROP',
         has3D: Boolean(q.geogebra),
         count: (prevWrong?.count || 0) + 1,
         lastWrongAt: now,

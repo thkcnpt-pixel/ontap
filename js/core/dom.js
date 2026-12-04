@@ -89,3 +89,30 @@ export function scheduleMathRender(el, { immediate = false } = {}) {
   }
   obs.observe(el);
 }
+
+/** Ngắt và giải phóng IntersectionObserver dùng chung khi rời màn hình làm bài. */
+export function resetMathObserver() {
+  if (sharedMathObserver) {
+    sharedMathObserver.disconnect();
+    sharedMathObserver = null;
+  }
+}
+
+/**
+ * Kiểm tra URL tài nguyên an toàn (chặn javascript:, vbscript:, data:text/html, data:image/svg+xml).
+ * @param {string} url
+ * @param {{allowDataImage?: boolean}} [opts]
+ * @returns {boolean}
+ */
+export function isSafeResourceUrl(url, { allowDataImage = true } = {}) {
+  const clean = String(url || '').trim();
+  if (!clean) return false;
+  if (/^(javascript|vbscript|file):/i.test(clean)) return false;
+  if (/^data:/i.test(clean)) {
+    if (!allowDataImage) return false;
+    return /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(clean);
+  }
+  if (/^https?:\/\//i.test(clean)) return true;
+  if (/^(\.\/|\.\.\/|[a-zA-Z0-9_\-/])/.test(clean) && !clean.includes('..//')) return true;
+  return false;
+}

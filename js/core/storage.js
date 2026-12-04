@@ -25,14 +25,37 @@ export function readJson(key, fallback = null) {
 }
 
 /**
- * Ghi JSON an toàn vào localStorage (tự bỏ qua khi hết quota hoặc chế độ riêng tư).
+ * Ghi JSON an toàn vào localStorage.
+ * Khi gặp `QuotaExceededError`, tự dọn cache không thiết yếu rồi thử lại 1 lần.
  * @param {string} key
  * @param {any} value
+ * @returns {boolean}
  */
 export function writeJson(key, value) {
+  const serialized = JSON.stringify(value);
   try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch { /* ignore quota / private mode */ }
+    localStorage.setItem(key, serialized);
+    return true;
+  } catch (err) {
+    if (err?.name === 'QuotaExceededError' || err?.code === 22 || err?.code === 1014) {
+      try {
+        const evictPrefixes = ['thkc_explain_cache_', 'thkc_lms_submissions_cache', 'thkc_lms_assignments_cache', 'thkc_lms_classes_cache'];
+        const toDelete = [];
+        for (let i = 0; i < localStorage.length; i += 1) {
+          const k = localStorage.key(i);
+          if (k && k !== key && evictPrefixes.some((p) => k.startsWith(p))) {
+            toDelete.push(k);
+          }
+        }
+        toDelete.forEach((k) => localStorage.removeItem(k));
+        localStorage.setItem(key, serialized);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
 }
 
 /**
@@ -73,6 +96,9 @@ const SESSION_CACHE_PREFIXES = Object.freeze([
   'thkc_attempt_ai_report_',
   'thkc_ai_model_',
   'thkc_mlp_weights_',
+  'thkc_gemini_api_key',
+  'thkc_settings_',
+  'thkc_progress_',
 ]);
 
 /**

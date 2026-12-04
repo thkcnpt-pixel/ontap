@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://thkc-gemini-proxy.thkc-ontap.workers.dev https://api.ipify.org https://cdn.jsdelivr.net; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.geogebra.org; object-src 'none'; base-uri 'self';"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://thkc-gemini-proxy.thkc-ontap.workers.dev https://*.workers.dev https://api.ipify.org https://cdn.jsdelivr.net; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.geogebra.org; object-src 'none'; base-uri 'self';"
   />
 
   <!-- ===================== SEO & BRANDING ===================== -->
@@ -1293,7 +1293,7 @@
       </figure>
 
       <!-- MCQ & Đúng/Sai: các nút đáp án -->
-      <div class="question-card__options" role="radiogroup"></div>
+      <div class="question-card__options"></div>
 
       <!-- Trả lời ngắn / điền khuyết -->
       <form class="question-card__short" hidden autocomplete="off">
@@ -1313,7 +1313,7 @@
           <div class="accordion__inner">
             <div class="accordion__text math-content"></div>
             <div class="question-card__geogebra" hidden>
-              <a class="btn btn--ghost btn--sm geogebra-link" href="#" target="_blank" rel="opener">
+              <a class="btn btn--ghost btn--sm geogebra-link" href="#" target="_blank" rel="noopener">
                 <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg> Xem &amp; tương tác trên GeoGebra
               </a>
               <a class="btn btn--ghost btn--sm geogebra-download" href="#" download>
@@ -1345,10 +1345,12 @@
 
   <!-- Hộp thoại In đề dành cho Học sinh (PDF A4) -->
   <dialog id="modal-student-print" class="modal" aria-labelledby="h-student-print">
-    <div class="modal__box">
-      <div class="modal__head">
+    <div class="modal__content">
+      <div class="modal__header">
         <h2 id="h-student-print" class="modal__title">In Đề Ôn Luyện (PDF A4)</h2>
-        <button type="button" id="btn-close-student-print" class="icon-btn icon-btn--sm" aria-label="Đóng">✕</button>
+        <button type="button" id="btn-close-student-print" class="icon-btn" aria-label="Đóng">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <div class="modal__body" style="display: grid; gap: 12px;">
         <div style="padding: 10px 12px; border-radius: 10px; border: 1px dashed var(--c-border-strong); background: var(--c-surface); font-size: 0.85rem;">
@@ -1374,7 +1376,7 @@
           Bạn đang dùng tài khoản Giáo viên. Để chọn 4 mẫu chuẩn Bộ GD&amp;ĐT / đổi tên trường / trộn nhiều mã đề, hãy mở <a href="teacher_studio.html" style="color: var(--c-primary); font-weight: 600;">Teacher Studio</a>.
         </p>
       </div>
-      <div class="modal__foot" style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px;">
+      <div class="modal__footer">
         <button type="button" id="btn-cancel-student-print" class="btn btn--ghost">Hủy</button>
         <button type="button" id="btn-confirm-student-print" class="btn btn--primary">In / Lưu PDF A4</button>
       </div>

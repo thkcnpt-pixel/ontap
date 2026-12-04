@@ -1,5 +1,12 @@
 name: CD — Deploy Firestore Rules
 
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-firestore
+  cancel-in-progress: false
+
 on:
   push:
     branches: [main]
@@ -33,7 +40,7 @@ jobs:
       - name: Deploy Firestore Rules
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-sa.json
-        run: npx -y firebase-tools@latest deploy --only firestore:rules --project thkc-project --non-interactive
+        run: npx -y firebase-tools@13.34.0 deploy --only firestore:rules --project thkc-project --non-interactive
 
       - name: Clean up credentials
         if: always()

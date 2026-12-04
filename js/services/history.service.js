@@ -68,35 +68,33 @@ const historyCol = (uid) => collection(db, COLLECTIONS.USERS, uid, COLLECTIONS.H
  */
 async function writeRemote(record, uid) {
   const { id, createdAt, pending, ...rest } = record;
-  await setDoc(doc(db, COLLECTIONS.USERS, uid, COLLECTIONS.HISTORY, id), {
+  const batch = writeBatch(db);
+  batch.set(doc(db, COLLECTIONS.USERS, uid, COLLECTIONS.HISTORY, id), {
     ...rest,
     createdAt: Timestamp.fromMillis(createdAt),
     syncedAt: serverTimestamp(),
   });
 
-  // Cập nhật bản đồ tiến độ tóm tắt vào document users/{uid} (tiết kiệm 99% reads khi khởi động)
+  // Gộp cập nhật tóm tắt tiến độ vào cùng 1 writeBatch (tiết kiệm 1 round-trip & atomic)
   const pKey = inferProgressKeyFromRecord(record);
   if (pKey) {
-    try {
-      await setDoc(
-        doc(db, COLLECTIONS.USERS, uid),
-        {
-          progressSummary: {
-            [pKey]: {
-              score: Number(record.score) || 0,
-              correct: Number(record.correct) || 0,
-              total: Number(record.total) || 0,
-              createdAt: Number(createdAt) || Date.now(),
-            },
+    batch.set(
+      doc(db, COLLECTIONS.USERS, uid),
+      {
+        progressSummary: {
+          [pKey]: {
+            score: Number(record.score) || 0,
+            correct: Number(record.correct) || 0,
+            total: Number(record.total) || 0,
+            createdAt: Number(createdAt) || Date.now(),
           },
-          progressUpdatedAt: serverTimestamp(),
         },
-        { merge: true }
-      );
-    } catch (err) {
-      console.warn('[history] Không cập nhật được progressSummary:', err);
-    }
+        progressUpdatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   }
+  await batch.commit();
 }
 
 registerFlusher('history', writeRemote);
@@ -397,6 +395,16 @@ const cleanedThisSession = new Set();
 export async function autoCleanHistory() {
   const uid = auth.currentUser?.uid;
   if (!uid || !isOnline() || cleanedThisSession.has(uid)) return 0;
+
+  // Throttle tối đa 1 lần / 7 ngày qua localStorage để tránh đốt 1 Read mỗi lần F5
+  const cleanKey = `thkc_last_autoclean_${uid}`;
+  try {
+    const lastClean = Number(localStorage.getItem(cleanKey) || 0);
+    if (lastClean && Date.now() - lastClean < 7 * DAY_MS) {
+      cleanedThisSession.add(uid);
+      return 0;
+    }
+  } catch { /* ignore */ }
   cleanedThisSession.add(uid);
 
   const cutoff = Timestamp.fromMillis(Date.now() - RETENTION_DAYS * DAY_MS);
@@ -420,6 +428,7 @@ export async function autoCleanHistory() {
       deleted += snap.size;
       if (snap.size < CLEAN_BATCH_SIZE) break;
     }
+    try { localStorage.setItem(cleanKey, String(Date.now())); } catch { /* ignore */ }
     if (deleted) console.info(`[history] Auto-clean: đã xóa ${deleted} bản ghi > ${RETENTION_DAYS} ngày.`);
   } catch (err) {
     cleanedThisSession.delete(uid); // cho phép thử lại lần sau

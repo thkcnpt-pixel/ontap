@@ -11,8 +11,8 @@
 
 - **Identity:** Academic Modern Study Platform — focused, calm, legible for long high-school exam prep sessions (Toán, Vật lý, Tin học, Tiếng Anh) and crisp enough for dense Teacher Studio workflows.
 - **Dual-Theme First-Class Support:**
-  - **Midnight Study Dark** (`data-theme="dark"`, default): Deep slate-navy surfaces (`#111622` → `#192030` → `#222b40`) to prevent eye strain during evening study without harsh pure-black OLED smearing.
-  - **Paper Study Light** (`data-theme="light"`): Soft cool-paper canvas (`#f4f6fb`) with pure-white elevated cards (`#ffffff`), high-contrast slate ink (`#0f172a`), and visible crisp borders (`rgba(15, 23, 42, 0.12)`).
+  - **Obsidian Emerald Dark** (`data-theme="dark"`, default): Deep charcoal canvas (`#09090b`) with elevated slate-navy surfaces (`#111827` → `#1a2333`) and Emerald primary (`#10b981`) for calm, high-contrast evening study.
+  - **Paper Study Light** (`data-theme="light"`): Soft cool-paper canvas (`#f8fafc`) with pure-white elevated cards (`#ffffff`), high-contrast slate ink (`#0f172a`), and Emerald primary (`#059669`).
   - **Cross-Page Theme Persistence:** Every page MUST read `localStorage.getItem('thkc_theme')` in an inline `<head>` bootstrap script before first paint (zero FOUC) and expose a consistent theme toggle synced to `thkc_theme`.
 
 ---

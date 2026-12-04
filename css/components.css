@@ -61,8 +61,8 @@
 .btn--ghost:active:not(:disabled) { background: var(--c-surface-active); }
 
 .btn--danger {
-  background: var(--c-danger);
-  color: var(--c-text-invert);
+  background: var(--c-danger-solid);
+  color: #ffffff;
 }
 
 .btn--block { display: flex; width: 100%; }
@@ -1156,7 +1156,8 @@ body.has-ggb-modal {
   line-height: 1.8;
   color: var(--c-text);
   opacity: 0;
-  transition: opacity var(--dur-base) var(--ease-out), padding var(--dur-slow) var(--ease-out);
+  visibility: hidden;
+  transition: opacity var(--dur-base) var(--ease-out), padding var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow);
 }
 
 .accordion__trigger[aria-expanded="true"] + .accordion__panel .accordion__inner {
@@ -1164,6 +1165,8 @@ body.has-ggb-modal {
   line-height: 1.8;
   color: var(--c-text);
   opacity: 1;
+  visibility: visible;
+  transition: opacity var(--dur-base) var(--ease-out), padding var(--dur-slow) var(--ease-out), visibility 0s;
   border-top: 1px dashed var(--c-border);
 }
 
@@ -3518,7 +3521,10 @@ body.has-ggb-modal {
   #app,
   dialog,
   .toast-container,
-  .offline-banner {
+  #net-status,
+  .net-status,
+  #app-loader,
+  #geogebra-modal {
     display: none !important;
   }
   #student-print-area {

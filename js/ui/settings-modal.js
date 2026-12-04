@@ -113,7 +113,14 @@ function bindStep3InlineSettings() {
     const willOpen = bodyEl.hidden;
     bodyEl.hidden = !willOpen;
     toggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-    toggleBtn.textContent = willOpen ? 'Thu gọn ▴' : 'Mở rộng ▾';
+    const iconEl = toggleBtn.querySelector('svg');
+    if (iconEl) {
+      iconEl.style.transform = willOpen ? 'rotate(180deg)' : '';
+      const textNode = Array.from(toggleBtn.childNodes).find((n) => n.nodeType === 3);
+      if (textNode) textNode.textContent = willOpen ? ' Thu gọn' : ' Mở rộng';
+    } else {
+      toggleBtn.textContent = willOpen ? 'Thu gọn' : 'Mở rộng';
+    }
   });
 
   s3Time?.addEventListener('input', () => {

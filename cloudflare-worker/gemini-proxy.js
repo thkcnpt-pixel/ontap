@@ -40,15 +40,15 @@ const CACHE_KEY_RE = /^explain:[A-Za-z0-9_.:-]{1,120}$/;
 
 // Trần maxOutputTokens theo tác vụ để rút ngắn thời gian sinh chữ & tiết kiệm token
 const ACTION_MAX_TOKENS = Object.freeze({
-  'explain-question': 512,
-  'analyze-progress': 768,
-  'parse-exam': 4096,
+  'explain-question': 1024,
+  'analyze-progress': 1536,
+  'parse-exam': 16384,
   general: 1024,
 });
 
-// Rate limit theo IP cho lượt MISS (chống 1 IP đốt sạch 15 RPM của cả trường)
+// Rate limit theo IP cho lượt MISS (nới ngưỡng phù hợp NAT Wi-Fi trường học)
 const RATE_WINDOW_MS = 60_000;
-const MAX_MISS_PER_MIN_PER_IP = 8;
+const MAX_MISS_PER_MIN_PER_IP = 24;
 const ipMissBuckets = new Map();
 
 function checkIpMissRateLimit(ip) {
@@ -76,7 +76,7 @@ function checkIpMissRateLimit(ip) {
 function isAllowedOrigin(origin, env) {
   if (!origin) return false;
   if (ALLOWED_ORIGINS.has(origin)) return true;
-  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+  if (env?.ALLOW_LOCALHOST === 'true' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
   const extra = typeof env?.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS : '';
   if (extra) {
     const list = extra.split(',').map((s) => s.trim()).filter(Boolean);
@@ -126,21 +126,37 @@ function applyTokenCap(payload, action) {
     generationConfig: {
       ...existingCfg,
       maxOutputTokens: finalMax,
+      ...(action !== 'parse-exam' && !existingCfg.thinkingConfig
+        ? { thinkingConfig: { thinkingBudget: 0 } }
+        : {}),
     },
   };
 }
 
+async function computePromptDigest(payload) {
+  try {
+    const raw = JSON.stringify(payload?.contents || []);
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    return Array.from(new Uint8Array(buf)).slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '0';
+  }
+}
+
 /**
- * Gọi Gemini API với cơ chế Simple Retry (tối đa 2 lần thử lại khi gặp HTTP 429 / 503).
+ * Gọi Gemini API với cơ chế Simple Retry (tối đa 1 lần thử lại khi gặp HTTP 429 / 503).
  */
-async function callGeminiWithSimpleRetry(geminiUrl, payload) {
-  const retryDelays = [3200, 6000];
+async function callGeminiWithSimpleRetry(geminiUrl, payload, apiKey) {
+  const retryDelays = [2500];
   let lastResponse = null;
 
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
     lastResponse = await fetch(geminiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify(payload),
     });
 
@@ -213,15 +229,18 @@ export default {
         return jsonResponse({ error: 'Thiếu trường payload.contents hợp lệ.' }, 400, corsHeaders);
       }
 
-      // 1) Cache 2 tầng (Edge Cache -> Cloudflare KV) CHỈ cho `explain-question` hợp lệ
+      // 1) Cache 2 tầng (Edge Cache -> Cloudflare KV) CHỈ cho `explain-question` hợp lệ (kèm digest chống đầu độc cache)
       const canUseSharedKv =
         action === 'explain-question' &&
         CACHE_KEY_RE.test(cacheKey) &&
         env.AI_CACHE_KV &&
         typeof env.AI_CACHE_KV.get === 'function';
 
+      const promptDigest = canUseSharedKv ? await computePromptDigest(rawPayload) : '';
+      const effectiveKvKey = canUseSharedKv ? `${cacheKey}:${promptDigest}` : '';
+
       const edgeCache = typeof caches !== 'undefined' ? caches.default : null;
-      const edgeReq = canUseSharedKv && edgeCache ? buildEdgeCacheRequest(cacheKey) : null;
+      const edgeReq = canUseSharedKv && edgeCache ? buildEdgeCacheRequest(effectiveKvKey) : null;
 
       if (edgeReq) {
         try {
@@ -243,7 +262,7 @@ export default {
 
       if (canUseSharedKv) {
         try {
-          const cachedText = await env.AI_CACHE_KV.get(cacheKey);
+          const cachedText = await env.AI_CACHE_KV.get(effectiveKvKey);
           if (cachedText) {
             // Đẩy ngược lên Edge Cache (TTL 24h) để các lượt sau trả < 50ms & 0 KV read
             if (edgeReq && edgeCache) {
@@ -283,20 +302,41 @@ export default {
         );
       }
 
-      // 3) Gọi 1 Gemini Free Key duy nhất kèm Simple Retry + Fallback model 404 + Trần maxOutputTokens
+      // 3) Gọi 1 Gemini Free Key duy nhất qua header `x-goog-api-key`
       const cappedPayload = applyTokenCap(rawPayload, action);
       const buildGeminiUrl = (m) =>
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      let upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(model), cappedPayload);
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
+      let upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(model), cappedPayload, apiKey);
       if (upstream.status === 404 && model !== DEFAULT_MODEL) {
-        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(DEFAULT_MODEL), cappedPayload);
+        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(DEFAULT_MODEL), cappedPayload, apiKey);
       }
       const responseText = await upstream.text();
 
-      // 4) Lưu vào Cloudflare KV (30 ngày) & Edge Cache (24h) CHỈ khi là `explain-question` thành công
-      if (canUseSharedKv && upstream.ok) {
+      if (!upstream.ok) {
+        return jsonResponse(
+          { error: `Dịch vụ AI tạm thời gián đoạn (HTTP ${upstream.status}). Vui lòng thử lại sau.` },
+          upstream.status,
+          corsHeaders,
+          { 'X-AI-Cache': 'MISS' }
+        );
+      }
+
+      // 4) Lưu vào Cloudflare KV (30 ngày) & Edge Cache (24h) CHỈ khi finishReason === 'STOP' & có text hợp lệ
+      let isCacheableOutput = false;
+      if (canUseSharedKv) {
+        try {
+          const parsedOut = JSON.parse(responseText);
+          const cand = parsedOut?.candidates?.[0];
+          const outText = cand?.content?.parts?.[0]?.text || '';
+          isCacheableOutput = cand?.finishReason === 'STOP' && outText.trim().length >= 20;
+        } catch {
+          isCacheableOutput = false;
+        }
+      }
+
+      if (canUseSharedKv && isCacheableOutput) {
         const kvWrite = env.AI_CACHE_KV
-          .put(cacheKey, responseText, { expirationTtl: 60 * 60 * 24 * 30 })
+          .put(effectiveKvKey, responseText, { expirationTtl: 60 * 60 * 24 * 30 })
           .catch(() => {});
         ctx?.waitUntil?.(kvWrite);
 

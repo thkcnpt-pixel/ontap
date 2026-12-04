@@ -13,6 +13,7 @@ const DELTA_THRESHOLD = 8;  // Ngưỡng cuộn tối thiểu để tránh rung 
 let lastScrollY = 0;
 let ticking = false;
 let initialized = false;
+let lastToggleAt = 0;
 
 /**
  * Khởi tạo theo dõi cuộn cho `#quiz-header`. Gọi 1 lần trong `app.js`.
@@ -37,6 +38,7 @@ export function initSmartHeader() {
 /** Đặt lại trạng thái header về hiển thị rõ ràng (gọi khi mới vào màn làm bài). */
 export function resetSmartHeader() {
   lastScrollY = Math.max(0, window.scrollY || 0);
+  lastToggleAt = 0;
   const header = document.getElementById('quiz-header');
   if (!header) return;
   header.classList.remove('is-hidden', 'is-scrolled');
@@ -62,15 +64,21 @@ function updateHeader() {
     return;
   }
 
-  // Bỏ qua các dao động nhỏ dưới ngưỡng DELTA_THRESHOLD
-  if (Math.abs(delta) < DELTA_THRESHOLD) return;
-
-  if (delta > 0) {
-    // Đang cuộn xuống -> ẩn header nhường chỗ đọc đề
-    header.classList.add('is-hidden');
-  } else {
-    // Đang cuộn ngược lên -> lập tức hiện lại
+  // Tránh dao động layout ở trang ngắn
+  if (document.documentElement.scrollHeight - window.innerHeight < TOP_THRESHOLD + 64) {
     header.classList.remove('is-hidden');
+    lastScrollY = currentY;
+    return;
+  }
+
+  // Bỏ qua các dao động nhỏ dưới ngưỡng DELTA_THRESHOLD hoặc trong thời gian cooldown 220ms
+  const now = performance.now();
+  if (Math.abs(delta) < DELTA_THRESHOLD || now - lastToggleAt < 220) return;
+
+  const nextHidden = delta > 0;
+  if (header.classList.contains('is-hidden') !== nextHidden) {
+    header.classList.toggle('is-hidden', nextHidden);
+    lastToggleAt = now;
   }
 
   lastScrollY = currentY;

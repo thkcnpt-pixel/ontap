@@ -102,8 +102,13 @@ let legacyKeyMap = null;
    IndexedDB cho Lớp phủ Delta-Sync (0 lượt đọc lặp lại lên Firestore)
    -------------------------------------------------------------------------- */
 
+let overlayIdbPromise = null;
+let catalogInflightPromise = null;
+const packInflightMap = new Map();
+
 function openOverlayIdb() {
-  return new Promise((resolve) => {
+  if (overlayIdbPromise) return overlayIdbPromise;
+  overlayIdbPromise = new Promise((resolve) => {
     if (typeof indexedDB === 'undefined') {
       resolve(null);
       return;
@@ -116,12 +121,24 @@ function openOverlayIdb() {
           idb.createObjectStore(OVERLAY_STORE_PACKS, { keyPath: 'packId' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const idb = req.result;
+        idb.onversionchange = () => {
+          idb.close();
+          overlayIdbPromise = null;
+        };
+        resolve(idb);
+      };
+      req.onerror = () => {
+        overlayIdbPromise = null;
+        resolve(null);
+      };
     } catch {
+      overlayIdbPromise = null;
       resolve(null);
     }
   });
+  return overlayIdbPromise;
 }
 
 async function idbGetOverlayPack(packId) {
@@ -237,17 +254,24 @@ async function fetchJson(url) {
 
 async function ensureCatalog() {
   if (!taxonomy || !catalog) {
-    const [tax, cat] = await Promise.all([
-      fetchJson(`${DATA_DIR}taxonomy.json`),
-      fetchJson(`${DATA_DIR}catalog.json`),
-    ]);
-    if (!tax || !Array.isArray(tax.subjects) || !Array.isArray(tax.levels)) {
-      throw new Error('taxonomy.json sai định dạng');
+    if (!catalogInflightPromise) {
+      catalogInflightPromise = (async () => {
+        const [tax, cat] = await Promise.all([
+          fetchJson(`${DATA_DIR}taxonomy.json`),
+          fetchJson(`${DATA_DIR}catalog.json`),
+        ]);
+        if (!tax || !Array.isArray(tax.subjects) || !Array.isArray(tax.levels)) {
+          throw new Error('taxonomy.json sai định dạng');
+        }
+        if (!cat || typeof cat.packs !== 'object') throw new Error('catalog.json sai định dạng');
+        taxonomy = tax;
+        catalog = cat;
+        overlayManifest = readLocalOverlayManifest();
+      })().finally(() => {
+        catalogInflightPromise = null;
+      });
     }
-    if (!cat || typeof cat.packs !== 'object') throw new Error('catalog.json sai định dạng');
-    taxonomy = tax;
-    catalog = cat;
-    overlayManifest = readLocalOverlayManifest();
+    await catalogInflightPromise;
   }
   if (auth.currentUser && !overlaySyncedThisSession) {
     await syncBankOverlayManifest(false);
@@ -403,8 +427,8 @@ export async function loadQuestionsByKeys(keys = []) {
 
   const packIds = new Set();
   ids.forEach((id) => {
-    // Khớp cả `TOAN-HHKG-VD-000142` và `TGV07-TOAN-HHKG-VD-000003`
-    const m = /^(?:T[A-Z0-9]+-)?([A-Z]+-[A-Z]+-[A-Z]+)-\d+$/.exec(id);
+    // Khớp cả `TOAN-HHKG-VD-000142`, `TIN-CHUONG1-NB-000001` và `TGV07-TOAN-HHKG-VD-000003`
+    const m = /^(?:T[A-Z0-9]+-)?([A-Z0-9_]+-[A-Z0-9_]+-[A-Z0-9_]+)-\d+$/.exec(id);
     if (m && getEffectivePackInfo(m[1])) packIds.add(m[1]);
   });
 
@@ -575,73 +599,80 @@ async function loadOverlayQuestionsForPack(packId) {
  */
 async function loadPack(packId) {
   if (packCache.has(packId)) return packCache.get(packId);
+  if (packInflightMap.has(packId)) return packInflightMap.get(packId);
 
-  const baseInfo = catalog.packs[packId];
-  const ovMeta = overlayManifest?.packs?.[packId];
-  if (!baseInfo && !ovMeta) throw new Error(`Pack ${packId} không có trong catalog hoặc lớp phủ`);
+  const task = (async () => {
+    const baseInfo = catalog.packs[packId];
+    const ovMeta = overlayManifest?.packs?.[packId];
+    if (!baseInfo && !ovMeta) throw new Error(`Pack ${packId} không có trong catalog hoặc lớp phủ`);
 
-  const meta = parsePackIdParts(packId);
-  let baseQuestionsRaw = [];
-  if (baseInfo) {
-    const raw = await fetchJson(`${DATA_DIR}bank/${packPath(packId)}?v=${baseInfo.v}`);
-    if (raw && Array.isArray(raw.questions)) {
-      baseQuestionsRaw = raw.questions;
+    const meta = parsePackIdParts(packId);
+    let baseQuestionsRaw = [];
+    if (baseInfo) {
+      const raw = await fetchJson(`${DATA_DIR}bank/${packPath(packId)}?v=${baseInfo.v}`);
+      if (raw && Array.isArray(raw.questions)) {
+        baseQuestionsRaw = raw.questions;
+      }
     }
-  }
 
-  const overlayQuestionsRaw = ovMeta ? await loadOverlayQuestionsForPack(packId) : [];
+    const overlayQuestionsRaw = ovMeta ? await loadOverlayQuestionsForPack(packId) : [];
 
-  // Gộp theo ID: câu trong Overlay có thể thêm mới, ghi đè sửa nóng, hoặc đánh dấu `status: 'retired'`
-  const retiredIds = new Set();
-  const overlayById = new Map();
-  overlayQuestionsRaw.forEach((oq) => {
-    if (!oq || !oq.id) return;
-    if (oq.status === 'retired') {
-      retiredIds.add(String(oq.id));
-      return;
-    }
-    // Nếu câu bị chuyển sang pack khác (khác topic/level đích) -> ẩn khỏi pack cũ
-    if (oq.targetPackId && oq.targetPackId !== packId) {
-      retiredIds.add(String(oq.id));
-      return;
-    }
-    overlayById.set(String(oq.id), oq);
-  });
-
-  const mergedRaw = [];
-  const seen = new Set();
-
-  baseQuestionsRaw.forEach((bq) => {
-    const qid = String(bq?.id || '');
-    if (!qid || retiredIds.has(qid)) return;
-    if (overlayById.has(qid)) {
-      mergedRaw.push(overlayById.get(qid));
-      overlayById.delete(qid);
-    } else {
-      mergedRaw.push(bq);
-    }
-  });
-
-  overlayById.forEach((oq) => {
-    mergedRaw.push(oq);
-  });
-
-  const list = [];
-  mergedRaw.forEach((item, i) => {
-    const q = normalizeQuestion(item, {
-      subjectId: item.subjectId || meta.subjectId,
-      topicId: item.topicId || meta.topicId,
-      levelId: item.levelId || meta.levelId,
-      index: i,
-      file: packId,
+    // Gộp theo ID: câu trong Overlay có thể thêm mới, ghi đè sửa nóng, hoặc đánh dấu `status: 'retired'`
+    const retiredIds = new Set();
+    const overlayById = new Map();
+    overlayQuestionsRaw.forEach((oq) => {
+      if (!oq || !oq.id) return;
+      if (oq.status === 'retired') {
+        retiredIds.add(String(oq.id));
+        return;
+      }
+      if (oq.targetPackId && oq.targetPackId !== packId) {
+        retiredIds.add(String(oq.id));
+        return;
+      }
+      overlayById.set(String(oq.id), oq);
     });
-    if (!q || seen.has(q.id)) return;
-    seen.add(q.id);
-    list.push(q);
+
+    const mergedRaw = [];
+    const seen = new Set();
+
+    baseQuestionsRaw.forEach((bq) => {
+      const qid = String(bq?.id || '');
+      if (!qid || retiredIds.has(qid)) return;
+      if (overlayById.has(qid)) {
+        mergedRaw.push(overlayById.get(qid));
+        overlayById.delete(qid);
+      } else {
+        mergedRaw.push(bq);
+      }
+    });
+
+    overlayById.forEach((oq) => {
+      mergedRaw.push(oq);
+    });
+
+    const list = [];
+    mergedRaw.forEach((item, i) => {
+      const q = normalizeQuestion(item, {
+        subjectId: item.subjectId || meta.subjectId,
+        topicId: item.topicId || meta.topicId,
+        levelId: item.levelId || meta.levelId,
+        index: i,
+        file: packId,
+      });
+      if (!q || seen.has(q.id)) return;
+      seen.add(q.id);
+      list.push(q);
+    });
+
+    packCache.set(packId, list);
+    return list;
+  })().finally(() => {
+    packInflightMap.delete(packId);
   });
 
-  packCache.set(packId, list);
-  return list;
+  packInflightMap.set(packId, task);
+  return task;
 }
 
 /**
@@ -730,7 +761,7 @@ export async function upsertQuestionsToPackOverlay(targetPackId, newOrUpdatedQue
     }, { merge: true });
 
     await setDoc(doc(db, COLLECTIONS.SYSTEM_META, 'catalog_manifest'), {
-      packs: overlayManifest.packs,
+      packs: { [targetPackId]: overlayManifest.packs[targetPackId] },
       updatedAt: Date.now(),
       serverUpdatedAt: serverTimestamp(),
     }, { merge: true });

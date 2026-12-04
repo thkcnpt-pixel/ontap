@@ -6,8 +6,8 @@
 
 const THEME_STORAGE_KEY = 'thkc_theme';
 const THEME_COLORS = {
-  dark: '#111622',
-  light: '#f4f6fb',
+  dark: '#09090b',
+  light: '#f8fafc',
 };
 
 const SUN_ICON_SVG =
