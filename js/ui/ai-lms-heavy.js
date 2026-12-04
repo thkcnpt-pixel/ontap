@@ -102,6 +102,8 @@ function activateTeacherTab(tabKey) {
         samplePre.textContent = EXAM_TEMPLATE_SAMPLE;
       }).catch(() => {});
     }
+  } else if (key === 'admin-teachers') {
+    renderAdminTeacherRequestsPane().catch(() => {});
   }
 }
 
@@ -1255,7 +1257,16 @@ async function pushBlueprintDraftToStudio() {
 }
 
 export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
+  // Nếu là Admin và đang nạp toàn màn -> nạp độc lập danh sách xin quyền Giáo viên & cập nhật badge đếm
   if (scope === 'all') {
+    const currentUser = getState('user');
+    const isAdmin = currentUser && (
+      currentUser.role === 'admin' ||
+      String(currentUser.email || '').trim().toLowerCase() === ADMIN_EMAIL
+    );
+    if (isAdmin) {
+      renderAdminTeacherRequestsPane().catch(() => {});
+    }
     await populateTeacherScopeSelects();
   }
   const needClasses = scope === 'all' || scope === 'classes';
@@ -1267,14 +1278,6 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
   ]);
   if (needAssignments) {
     cachedTeacherAssignments = assignments;
-  }
-
-  // Nếu là Admin và đang nạp toàn màn -> nạp danh sách yêu cầu xin quyền Giáo viên & cập nhật badge đếm
-  if (scope === 'all') {
-    const currentUser = getState('user');
-    if (currentUser?.role === 'admin' || currentUser?.email === ADMIN_EMAIL) {
-      renderAdminTeacherRequestsPane().catch(() => {});
-    }
   }
 
   // Cập nhật dropdown chọn đề trên Tab Thống kê
@@ -2603,13 +2606,28 @@ async function renderAdminTeacherRequestsPane() {
   const container = document.getElementById('admin-teacher-requests-list');
   const badge = document.getElementById('admin-teacher-req-badge');
   const user = getState('user');
-  if (!user || (user.role !== 'admin' && user.email !== ADMIN_EMAIL)) return;
+  const isAdmin = user && (
+    user.role === 'admin' ||
+    String(user.email || '').trim().toLowerCase() === ADMIN_EMAIL
+  );
+  if (!isAdmin) return;
 
   if (container) {
     container.innerHTML = '<p class="small muted">Đang tải danh sách yêu cầu...</p>';
   }
 
-  const list = await fetchAllTeacherRequestsForAdmin();
+  let list = [];
+  try {
+    list = await fetchAllTeacherRequestsForAdmin();
+  } catch (err) {
+    const msg = err?.message || 'Không tải được danh sách yêu cầu cấp quyền Giáo viên.';
+    if (container) {
+      container.innerHTML = `<p class="small" style="color:var(--c-danger)">⚠️ ${escapeHtml(msg)}</p>`;
+    }
+    toastFn(msg, 'error');
+    return;
+  }
+
   const pendingCount = list.filter((r) => r.status === 'pending').length;
 
   if (badge) {

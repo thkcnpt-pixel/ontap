@@ -422,14 +422,22 @@ export async function cancelMyTeacherRequest() {
   saveCachedTeacherRequest(user.uid, null);
 }
 
+function isAdminUser(user) {
+  if (!user?.uid) return false;
+  const cleanEmail = String(user.email || '').trim().toLowerCase();
+  return user.role === 'admin' || cleanEmail === ADMIN_EMAIL;
+}
+
 /**
  * Admin: Tải toàn bộ danh sách yêu cầu cấp quyền Giáo viên (ưu tiên `pending` lên đầu).
  * @returns {Promise<Array<Object>>}
  */
 export async function fetchAllTeacherRequestsForAdmin() {
   const user = getState('user') || auth.currentUser;
-  if (!user?.uid || (user.role !== 'admin' && user.email !== ADMIN_EMAIL)) return [];
-  if (!isOnline()) return [];
+  if (!isAdminUser(user)) return [];
+  if (!isOnline()) {
+    throw new Error('Đang ngoại tuyến. Cần kết nối Internet để tải danh sách yêu cầu Giáo viên.');
+  }
 
   try {
     const snap = await withTimeout(
@@ -447,7 +455,17 @@ export async function fetchAllTeacherRequestsForAdmin() {
     });
   } catch (err) {
     console.warn('[profile] Lỗi tải danh sách teacher_requests:', err);
-    return [];
+    if (err?.code === 'permission-denied') {
+      if (auth.currentUser && auth.currentUser.emailVerified === false) {
+        throw new Error(
+          'Firestore từ chối quyền đọc vì email Admin chưa được xác minh (email_verified = false). Hãy đăng xuất và đăng nhập lại bằng nút Google (thkcnpt@gmail.com).'
+        );
+      }
+      throw new Error(
+        'Firestore từ chối quyền đọc danh sách yêu cầu (permission-denied). Hãy kiểm tra tài khoản Admin và firestore.rules đã deploy.'
+      );
+    }
+    throw err;
   }
 }
 
@@ -457,7 +475,7 @@ export async function fetchAllTeacherRequestsForAdmin() {
  */
 export async function approveTeacherRequest(targetUid) {
   const admin = getState('user') || auth.currentUser;
-  if (!admin?.uid || (admin.role !== 'admin' && admin.email !== ADMIN_EMAIL)) {
+  if (!isAdminUser(admin)) {
     throw new Error('Chỉ Quản trị viên (Admin) mới có quyền duyệt tài khoản Giáo viên.');
   }
   const cleanUid = String(targetUid || '').trim();
@@ -490,7 +508,7 @@ export async function approveTeacherRequest(targetUid) {
  */
 export async function rejectTeacherRequest(targetUid, reason = '') {
   const admin = getState('user') || auth.currentUser;
-  if (!admin?.uid || (admin.role !== 'admin' && admin.email !== ADMIN_EMAIL)) {
+  if (!isAdminUser(admin)) {
     throw new Error('Chỉ Quản trị viên (Admin) mới có quyền từ chối.');
   }
   const cleanUid = String(targetUid || '').trim();
@@ -515,7 +533,7 @@ export async function rejectTeacherRequest(targetUid, reason = '') {
  */
 export async function revokeTeacherRole(targetUid) {
   const admin = getState('user') || auth.currentUser;
-  if (!admin?.uid || (admin.role !== 'admin' && admin.email !== ADMIN_EMAIL)) {
+  if (!isAdminUser(admin)) {
     throw new Error('Chỉ Quản trị viên (Admin) mới có quyền thu hồi.');
   }
   const cleanUid = String(targetUid || '').trim();
