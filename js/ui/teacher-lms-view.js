@@ -456,11 +456,19 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     const exam = cachedTeacherAssignments.find((a) => a.id === activeTeacherExamId) || null;
     await renderTeacherExamAnalytics(exam);
   });
+  let analyticsSearchTimer = null;
   ['analytics-search-input', 'analytics-filter-select', 'analytics-sort-select'].forEach((id) => {
     const el = document.getElementById(id);
-    el?.addEventListener(id === 'analytics-search-input' ? 'input' : 'change', () => {
-      rerenderAnalyticsTableOnly();
-    });
+    if (id === 'analytics-search-input') {
+      el?.addEventListener('input', () => {
+        clearTimeout(analyticsSearchTimer);
+        analyticsSearchTimer = setTimeout(() => rerenderAnalyticsTableOnly(), 200);
+      });
+    } else {
+      el?.addEventListener('change', () => {
+        rerenderAnalyticsTableOnly();
+      });
+    }
   });
 
   // Đóng popup chi tiết học sinh
@@ -1193,7 +1201,14 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
           activateTeacherTab('analytics');
         });
         item.querySelector('.btn-delete-assignment')?.addEventListener('click', async () => {
-          if (!window.confirm(`Xóa đề thi "${ex.title}" (Mã ${ex.code})? Hành động này không thể hoàn tác.`)) return;
+          const ok = await confirmFn({
+            title: 'Xóa đề thi',
+            message: `Xóa đề thi "${ex.title}" (Mã ${ex.code})? Hành động này không thể hoàn tác.`,
+            okText: 'Xóa đề',
+            cancelText: 'Hủy',
+            emphasizeCancel: true,
+          });
+          if (!ok) return;
           try {
             await deleteAssignment(ex.id);
             if (activeTeacherExamId === ex.id) activeTeacherExamId = null;
@@ -1355,10 +1370,10 @@ async function handleSaveAndPublishCustomExam() {
 
     let harvestMsg = '';
     if (teacherExamDoc.allowSelectiveHarvest) {
-      const { publishContributedQuestionsToSystem, stageCandidateQuestionsFromTeacherExam } = await loadHarvester();
+      const { publishContributedQuestionsToSystem } = await loadHarvester();
       const pubRes = await publishContributedQuestionsToSystem(teacherExamDoc, preparedQuestions);
-      await stageCandidateQuestionsFromTeacherExam(teacherExamDoc, preparedQuestions);
-      harvestMsg = ` · Đã phân loại & đưa ${pubRes.published} câu mới lên ngân hàng chung (${pubRes.duplicates} câu trùng đã bỏ qua)`;
+      const varNote = pubRes.variantsInherited > 0 ? `, kế thừa 0-token ${pubRes.variantsInherited} câu đổi số` : '';
+      harvestMsg = ` · Đưa ${pubRes.published} câu vào kho ứng viên (${pubRes.duplicates} câu trùng bỏ qua${varNote})`;
     }
 
     if (titleEl) titleEl.value = '';
@@ -1396,7 +1411,7 @@ async function renderHarvesterAndErrataConsole() {
         const row = document.createElement('div');
         row.className = 'blueprint-draft-item';
         const statusMap = {
-          candidate: '⏳ Chờ đủ ≥10 bài nộp',
+          candidate: '⏳ Chờ đủ ≥15 bài nộp',
           promoted: '🌟 Đã thăng hạng vào Kho chung',
           review_needed: '🔍 Chờ duyệt tay',
           rejected_duplicate: '♻️ Đã lọc (Trùng >80%)',
@@ -1404,9 +1419,14 @@ async function renderHarvesterAndErrataConsole() {
           rejected_manual: '✕ Đã từ chối',
         };
         const m = c.metrics || {};
+        const evalBadge = m.qualityFlag === 'key_mismatch'
+          ? ' · ⚠️ Nghi lệch đáp án gốc'
+          : (m.evalSource === 'ai_rubric'
+            ? ` · 🤖 AI: ${c.levelId}`
+            : (m.evalSource === 'inherited_variant' ? ` · 🧬 Kế thừa: ${c.levelId}` : ''));
         const metricStr = m.sampleSize > 0
-          ? `N=${m.sampleSize} · p=${m.p} · r_pb=${m.rPb}`
-          : `SimHash=${c.simHash || '-'}`;
+          ? `N=${m.sampleSize} · p=${m.p} · r_pb=${m.rPb}${evalBadge}`
+          : `SimHash=${c.simHash || '-'}${evalBadge}`;
 
         row.innerHTML = `
           <div class="blueprint-draft-item__head">
@@ -1686,6 +1706,13 @@ async function renderTeacherExamAnalytics(exam) {
   if (!exam) {
     wrap.innerHTML = '<p class="muted small">Chưa có đề thi nào để thống kê. Hãy tạo đề ở tab Ma trận hoặc Đưa đề riêng.</p>';
     return;
+  }
+
+  // Tự động chạy bù chấm mức độ AI ngầm nếu đề công khai của GV còn câu chưa qua Bộ sườn (VD: GV tắt tab sớm lúc vừa đăng)
+  if (exam.isCustomTeacherExam && exam.allowSelectiveHarvest !== false) {
+    loadHarvester()
+      .then(({ ensurePublicExamRubricEvaluated }) => ensurePublicExamRubricEvaluated(exam.id))
+      .catch(() => {});
   }
 
   const reqId = ++analyticsReqSeq;
@@ -2246,8 +2273,12 @@ function initQuestionEditorEvents() {
 
   partEl?.addEventListener('change', () => syncQuestionEditorPartVisibility(Number(partEl.value)));
 
+  let liveMathTimer = null;
   qEl?.addEventListener('focus', () => { qeActiveInput = qEl; });
-  qEl?.addEventListener('input', () => renderQuestionEditorLiveMath());
+  qEl?.addEventListener('input', () => {
+    clearTimeout(liveMathTimer);
+    liveMathTimer = setTimeout(() => renderQuestionEditorLiveMath(), 200);
+  });
   qEl?.addEventListener('paste', async (ev) => {
     const items = ev.clipboardData?.items;
     if (!items) return;

@@ -573,10 +573,21 @@ function buildCompactQuestionSnapshot(q, subjectId, topicMeta) {
     options: Array.isArray(q.options)
       ? q.options.map((o) => ({ text: o?.text || '', shuffle: o?.shuffle !== false, index: o?.index ?? 0 }))
       : [],
-    statements: Array.isArray(q.statements)
-      ? q.statements.map((s) => ({ id: s.id, text: s.text || '', answer: s.answer, explanation: s.explanation || '' }))
-      : undefined,
-    answer: q.answer,
+    ...(Array.isArray(q.statements)
+      ? {
+        statements: q.statements.map((s) => ({
+          id: s.id || '',
+          text: s.text || '',
+          ...(typeof s.answer === 'boolean' ? { answer: s.answer } : {}),
+          explanation: s.explanation || '',
+          ...(s.levelId ? { levelId: s.levelId } : {}),
+        })),
+      }
+      : {}),
+    ...(q.stmtLevels ? { stmtLevels: q.stmtLevels } : {}),
+    ...(q.empiricalIrt ? { empiricalIrt: q.empiricalIrt } : {}),
+    ...(q.microTrace ? { microTrace: q.microTrace } : {}),
+    ...(q.answer !== undefined ? { answer: q.answer } : {}),
     explanation: q.explanation || '',
     shuffle: q.shuffle !== false,
   };
@@ -630,19 +641,35 @@ export async function updateAiModelAfterQuiz(fullResult) {
 
     branch.totalQuestionsAnswered = (Number(branch.totalQuestionsAnswered) || 0) + 1;
 
+    // Cổng bảo vệ BKT: bỏ qua câu thuộc đề riêng tư chưa kiểm định hoặc câu bị lệch đáp án gốc
+    const isUnratedOrSuspect = q.evalSource === 'unrated_private'
+      || q.levelId === 'CUSTOM'
+      || q.qualityFlag === 'key_mismatch'
+      || fullResult.allowSelectiveHarvest === false;
+    if (isUnratedOrSuspect) {
+      if (isCorrect) branch.totalCorrect = (Number(branch.totalCorrect) || 0) + 1;
+      return;
+    }
+
+    const crowdDiff = (q.empiricalIrt && typeof q.empiricalIrt.p === 'number')
+      ? Math.min(0.92, Math.max(0.08, 1 - q.empiricalIrt.p))
+      : 0.5;
+    const validCogLevels = new Set(['NB', 'TH', 'VD', 'VDC']);
+
     // 1) Câu Đúng/Sai 4 mệnh đề -> Cập nhật BKT công bằng theo từng mệnh đề đã chọn
     let effectiveCorrectRatio = isCorrect ? 1 : 0;
     if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
       const userAnsObj = det.userAnswer && typeof det.userAnswer === 'object' ? det.userAnswer : {};
       const stmtLevelMap = { a: 'NB', b: 'TH', c: 'VD', d: 'VDC' };
-      let correctAB = 0;
-      let wrongCD = 0;
+      let correctEasy = 0;
+      let wrongHard = 0;
       let stmtDone = 0;
       let stmtRight = 0;
 
       q.statements.forEach((s) => {
         const sId = String(s.id || '').toLowerCase();
-        const sLevel = stmtLevelMap[sId] || 'TH';
+        const rawSLv = s.levelId || q.stmtLevels?.[sId] || stmtLevelMap[sId] || 'TH';
+        const sLevel = validCogLevels.has(rawSLv) ? rawSLv : 'TH';
         const picked = userAnsObj[s.id];
         if (typeof picked !== 'boolean') return;
         stmtDone += 1;
@@ -658,11 +685,11 @@ export async function updateAiModelAfterQuiz(fullResult) {
         if (cog) {
           cog.attempts += 1;
           if (stmtCorrect) cog.correct += 1;
-          cog.mastery = updateBayesianMastery(cog.mastery, stmtCorrect, sLevel);
+          cog.mastery = updateBayesianMastery(cog.mastery, stmtCorrect, sLevel, crowdDiff);
         }
 
-        if ((sId === 'a' || sId === 'b') && stmtCorrect) correctAB += 1;
-        if ((sId === 'c' || sId === 'd') && !stmtCorrect) wrongCD += 1;
+        if ((sLevel === 'NB' || sLevel === 'TH') && stmtCorrect) correctEasy += 1;
+        if ((sLevel === 'VD' || sLevel === 'VDC') && !stmtCorrect) wrongHard += 1;
       });
 
       if (stmtDone > 0) {
@@ -674,7 +701,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
         branch.totalCorrect = (Number(branch.totalCorrect) || 0) + effectiveCorrectRatio;
       }
 
-      if (correctAB >= 2 && wrongCD >= 1) {
+      if (correctEasy >= 2 && wrongHard >= 1) {
         branch.archetypeCounts.APPLICATION_DROP = (branch.archetypeCounts.APPLICATION_DROP || 0) + 1;
         detectedArchetypesInSession.set('APPLICATION_DROP', (detectedArchetypesInSession.get('APPLICATION_DROP') || 0) + 1);
       }
@@ -684,7 +711,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
       if (cog) {
         cog.attempts += 1;
         if (isCorrect) cog.correct += 1;
-        cog.mastery = updateBayesianMastery(cog.mastery, isCorrect, level);
+        cog.mastery = updateBayesianMastery(cog.mastery, isCorrect, level, crowdDiff);
       }
     }
 
@@ -708,7 +735,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
     const skillHit = q.type === 'truefalse' ? effectiveCorrectRatio >= 0.5 : isCorrect;
     prevSkill.attempts += 1;
     if (skillHit) prevSkill.correct += 1;
-    prevSkill.mastery = updateBayesianMastery(prevSkill.mastery, skillHit, level);
+    prevSkill.mastery = updateBayesianMastery(prevSkill.mastery, skillHit, level, crowdDiff);
     prevSkill.avgTimeSec = Math.round(((prevSkill.avgTimeSec * (prevSkill.attempts - 1)) + qTimeSec) / prevSkill.attempts);
     prevSkill.lastAt = now;
     branch.skills[skillKey] = prevSkill;
@@ -1193,6 +1220,7 @@ export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
     `Học sinh đã chọn/trả lời: ${userPickedText}`,
     `Đáp án đúng chuẩn: ${gradeDetail?.correctDisplay || ''}`,
     `Lời giải gốc: ${question.explanation || 'Không có'}`,
+    ...(question.microTrace ? [`Các bước giải chuẩn (bám sát): ${question.microTrace}`] : []),
     'Hãy phân tích ngắn gọn trong 3 ý rõ ràng (dùng ký hiệu toán $...$ chuẩn KaTeX nếu có):',
     '1. [Bẫy tư duy / Nguyên nhân sai]: Chỉ ra vì sao học sinh lại nhầm sang đáp án đó (do làm ẩu hay hổng kiến thức tiên quyết lớp 10-11?).',
     '2. [Chìa khóa phương pháp]: Nêu công thức hoặc bước chuyển đổi cốt lõi để giải nhanh câu này.',

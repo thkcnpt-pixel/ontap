@@ -52,12 +52,13 @@ export function saveGeminiKey(apiKey) {
 
 /**
  * Gọi Gemini (qua Cloudflare Worker Proxy hoặc 1 Direct Key duy nhất) kèm Simple Retry khi gặp 429/503.
- * @param {'explain-question'|'analyze-progress'|'parse-exam'|'general'} action
+ * @param {'explain-question'|'analyze-progress'|'parse-exam'|'evaluate-rubric'|'general'} action
  * @param {Object} geminiPayload
  * @param {string} [cacheKey='']
+ * @param {{preferredModel?: string}} [opts={}]
  * @returns {Promise<string|null>}
  */
-export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cacheKey = '') {
+export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cacheKey = '', opts = {}) {
   let rawSavedProxy = '';
   try { rawSavedProxy = String(localStorage.getItem(PROXY_URL_STORAGE) || '').trim(); } catch { /* ignore */ }
   const proxyUrl = getSavedAiProxyUrl();
@@ -69,7 +70,11 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
   const preferDirect = Boolean(apiKey) && (!rawSavedProxy || rawSavedProxy === DEFAULT_AI_PROXY_URL);
   const useProxy = Boolean(proxyUrl) && !preferDirect;
 
-  const callEndpoint = async (useProxyFlag, modelName = DEFAULT_GEMINI_MODEL) => {
+  const initialModel = (opts && typeof opts.preferredModel === 'string' && opts.preferredModel.trim())
+    ? opts.preferredModel.trim()
+    : DEFAULT_GEMINI_MODEL;
+
+  const callEndpoint = async (useProxyFlag, modelName = initialModel) => {
     let idToken = '';
     if (useProxyFlag) {
       try {
@@ -94,7 +99,9 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
         : geminiPayload
     );
 
-    const timeoutMs = action === 'parse-exam' ? 45000 : 20000;
+    const timeoutMs = action === 'parse-exam'
+      ? 45000
+      : (action === 'evaluate-rubric' ? 35000 : 20000);
     // Khi đi qua Worker, Worker đã tự retry nên Client không retry lặp tránh bão request
     const delays = useProxyFlag ? [] : [1500];
 

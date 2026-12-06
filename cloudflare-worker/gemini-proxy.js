@@ -34,6 +34,7 @@ const ALLOWED_ACTIONS = new Set([
   'explain-question',
   'analyze-progress',
   'parse-exam',
+  'evaluate-rubric',
   'general',
 ]);
 const ALLOWED_ORIGINS = new Set([
@@ -41,13 +42,14 @@ const ALLOWED_ORIGINS = new Set([
   'https://www.onluyendevbythkc.click',
 ]);
 const MAX_BODY_BYTES = 64 * 1024; // 64 KB
-const CACHE_KEY_RE = /^explain:[A-Za-z0-9_.:-]{1,120}$/;
+const CACHE_KEY_RE = /^(?:explain|rubric):[A-Za-z0-9_.:-]{1,120}$/;
 
 // Trần maxOutputTokens theo tác vụ để rút ngắn thời gian sinh chữ & tiết kiệm token
 const ACTION_MAX_TOKENS = Object.freeze({
   'explain-question': 1024,
   'analyze-progress': 1536,
   'parse-exam': 8192,
+  'evaluate-rubric': 2048,
   general: 1024,
 });
 
@@ -312,9 +314,9 @@ export default {
         return jsonResponse({ error: 'Thiếu trường payload.contents hợp lệ.' }, 400, corsHeaders);
       }
 
-      // 1) Cache 2 tầng (Edge Cache -> Cloudflare KV) CHỈ cho `explain-question` hợp lệ (kèm digest chống đầu độc cache)
+      // 1) Cache 2 tầng (Edge Cache -> Cloudflare KV) cho `explain-question` & `evaluate-rubric` hợp lệ (kèm digest chống đầu độc cache)
       const canUseSharedKv =
-        action === 'explain-question' &&
+        (action === 'explain-question' || action === 'evaluate-rubric') &&
         CACHE_KEY_RE.test(cacheKey) &&
         env.AI_CACHE_KV &&
         typeof env.AI_CACHE_KV.get === 'function';

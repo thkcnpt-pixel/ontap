@@ -136,7 +136,9 @@ async function openExamEntryConfirmation(exam, questions) {
     subjectId: exam.subjectId,
     subjectName: `📋 ${exam.title}`,
     assignmentId: exam.id,
-    analyticsTier: exam.analyticsTier || 'deep',
+    analyticsTier: (exam.isCustomTeacherExam && exam.allowSelectiveHarvest === false)
+      ? 'basic'
+      : (exam.analyticsTier || 'deep'),
     customDurationMin: exam.durationMin,
     scoreVisibility: exam.scoreVisibility || 'immediate',
     answerVisibility: exam.answerVisibility || 'immediate',

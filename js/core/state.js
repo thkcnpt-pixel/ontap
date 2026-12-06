@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   shuffleOptions: false,
   viewMode: 'scroll',       // 'scroll' | 'single'
   explainMode: 'after',     // 'instant' (ngay khi chọn sai) | 'after' (sau khi nộp)
+  fontSize: 'md',           // 'sm' | 'md' | 'lg'
 });
 
 const SETTINGS_CACHE_PREFIX = 'thkc_settings_';
@@ -170,6 +171,7 @@ export function normalizeSettings(raw = {}) {
     shuffleOptions: Boolean(s.shuffleOptions),
     viewMode: s.viewMode === 'single' ? 'single' : 'scroll',
     explainMode: s.explainMode === 'instant' ? 'instant' : 'after',
+    fontSize: s.fontSize === 'sm' || s.fontSize === 'lg' ? s.fontSize : 'md',
   };
 }
 

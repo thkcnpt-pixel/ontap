@@ -60,6 +60,8 @@ let confirmFn = null;
 let toastFn = null;
 
 let boundEvents = false;
+/** @type {'all'|'unanswered'|'flagged'} */
+let paletteFilter = 'all';
 
 /* --------------------------------------------------------------------------
    Khởi tạo & gắn sự kiện cố định
@@ -88,18 +90,51 @@ export function initQuizController({ confirm, toast } = {}) {
   document.getElementById('btn-prev')?.addEventListener('click', () => prevQuestion());
   document.getElementById('btn-next')?.addEventListener('click', () => nextQuestion());
 
-  // Hỗ trợ phím mũi tên Trái/Phải & phím tắt 1-4 / A-D ở chế độ Từng câu (khi không gõ trong input)
+  // Lọc nhanh trên Bảng câu hỏi (Tất cả / Chưa làm / Đã gắn cờ)
+  document.getElementById('quiz-palette-filters')?.addEventListener('click', (e) => {
+    const btn = /** @type {HTMLElement|null} */ (e.target)?.closest?.('.palette__filter');
+    if (!btn) return;
+    const nextFilter = btn.dataset.filter;
+    if (nextFilter !== 'all' && nextFilter !== 'unanswered' && nextFilter !== 'flagged') return;
+    paletteFilter = nextFilter;
+    syncPaletteFilterButtons();
+    updateProgressUI();
+  });
+
+  // Hỗ trợ phím mũi tên Trái/Phải, 1-4 / A-D chọn đáp án & F gắn cờ ở chế độ Từng câu
   window.addEventListener('keydown', (e) => {
     if (document.body.dataset.screen !== 'quiz') return;
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('dialog[open]')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const activeEl = /** @type {HTMLElement|null} */ (document.activeElement);
+    const tag = activeEl?.tagName;
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      activeEl?.isContentEditable ||
+      document.querySelector('dialog[open]')
+    ) return;
     if (getQuizViewMode() !== 'single') return;
 
     if (e.key === 'ArrowLeft') { e.preventDefault(); prevQuestion(); return; }
     if (e.key === 'ArrowRight') { e.preventDefault(); nextQuestion(); return; }
 
+    const lowerKey = String(e.key || '').toLowerCase();
+    if (lowerKey === 'f') {
+      const quiz = getState('quiz');
+      const curQ = quiz?.questions?.[quiz.currentIndex || 0];
+      if (curQ && !quiz.submitted) {
+        const flagBtn = cardMap.get(curQ.key)?.querySelector('.question-card__flag');
+        if (flagBtn) {
+          e.preventDefault();
+          /** @type {HTMLButtonElement} */ (flagBtn).click();
+        }
+      }
+      return;
+    }
+
     const keyMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
-    const optIdx = keyMap[String(e.key || '').toLowerCase()];
+    const optIdx = keyMap[lowerKey];
     if (optIdx !== undefined) {
       const quiz = getState('quiz');
       const curQ = quiz?.questions?.[quiz.currentIndex || 0];
@@ -272,6 +307,7 @@ export async function startQuiz({
   const draftKey = `thkc_quiz_draft_v1_${uid}_${draftScope}`;
   let restoredAnswers = {};
   let restoredChecked = {};
+  let restoredFlagged = {};
   let restoredTimeMap = {};
   let restoredTabSwitches = 0;
   let restoredStartedAt = Date.now();
@@ -280,14 +316,21 @@ export async function startQuiz({
 
   if (!isRetry && !isRemedial) {
     const draft = loadQuizDraft(draftKey);
-    if (draft && draft.answers && typeof draft.answers === 'object') {
+    if (draft && typeof draft === 'object') {
       const validKeys = new Set(prepared.map((q) => q.key));
-      Object.entries(draft.answers).forEach(([k, v]) => {
-        if (validKeys.has(k)) {
-          restoredAnswers[k] = v;
-          restoredCount += 1;
-        }
-      });
+      if (draft.answers && typeof draft.answers === 'object') {
+        Object.entries(draft.answers).forEach(([k, v]) => {
+          if (validKeys.has(k)) {
+            restoredAnswers[k] = v;
+            restoredCount += 1;
+          }
+        });
+      }
+      if (draft.flagged && typeof draft.flagged === 'object') {
+        Object.entries(draft.flagged).forEach(([k, v]) => {
+          if (validKeys.has(k) && v) restoredFlagged[k] = true;
+        });
+      }
       if (restoredCount > 0) {
         restoredTimeMap = draft.timePerQuestion && typeof draft.timePerQuestion === 'object' ? { ...draft.timePerQuestion } : {};
         restoredTabSwitches = Number(draft.tabSwitches) || 0;
@@ -330,7 +373,7 @@ export async function startQuiz({
     questions: prepared,
     answers: restoredAnswers,
     checked: restoredChecked,
-    flagged: {},
+    flagged: restoredFlagged,
     timePerQuestion: restoredTimeMap,
     tabSwitches: restoredTabSwitches,
     currentIndex: 0,
@@ -341,6 +384,8 @@ export async function startQuiz({
     isRemedial,
   });
 
+  paletteFilter = 'all';
+  syncPaletteFilterButtons();
   renderQuizScreen();
   await navigate('quiz', { force: true });
 
@@ -428,6 +473,7 @@ function renderQuizScreen() {
         btn.classList.toggle('is-flagged', cur.flagged[qKey]);
         btn.setAttribute('aria-pressed', cur.flagged[qKey] ? 'true' : 'false');
         updateProgressUI();
+        saveQuizDraft(cur);
       },
       onAnswer: handleUserAnswer,
     });
@@ -663,7 +709,7 @@ function updateProgressUI() {
   if (progressWrap) progressWrap.setAttribute('aria-valuenow', String(percent));
 
   const paletteEl = document.getElementById('quiz-palette');
-  updatePaletteState(
+  const stats = updatePaletteState(
     paletteEl,
     quiz.questions,
     quiz.answers,
@@ -671,8 +717,31 @@ function updateProgressUI() {
     quiz.currentIndex,
     getQuizViewMode(),
     quiz.subjectId,
-    quiz.flagged
+    quiz.flagged,
+    paletteFilter
   );
+
+  const filtersEl = document.getElementById('quiz-palette-filters');
+  if (filtersEl && stats) {
+    const allBtn = filtersEl.querySelector('[data-filter="all"]');
+    const unansBtn = filtersEl.querySelector('[data-filter="unanswered"]');
+    const flagBtn = filtersEl.querySelector('[data-filter="flagged"]');
+    if (allBtn) allBtn.textContent = `Tất cả (${stats.total})`;
+    if (unansBtn) unansBtn.textContent = `Chưa làm (${stats.unanswered})`;
+    if (flagBtn) flagBtn.textContent = `Đã gắn cờ (${stats.flaggedCount})`;
+  }
+  const emptyEl = document.getElementById('quiz-palette-empty');
+  if (emptyEl && stats) {
+    emptyEl.hidden = stats.visibleCount > 0;
+  }
+}
+
+function syncPaletteFilterButtons() {
+  document.querySelectorAll('#quiz-palette-filters .palette__filter').forEach((btn) => {
+    const active = /** @type {HTMLElement} */ (btn).dataset.filter === paletteFilter;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
 }
 
 function formatTime(totalSeconds) {
@@ -1208,12 +1277,17 @@ function saveQuizDraft(quiz) {
   if (!quiz?.draftKey || quiz.submitted || quiz.isRetry || quiz.isRemedial) return;
   try {
     const answers = quiz.answers || {};
-    if (Object.keys(answers).length === 0) return;
+    const flagged = {};
+    Object.entries(quiz.flagged || {}).forEach(([k, v]) => {
+      if (v) flagged[k] = true;
+    });
+    if (Object.keys(answers).length === 0 && Object.keys(flagged).length === 0) return;
     localStorage.setItem(
       quiz.draftKey,
       JSON.stringify({
         answers,
         checked: quiz.checked || {},
+        flagged,
         timePerQuestion: quiz.timePerQuestion || {},
         tabSwitches: Number(quiz.tabSwitches) || 0,
         startedAt: quiz.startedAt || Date.now(),

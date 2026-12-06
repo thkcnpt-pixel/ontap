@@ -1114,12 +1114,22 @@ export async function deleteAssignment(assignmentId) {
   const nextLocal = localExams.filter((e) => e.id !== cleanId);
   writeLocalCache(LOCAL_ASSIGNMENTS_KEY, nextLocal);
 
+  // Hủy ngay lịch chấm AI ngầm nếu đây là đề nháp giáo viên vừa xóa (tiết kiệm 100% token)
+  try {
+    const { cancelScheduledRubricEvaluation } = await import('./question-harvester.service.js');
+    cancelScheduledRubricEvaluation(cleanId);
+  } catch { /* ignore */ }
+
   if (isOnline()) {
     try {
       const batch = writeBatch(db);
       batch.delete(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId));
       if (deletedTarget?.code) {
         batch.delete(doc(db, COLLECTIONS.EXAM_CODES, String(deletedTarget.code)));
+      }
+      if (cleanId.startsWith('texam_') || deletedTarget?.isCustomTeacherExam) {
+        batch.delete(doc(db, COLLECTIONS.TEACHER_EXAMS, cleanId));
+        batch.delete(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, cleanId));
       }
       await withTimeout(batch.commit(), TIMEOUT_MS, 'Xóa đề thi');
     } catch (err) {
@@ -1650,14 +1660,18 @@ export async function fetchSubmissionsAndAnalyzeClass(assignmentId, assignmentDo
   const submissions = [...byUid.values()].sort((a, b) => (b.score || 0) - (a.score || 0));
   const report = buildClassPedagogicalAiReport(submissions, assignmentDoc);
 
-  // Tự động chạy Bộ máy Thu nhận Câu hỏi Có Chọn Lọc khi đề riêng đạt >= 10 học sinh nộp bài (chỉ Admin mới ghi overlay)
+  // Tự động chạy Bộ máy Hiệu chỉnh Thực nghiệm khi đề công khai đạt >= 15 bài nộp (cả Giáo viên chủ đề lẫn Admin; riêng ghi Kho chung chỉ chạy khi là Admin)
   let harvestSummary = null;
   const currentUser = getState('user') || auth.currentUser;
-  const isAdminUser = currentUser?.role === 'admin' || currentUser?.email === ADMIN_EMAIL;
-  if (isAdminUser && assignmentDoc?.allowSelectiveHarvest && submissions.length >= 10) {
+  const isAdminOrOwner = currentUser?.role === 'admin'
+    || currentUser?.email === ADMIN_EMAIL
+    || (currentUser?.uid && assignmentDoc?.teacherId === currentUser.uid);
+  if (isAdminOrOwner && assignmentDoc?.allowSelectiveHarvest && submissions.length >= 15) {
     try {
-      const { evaluateAndHarvestExamCandidates } = await import('./question-harvester.service.js');
-      harvestSummary = await evaluateAndHarvestExamCandidates(assignmentId, submissions);
+      const { evaluateAndHarvestExamCandidates, MIN_EMPIRICAL_SAMPLE_SIZE } = await import('./question-harvester.service.js');
+      if (submissions.length >= MIN_EMPIRICAL_SAMPLE_SIZE) {
+        harvestSummary = await evaluateAndHarvestExamCandidates(assignmentId, submissions);
+      }
     } catch (err) {
       console.warn('[classroom] Lỗi kiểm định thăng hạng câu hỏi:', err);
     }

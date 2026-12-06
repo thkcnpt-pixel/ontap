@@ -24,9 +24,11 @@ import {
   ADMIN_EMAIL,
   COLLECTIONS,
   doc,
+  getDoc,
   setDoc,
   updateDoc,
   getDocs,
+  writeBatch,
   collection,
   query,
   where,
@@ -36,33 +38,143 @@ import {
 import { getState } from '../core/state.js';
 import {
   loadQuestions,
+  loadTopics,
   packIdOf,
   upsertQuestionsToPackOverlay,
 } from './data.service.js';
 
+function stripUndefinedDeep(val) {
+  if (Array.isArray(val)) return val.map(stripUndefinedDeep);
+  if (val && typeof val === 'object' && Object.getPrototypeOf(val) === Object.prototype) {
+    const out = {};
+    Object.keys(val).forEach((k) => {
+      if (val[k] !== undefined) out[k] = stripUndefinedDeep(val[k]);
+    });
+    return out;
+  }
+  return val;
+}
+
 const LOCAL_CANDIDATES_KEY = 'thkc_candidate_questions_v1';
 const LOCAL_REPORTS_KEY = 'thkc_question_reports_v1';
-export const MIN_EMPIRICAL_SAMPLE_SIZE = 10;
+const LOCAL_TEACHER_EXAMS_KEY = 'thkc_teacher_custom_exams_v1';
+export const MIN_EMPIRICAL_SAMPLE_SIZE = 15;
+
+const scheduledRubricTimers = new Map();
+const inFlightRubricExams = new Set();
 
 /* --------------------------------------------------------------------------
-   1. TOÁN HỌC CHỐNG TRÙNG LẶP (SHINGLES JACCARD + SIMHASH) & POINT-BISERIAL
+   1. TOÁN HỌC CHỐNG TRÙNG LẶP 4 CHỮ KÝ (IDF JACCARD + SIMHASH) & POINT-BISERIAL
    -------------------------------------------------------------------------- */
 
-function normalizeForSimilarity(text) {
-  return String(text || '')
-    .toLowerCase()
+const SUPERSCRIPT_MAP = {
+  '⁰': '^0', '¹': '^1', '²': '^2', '³': '^3', '⁴': '^4',
+  '⁵': '^5', '⁶': '^6', '⁷': '^7', '⁸': '^8', '⁹': '^9',
+  '⁺': '+', '⁻': '-',
+};
+const SUBSCRIPT_MAP = {
+  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
+  '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+};
+
+const COMMON_STOP_WORDS = new Set([
+  'cua', 'cho', 'trong', 'cac', 'mot', 'hai', 'ba', 'bon', 'khi', 'nao', 'sau',
+  'day', 'nhu', 'voi', 'tai', 'theo', 'tren', 'duoi', 'biet', 'rằng', 'rang',
+  'hay', 'tim', 'tinh', 'gia', 'tri', 'ket', 'qua', 'phuong', 'an', 'cau', 'hoi',
+  'cong', 'tru', 'bang', 'mu', '<n>',
+]);
+
+// Các cụm điều kiện phụ / hằng số tham chiếu / lời dẫn mẫu không làm đổi bản chất câu hỏi
+const EXAM_BOILERPLATE_PATTERNS = [
+  /\((?:cho|biết|cho biết)?\s*(?:nguyên tử khối|ntk|khối lượng mol)[^)]{0,160}\)/giu,
+  /(?:cho|biết|cho biết)\s*(?:nguyên tử khối|ntk|khối lượng mol)\s*(?:của các nguyên tố)?\s*[:=]?\s*(?:[a-z]{1,2}\s*=\s*\d+(?:[.,]\d+)?[\s;,]*){2,}/giu,
+  /bỏ qua\s+(?:mọi\s+)?(?:ma sát|lực cản|sức cản(?:\s+của)?\s+không khí|khối lượng(?:\s+của)?\s+(?:dây|ròng rọc|lò xo|thanh)|điện trở\s+dây\s+nối)/giu,
+  /(?:ở|trong|đo ở)?\s*điều kiện tiêu chuẩn|\bđktc\b|\bđkc\b/giu,
+  /lấy\s*g\s*(?:=|\\approx|≈)\s*(?:9[.,]8\d*|10)\s*(?:m\s*\/\s*s\s*(?:\^?\s*2|²)|m\s*[.·]\s*s\s*(?:\^?\s*-2|⁻²))?/giu,
+  /lấy\s*(?:\\pi|pi|π)\s*(?:=|\\approx|≈)\s*3[.,]14\d*/giu,
+  /\b(?:cho biết rằng|biết rằng|giả sử rằng|hãy xác định|hãy cho biết|chọn phương án trả lời)\b/giu,
+];
+
+/**
+ * Chuẩn hóa sâu văn bản câu hỏi/đáp án (đồng nhất Unicode, LaTeX, số thập phân và gọt thông số phụ).
+ */
+export function normalizeForSimilarity(text, { stripBoilerplate = true } = {}) {
+  let s = String(text || '').normalize('NFC').toLowerCase();
+  if (!s) return '';
+
+  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, (ch) => SUPERSCRIPT_MAP[ch] || ch);
+  s = s.replace(/[₀₁₂₃₄₅₆₇₈₉]/g, (ch) => SUBSCRIPT_MAP[ch] || ch);
+
+  if (stripBoilerplate) {
+    for (const rx of EXAM_BOILERPLATE_PATTERNS) {
+      s = s.replace(rx, ' ');
+    }
+  }
+
+  return s
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/\\(?:d|t)frac\b/g, '\\frac')
+    .replace(/\\(?:left|right|displaystyle|mathrm|mathbf|mathit|text)\b/g, ' ')
+    .replace(/([a-z])_\{?(\d+)\}?/g, '$1$2')
     .replace(/\$+/g, ' ')
+    .replace(/\\cdot|[×·∗*]/g, ' * ')
+    .replace(/(\d+(?:\.\d+)?)\s*\*\s*([\p{L}])/gu, '$1 $2')
+    .replace(/(\d+(?:\.\d+)?)([\p{L}])/gu, '$1 $2')
     .replace(/\+/g, ' cong ')
-    .replace(/-/g, ' tru ')
+    .replace(/[-−–—]/g, ' tru ')
     .replace(/\^/g, ' mu ')
+    .replace(/=/g, ' bang ')
     .replace(/\\([a-z]+)/g, ' $1 ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{N}.]+/gu, ' ')
+    .replace(/\.(?!\d)/g, ' ')
+    .replace(/(?<!\d)\./g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function buildWordShingles(normText, k = 3) {
+function extractNumbersAndMask(normText) {
+  if (!normText) return { masked: '', numbers: [] };
+  const numbers = [];
+  const masked = normText.replace(/(?<![\p{L}])\d+(?:\.\d+)?(?![\p{L}])/gu, (rawNum) => {
+    const cleanNum = String(Number(rawNum));
+    numbers.push(Number.isFinite(Number(rawNum)) ? cleanNum : rawNum);
+    return '<n>';
+  });
+  return { masked: masked.replace(/\s+/g, ' ').trim(), numbers };
+}
+
+function computeSimHash32Int(tokens = []) {
+  const bits = new Array(32).fill(0);
+  for (let t = 0; t < tokens.length; t += 1) {
+    const w = tokens[t];
+    if (!w) continue;
+    const weight = COMMON_STOP_WORDS.has(w) ? 1 : 2;
+    let h = 2166136261;
+    for (let i = 0; i < w.length; i += 1) {
+      h ^= w.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    for (let b = 0; b < 32; b += 1) {
+      bits[b] += ((h >>> b) & 1) ? weight : -weight;
+    }
+  }
+  let out = 0;
+  for (let b = 0; b < 32; b += 1) {
+    if (bits[b] > 0) out |= (1 << b);
+  }
+  return out >>> 0;
+}
+
+function hammingDistance32(a, b) {
+  let x = (a ^ b) >>> 0;
+  x -= (x >>> 1) & 0x55555555;
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+function buildWordShingles(normText, k = 2) {
   const words = normText.split(' ').filter(Boolean);
+  if (!words.length) return new Set();
   if (words.length <= k) return new Set([words.join(' ')]);
   const set = new Set();
   for (let i = 0; i <= words.length - k; i += 1) {
@@ -72,8 +184,100 @@ function buildWordShingles(normText, k = 3) {
 }
 
 /**
- * Độ tương đồng văn bản kết hợp Tập từ & Cụm 2 từ (Bigram + Unigram Jaccard: 0.0 -> 1.0),
- * giúp phát hiện chính xác câu trùng lặp (> 80%) kể cả khi thay đổi nhẹ hư từ ("của", "cho"...).
+ * Xây dựng bộ 4 chữ ký chuẩn hóa cho 1 câu hỏi:
+ * - `coreStem`: Thân đề đã gọt nhiễu & thông số phụ.
+ * - `sortedOptionsSig`: Tập phương án lựa chọn / mệnh đề Đúng-Sai đã sắp xếp (chống đảo A/B/C/D).
+ * - `structureMask`: Khung cấu trúc bài toán sau khi thay số liệu thành `<n>`.
+ * - `numberVec`: Vector số liệu cốt lõi trích từ đề bài.
+ */
+export function buildQuestionSignatures(q) {
+  const rawQuestion = String(q?.question || '');
+  const isNegativeStem = /\b(?:không\s+đúng|chưa\s+đúng|không\s+phải|ngoại\s+trừ|sai|not\s+true|incorrect|except|false)\b/iu.test(rawQuestion);
+  const stem = normalizeForSimilarity(rawQuestion, { stripBoilerplate: true });
+  let optionParts = [];
+  if (q?.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length) {
+    optionParts = q.statements
+      .map((s) => normalizeForSimilarity(typeof s === 'string' ? s : s?.text || '', { stripBoilerplate: true }))
+      .filter(Boolean)
+      .sort();
+  } else if (Array.isArray(q?.options) && q.options.length) {
+    optionParts = q.options
+      .map((o) => normalizeForSimilarity(typeof o === 'string' ? o : o?.text || '', { stripBoilerplate: true }))
+      .filter(Boolean)
+      .sort();
+  }
+  const sortedOptionsSig = optionParts.join(' | ');
+  const fullCanonical = sortedOptionsSig ? `${stem} || ${sortedOptionsSig}` : stem;
+
+  const stemExtracted = extractNumbersAndMask(
+    q?.type === 'truefalse' && sortedOptionsSig ? `${stem} ${sortedOptionsSig}` : stem
+  );
+  const fullMaskExtracted = extractNumbersAndMask(fullCanonical);
+
+  const fullWords = fullCanonical.split(' ').filter((w) => w && w !== '||' && w !== '|');
+  const maskWords = fullMaskExtracted.masked.split(' ').filter((w) => w && w !== '||' && w !== '|');
+
+  const fullHashInt = computeSimHash32Int(fullWords);
+  const maskHashInt = computeSimHash32Int(maskWords);
+
+  const stemCandidates = [...new Set(stem.split(' ').filter((w) => w.length >= 3 && !COMMON_STOP_WORDS.has(w)))]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 3);
+  const fullCandidates = [...new Set(maskWords.filter((w) => w.length >= 3 && !COMMON_STOP_WORDS.has(w)))]
+    .sort((a, b) => b.length - a.length);
+  const rareTokens = [...new Set([...stemCandidates, ...fullCandidates])].slice(0, 7);
+
+  return {
+    coreStem: stem,
+    isNegativeStem,
+    sortedOptionsSig,
+    hasOptions: optionParts.length > 0,
+    fullCanonical,
+    structureMask: fullMaskExtracted.masked,
+    numberVec: stemExtracted.numbers,
+    numberKey: stemExtracted.numbers.join(','),
+    fullWordsSet: new Set(fullWords),
+    fullBigrams: buildWordShingles(fullWords.join(' '), 2),
+    maskWordsSet: new Set(maskWords),
+    maskBigrams: buildWordShingles(maskWords.join(' '), 2),
+    stemWordsSet: new Set(stem.split(' ').filter(Boolean)),
+    optionsWordsSet: new Set(sortedOptionsSig.split(' ').filter((w) => w && w !== '|')),
+    fullHashInt,
+    maskHashInt,
+    simHashHex: fullHashInt.toString(16).padStart(8, '0'),
+    rareTokens,
+  };
+}
+
+function weightedSetJaccard(setA, setB, idfMap = null) {
+  if (!setA.size || !setB.size) return 0;
+  let interW = 0;
+  let unionW = 0;
+  const weightOf = (tok) => (idfMap && idfMap.get(tok)) || (COMMON_STOP_WORDS.has(tok) ? 0.7 : 1.4);
+
+  setA.forEach((tok) => {
+    const w = weightOf(tok);
+    unionW += w;
+    if (setB.has(tok)) interW += w;
+  });
+  setB.forEach((tok) => {
+    if (!setA.has(tok)) unionW += weightOf(tok);
+  });
+  return unionW > 0 ? interW / unionW : 0;
+}
+
+function plainSetJaccard(setA, setB) {
+  if (!setA.size || !setB.size) return 0;
+  let inter = 0;
+  setA.forEach((tok) => {
+    if (setB.has(tok)) inter += 1;
+  });
+  const union = setA.size + setB.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+/**
+ * Độ tương đồng văn bản kết hợp Tập từ có trọng số & Cụm 2 từ (0.0 -> 1.0).
  */
 export function computeTextSimilarity(textA, textB) {
   const normA = normalizeForSimilarity(textA);
@@ -81,24 +285,11 @@ export function computeTextSimilarity(textA, textB) {
   if (!normA || !normB) return 0;
   if (normA === normB) return 1.0;
 
-  const setA2 = buildWordShingles(normA, 2);
-  const setB2 = buildWordShingles(normB, 2);
-  let inter2 = 0;
-  setA2.forEach((tok) => {
-    if (setB2.has(tok)) inter2 += 1;
-  });
-  const union2 = setA2.size + setB2.size - inter2;
-  const j2 = union2 > 0 ? inter2 / union2 : 0;
-
-  const setA1 = new Set(normA.split(' ').filter(Boolean));
-  const setB1 = new Set(normB.split(' ').filter(Boolean));
-  let inter1 = 0;
-  setA1.forEach((tok) => {
-    if (setB1.has(tok)) inter1 += 1;
-  });
-  const union1 = setA1.size + setB1.size - inter1;
-  const j1 = union1 > 0 ? inter1 / union1 : 0;
-
+  const j2 = plainSetJaccard(buildWordShingles(normA, 2), buildWordShingles(normB, 2));
+  const j1 = weightedSetJaccard(
+    new Set(normA.split(' ').filter(Boolean)),
+    new Set(normB.split(' ').filter(Boolean))
+  );
   return Math.round((0.55 * j2 + 0.45 * j1) * 1000) / 1000;
 }
 
@@ -107,22 +298,197 @@ export function computeTextSimilarity(textA, textB) {
  */
 export function computeSimHashHex(text) {
   const words = normalizeForSimilarity(text).split(' ').filter(Boolean);
-  const bits = new Array(32).fill(0);
-  words.forEach((w) => {
-    let h = 2166136261;
-    for (let i = 0; i < w.length; i += 1) {
-      h ^= w.charCodeAt(i);
-      h = Math.imul(h, 16777619);
+  return computeSimHash32Int(words).toString(16).padStart(8, '0');
+}
+
+const VARIANT_ELIGIBLE_SUBJECTS = new Set(['toan', 'vatly', 'hoahoc', 'sinhhoc', 'tinhoc']);
+
+/**
+ * Xây chỉ mục băm ngược + trọng số IDF trên tập câu hỏi đối chiếu để lọc ứng viên siêu tốc (< 2ms).
+ */
+export function createSimilaritySearchIndex(initialItems = []) {
+  const entries = [];
+  const tokenToIndices = new Map();
+  const docFreq = new Map();
+  let idfCacheDirty = true;
+  let idfMap = new Map();
+
+  const addQuestion = (q) => {
+    if (!q || !q.question) return;
+    const sig = buildQuestionSignatures(q);
+    const idx = entries.length;
+    entries.push({ q, sig });
+
+    sig.fullWordsSet.forEach((tok) => {
+      docFreq.set(tok, (docFreq.get(tok) || 0) + 1);
+    });
+    sig.rareTokens.forEach((tok) => {
+      let bucket = tokenToIndices.get(tok);
+      if (!bucket) {
+        bucket = [];
+        tokenToIndices.set(tok, bucket);
+      }
+      bucket.push(idx);
+    });
+    idfCacheDirty = true;
+  };
+
+  const ensureIdf = () => {
+    if (!idfCacheDirty) return idfMap;
+    idfMap = new Map();
+    const totalDocs = Math.max(10, entries.length);
+    docFreq.forEach((df, tok) => {
+      if (COMMON_STOP_WORDS.has(tok)) {
+        idfMap.set(tok, 0.65);
+      } else {
+        const w = Math.min(3.2, Math.max(1.0, 1 + Math.log((totalDocs + 1) / (df + 1)) * 0.65));
+        idfMap.set(tok, w);
+      }
+    });
+    idfCacheDirty = false;
+    return idfMap;
+  };
+
+  /**
+   * Đối chiếu 1 câu hỏi mới với toàn bộ chỉ mục và phân thành 4 nhánh:
+   * `DUPLICATE` | `VARIANT` | `NEW_OPTIONS` | `UNIQUE`.
+   */
+  const classifyAgainstIndex = (q, subjectId = 'toan') => {
+    const sig = buildQuestionSignatures(q);
+    if (!entries.length || !sig.coreStem) {
+      return { relation: 'UNIQUE', maxSim: 0, maskSim: 0, matchedQuestion: null, sig };
     }
-    for (let b = 0; b < 32; b += 1) {
-      bits[b] += ((h >>> b) & 1) ? 1 : -1;
+
+    const candidateIndices = new Set();
+    const maxBucketScan = Math.max(120, Math.floor(entries.length * 0.12));
+    sig.rareTokens.forEach((tok) => {
+      const bucket = tokenToIndices.get(tok);
+      if (bucket && bucket.length <= maxBucketScan) {
+        for (let i = 0; i < bucket.length; i += 1) candidateIndices.add(bucket[i]);
+      }
+    });
+
+    // Bổ sung quét khoảng cách bit SimHash chặt (<= 6/32 bit) để bắt câu cực ngắn không có từ hiếm
+    for (let i = 0; i < entries.length; i += 1) {
+      if (candidateIndices.has(i)) continue;
+      const eSig = entries[i].sig;
+      if (
+        hammingDistance32(sig.fullHashInt, eSig.fullHashInt) <= 6
+        || hammingDistance32(sig.maskHashInt, eSig.maskHashInt) <= 6
+      ) {
+        candidateIndices.add(i);
+      }
     }
-  });
-  let out = 0;
-  for (let b = 0; b < 32; b += 1) {
-    if (bits[b] > 0) out |= (1 << b);
-  }
-  return (out >>> 0).toString(16).padStart(8, '0');
+
+    const weights = ensureIdf();
+    let bestDup = { sim: 0, q: null };
+    let bestVariant = { maskSim: 0, fullSim: 0, q: null };
+    let bestNewOpts = { stemSim: 0, fullSim: 0, q: null };
+    let overallMaxSim = 0;
+
+    const cleanSubj = String(subjectId || q?.subjectId || 'toan').toLowerCase();
+    const allowVariant = VARIANT_ELIGIBLE_SUBJECTS.has(cleanSubj);
+
+    for (const idx of candidateIndices) {
+      const { q: refQ, sig: refSig } = entries[idx];
+      if ((q?.part || 1) !== (refQ?.part || 1)) continue;
+
+      const fullSim = sig.fullCanonical === refSig.fullCanonical
+        ? 1.0
+        : (0.55 * plainSetJaccard(sig.fullBigrams, refSig.fullBigrams)
+          + 0.45 * weightedSetJaccard(sig.fullWordsSet, refSig.fullWordsSet, weights));
+
+      if (fullSim > overallMaxSim) overallMaxSim = fullSim;
+
+      const stemSim = sig.coreStem === refSig.coreStem
+        ? 1.0
+        : weightedSetJaccard(sig.stemWordsSet, refSig.stemWordsSet, weights);
+
+      const optionsSim = (sig.hasOptions && refSig.hasOptions)
+        ? (sig.sortedOptionsSig === refSig.sortedOptionsSig
+          ? 1.0
+          : weightedSetJaccard(sig.optionsWordsSet, refSig.optionsWordsSet, weights))
+        : 1.0;
+
+      // Chống xóa oan câu cùng thân đề ("Phát biểu nào sau đây đúng?") nhưng khác hẳn bộ đáp án
+      if (sig.hasOptions && refSig.hasOptions && stemSim >= 0.88 && optionsSim < 0.65) {
+        if (fullSim > bestNewOpts.fullSim) {
+          bestNewOpts = { stemSim, fullSim, q: refQ };
+        }
+        continue;
+      }
+
+      // Bảo vệ cực tính câu hỏi: câu hỏi tìm ý "ĐÚNG" và câu hỏi tìm ý "SAI / KHÔNG ĐÚNG" trên cùng 4 đáp án không bao giờ bị xóa nhầm là trùng
+      if (sig.isNegativeStem !== refSig.isNegativeStem) {
+        if (fullSim >= 0.85 && fullSim > bestNewOpts.fullSim) {
+          bestNewOpts = { stemSim, fullSim, q: refQ };
+        }
+        continue;
+      }
+
+      const sameNumbers = sig.numberKey === refSig.numberKey;
+      const isNoNumberTheoryDup = sig.numberVec.length === 0 && refSig.numberVec.length === 0 && fullSim >= 0.84 && optionsSim >= 0.78;
+      const isParameterizedDup = sameNumbers && fullSim >= 0.82 && optionsSim >= 0.75;
+      const isNearExactDup = fullSim >= 0.93 && sameNumbers;
+
+      if (isNearExactDup || isParameterizedDup || isNoNumberTheoryDup) {
+        if (fullSim > bestDup.sim) {
+          bestDup = { sim: fullSim, q: refQ };
+        }
+        if (fullSim >= 0.97) break;
+        continue;
+      }
+
+      // Nhận diện câu Biến thể đổi số (cùng khung bài toán >= 88%, khác số liệu) -> kế thừa miễn phí mức độ
+      if (allowVariant && sig.numberVec.length > 0 && !sameNumbers) {
+        const maskSim = sig.structureMask === refSig.structureMask
+          ? 1.0
+          : (0.55 * plainSetJaccard(sig.maskBigrams, refSig.maskBigrams)
+            + 0.45 * weightedSetJaccard(sig.maskWordsSet, refSig.maskWordsSet, weights));
+        if (maskSim >= 0.88 && maskSim > bestVariant.maskSim) {
+          bestVariant = { maskSim, fullSim, q: refQ };
+        }
+      }
+    }
+
+    if (bestDup.q) {
+      return {
+        relation: 'DUPLICATE',
+        maxSim: Math.round(bestDup.sim * 1000) / 1000,
+        maskSim: Math.round(bestDup.sim * 1000) / 1000,
+        matchedQuestion: bestDup.q,
+        sig,
+      };
+    }
+    if (bestVariant.q) {
+      return {
+        relation: 'VARIANT',
+        maxSim: Math.round(bestVariant.fullSim * 1000) / 1000,
+        maskSim: Math.round(bestVariant.maskSim * 1000) / 1000,
+        matchedQuestion: bestVariant.q,
+        sig,
+      };
+    }
+    if (bestNewOpts.q) {
+      return {
+        relation: 'NEW_OPTIONS',
+        maxSim: Math.round(bestNewOpts.fullSim * 1000) / 1000,
+        maskSim: 0,
+        matchedQuestion: bestNewOpts.q,
+        sig,
+      };
+    }
+    return {
+      relation: 'UNIQUE',
+      maxSim: Math.round(overallMaxSim * 1000) / 1000,
+      maskSim: 0,
+      matchedQuestion: null,
+      sig,
+    };
+  };
+
+  initialItems.forEach(addQuestion);
+  return { addQuestion, classifyAgainstIndex };
 }
 
 /**
@@ -146,9 +512,14 @@ export function computeItemPsychometrics(questionId, submissions = []) {
 
   const rightScores = [];
   const wrongScores = [];
+  const itemTimes = [];
 
   submissions.forEach((sub) => {
     const detail = sub.details?.[questionId];
+    const tSec = Number(sub.timePerQuestion?.[questionId]);
+    if (Number.isFinite(tSec) && tSec > 0 && tSec <= 600) {
+      itemTimes.push(tSec);
+    }
     let isRight = false;
     if (detail && typeof detail.maxPoints === 'number' && detail.maxPoints > 0) {
       isRight = (Number(detail.points) || 0) >= detail.maxPoints * 0.5;
@@ -159,6 +530,11 @@ export function computeItemPsychometrics(questionId, submissions = []) {
     if (isRight) rightScores.push(Number(sub.score) || 0);
     else wrongScores.push(Number(sub.score) || 0);
   });
+
+  itemTimes.sort((a, b) => a - b);
+  const medianTimeSec = itemTimes.length > 0
+    ? Math.round(itemTimes[Math.floor(itemTimes.length / 2)])
+    : null;
 
   const p = rightScores.length / n;
   let rPb = 0;
@@ -181,7 +557,61 @@ export function computeItemPsychometrics(questionId, submissions = []) {
     p: Math.round(p * 1000) / 1000,
     rPb: Math.round(rPb * 1000) / 1000,
     calibratedB,
+    ...(medianTimeSec !== null ? { medianTimeSec } : {}),
   };
+}
+
+const LEVEL_TO_RANK = { NB: 1, TH: 2, VD: 3, VDC: 4 };
+const RANK_TO_LEVEL = [null, 'NB', 'TH', 'VD', 'VDC'];
+
+/**
+ * Tự hiệu chỉnh mượt mức độ nhận thức từ dữ liệu thực nghiệm của học sinh (`p`, `rPb`, `medianTimeSec`).
+ * Chỉ dịch chuyển khi độ phân biệt tốt (`rPb >= 0.20`) và giới hạn tối đa ±1 bậc mỗi chu kỳ để chống nhiễu mẫu nhỏ.
+ * @param {string} baseLevel
+ * @param {{sampleSize:number, p:number, rPb:number, medianTimeSec?:number}} metrics
+ * @returns {'NB'|'TH'|'VD'|'VDC'}
+ */
+export function calibrateLevelByPsychometrics(baseLevel, metrics) {
+  const startRank = LEVEL_TO_RANK[baseLevel] || 2;
+  if (!metrics || metrics.sampleSize < MIN_EMPIRICAL_SAMPLE_SIZE || metrics.rPb < 0.20) {
+    return RANK_TO_LEVEL[startRank];
+  }
+
+  const { p, rPb, sampleSize, medianTimeSec } = metrics;
+  let empRank = 2;
+  if (p >= 0.78 && (!medianTimeSec || medianTimeSec <= 40)) empRank = 1;
+  else if (p >= 0.55) empRank = 2;
+  else if (p >= 0.30) empRank = 3;
+  else if (rPb >= 0.25) empRank = 4;
+  else empRank = 3;
+
+  // Nếu thời gian làm trung vị rất dài (>75s) và tỷ lệ đúng dưới 60% thì tối thiểu là VD
+  if (medianTimeSec && medianTimeSec >= 75 && p < 0.60 && empRank < 3) {
+    empRank = 3;
+  }
+
+  const diff = empRank - startRank;
+  if (Math.abs(diff) >= 2 || (sampleSize >= 25 && rPb >= 0.30 && Math.abs(diff) >= 1)) {
+    const nextRank = Math.min(4, Math.max(1, startRank + Math.sign(diff)));
+    return RANK_TO_LEVEL[nextRank];
+  }
+  return RANK_TO_LEVEL[startRank];
+}
+
+/**
+ * Đúc lại mã ID định tuyến chuẩn Pack (`TGVxx-{SUBJ}-{TOPIC}-{FINAL_LEVEL}-{SEQ}`) ngay trước khi đưa vào `question_packs_overlay`
+ * để regex tra cứu trong `data.service.js` định tuyến đúng 100% tới Pack mới sau khi hiệu chỉnh mức độ.
+ */
+export function rewritePromotedQuestionId(rawId, targetPackId) {
+  const cleanId = String(rawId || '').trim();
+  const cleanPack = String(targetPackId || '').trim().toUpperCase();
+  if (!cleanPack) return cleanId;
+  const m = cleanId.match(/^(T[A-Z0-9]+)-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-(\d+)$/i);
+  if (m) {
+    return `${m[1].toUpperCase()}-${cleanPack}-${m[2]}`;
+  }
+  const seq = String(Date.now() % 900000).padStart(6, '0');
+  return `TGV00-${cleanPack}-${seq}`;
 }
 
 function hasValidExplanationAndLatex(q) {
@@ -216,88 +646,450 @@ function writeLocalList(key, list) {
 
 /**
  * Giai đoạn A: Đưa các câu hỏi từ Đề Riêng Giáo Viên (khi bật `allowSelectiveHarvest`)
- * vào kho ứng viên `candidate_questions`, tự động đối chiếu trùng lặp > 80% với kho hiện tại.
+ * vào kho ứng viên `candidate_questions`:
+ * - Lọc trùng 4 chữ ký (SimHash + IDF Jaccard) trên cả Kho chính lẫn Kho ứng viên hiện có.
+ * - Tự động kế thừa miễn phí `topicId` + `levelId` + `stmtLevels` cho câu Biến thể đổi số (`VARIANT`, 0 token).
+ * - Gom ghi Firestore bằng `writeBatch` (thay thế vòng lặp `setDoc` tuần tự).
  * @param {Object} teacherExamDoc
  * @param {Array<Object>} preparedQuestions
  */
 export async function stageCandidateQuestionsFromTeacherExam(teacherExamDoc, preparedQuestions = []) {
   if (!teacherExamDoc?.allowSelectiveHarvest || !Array.isArray(preparedQuestions) || !preparedQuestions.length) {
-    return { staged: 0, duplicates: 0 };
+    return { staged: 0, duplicates: 0, variantsInherited: 0, needsAiCount: 0 };
   }
+
+  const subjectId = String(teacherExamDoc.subjectId || 'toan').toLowerCase();
+
+  // Tối ưu băng thông: chỉ tải đúng các chuyên đề xuất hiện trong đề nếu tất cả câu đều đã rõ chuyên đề
+  const specificTopics = [...new Set(
+    preparedQuestions
+      .map((q) => q?.topicId)
+      .filter((tid) => tid && tid !== 'CHUNG' && tid !== 'CUSTOM')
+  )];
+  const hasAmbiguousTopic = preparedQuestions.some((q) => !q?.topicId || q.topicId === 'CHUNG' || q.topicId === 'CUSTOM');
 
   let existingBankPool = [];
   try {
-    existingBankPool = await loadQuestions(teacherExamDoc.subjectId, {});
+    if (!hasAmbiguousTopic && specificTopics.length > 0 && specificTopics.length <= 6) {
+      const topicLists = await Promise.all(
+        specificTopics.map((topicId) => loadQuestions(subjectId, { topicId }).catch(() => []))
+      );
+      existingBankPool = topicLists.flat();
+    } else {
+      existingBankPool = await loadQuestions(subjectId, {});
+    }
   } catch { /* ignore */ }
 
   const localCandidates = readLocalList(LOCAL_CANDIDATES_KEY);
   const byId = new Map(localCandidates.map((c) => [c.id, c]));
 
+  // Đưa cả các câu ứng viên đang chờ duyệt của cùng môn vào chỉ mục để bắt trùng chéo giữa các đề mới đăng
+  let remoteSubjectCandidates = [];
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    try {
+      const snap = await getDocs(query(
+        collection(db, COLLECTIONS.CANDIDATE_QUESTIONS),
+        where('subjectId', '==', subjectId),
+        limit(120)
+      ));
+      snap.forEach((d) => {
+        const data = { id: d.id, ...d.data() };
+        remoteSubjectCandidates.push(data);
+      });
+    } catch { /* ignore */ }
+  }
+
+  const activeCandidateQuestions = [...byId.values(), ...remoteSubjectCandidates]
+    .filter((c) => c?.subjectId === subjectId && c?.status !== 'rejected_duplicate' && c?.questionData?.question)
+    .map((c) => c.questionData);
+
+  const searchIndex = createSimilaritySearchIndex([...existingBankPool, ...activeCandidateQuestions]);
+
   let staged = 0;
   let duplicates = 0;
+  let variantsInherited = 0;
+  let needsAiCount = 0;
+  const docsToWrite = [];
+  const validLevels = new Set(['NB', 'TH', 'VD', 'VDC']);
 
   for (const q of preparedQuestions) {
-    let maxSim = 0;
-    let duplicateOfId = null;
+    const matchRes = searchIndex.classifyAgainstIndex(q, subjectId);
+    const { relation, maxSim, maskSim, matchedQuestion, sig } = matchRes;
+    const isDup = relation === 'DUPLICATE';
 
-    // Quét nhanh trong cùng chuyên đề trước để tối ưu tốc độ
-    const sameTopicPool = existingBankPool.filter((bq) => bq.topicId === q.topicId);
-    const checkPool = sameTopicPool.length > 0 ? sameTopicPool : existingBankPool.slice(0, 250);
+    let finalTopicId = q.topicId;
+    let finalLevelId = q.levelId;
+    let evalSource = q.evalSource || 'needs_ai_rubric';
+    let enrichedQuestionData = { ...q };
 
-    for (const bq of checkPool) {
-      const sim = computeTextSimilarity(q.question, bq.question);
-      if (sim > maxSim) {
-        maxSim = sim;
-        duplicateOfId = bq.id;
+    if (isDup) {
+      duplicates += 1;
+      evalSource = 'duplicate_skipped';
+    } else {
+      staged += 1;
+      if (relation === 'VARIANT' && matchedQuestion) {
+        if (matchedQuestion.topicId && matchedQuestion.topicId !== 'CUSTOM' && matchedQuestion.topicId !== 'CHUNG') {
+          finalTopicId = matchedQuestion.topicId;
+        }
+        if (validLevels.has(matchedQuestion.levelId)) {
+          finalLevelId = matchedQuestion.levelId;
+          evalSource = 'inherited_variant';
+          variantsInherited += 1;
+        } else {
+          evalSource = 'needs_ai_rubric';
+          needsAiCount += 1;
+        }
+        enrichedQuestionData = {
+          ...enrichedQuestionData,
+          topicId: finalTopicId,
+          levelId: finalLevelId,
+          ...(matchedQuestion.skill && !enrichedQuestionData.skill ? { skill: matchedQuestion.skill } : {}),
+          ...(matchedQuestion.stmtLevels && !enrichedQuestionData.stmtLevels ? { stmtLevels: matchedQuestion.stmtLevels } : {}),
+          evalSource,
+          variantOfId: matchedQuestion.id || null,
+        };
+      } else {
+        if (evalSource !== 'ai_rubric') {
+          evalSource = 'needs_ai_rubric';
+          needsAiCount += 1;
+        }
+        enrichedQuestionData = {
+          ...enrichedQuestionData,
+          evalSource,
+        };
       }
-      if (maxSim > 0.82) break;
+      // Thêm ngay câu vừa chấp nhận vào chỉ mục để bắt luôn câu bị lặp ngay trong cùng 1 file .docx
+      searchIndex.addQuestion(enrichedQuestionData);
     }
 
-    const isDup = maxSim > 0.80;
-    if (isDup) duplicates += 1;
-    else staged += 1;
+    let decisionNote = null;
+    if (relation === 'VARIANT' && matchedQuestion) {
+      decisionNote = `Biến thể đổi số (${Math.round(maskSim * 100)}% cùng khung với ${matchedQuestion.id}) — kế thừa miễn phí mức ${finalLevelId}.`;
+    } else if (relation === 'NEW_OPTIONS' && matchedQuestion) {
+      decisionNote = `Cùng câu dẫn với ${matchedQuestion.id} nhưng bộ đáp án mới — chờ AI chấm theo bộ sườn.`;
+    }
 
-    const candidateDoc = {
-      id: q.id,
-      examId: teacherExamDoc.id,
-      examTitle: teacherExamDoc.title,
-      subjectId: q.subjectId,
-      topicId: q.topicId,
-      levelId: q.levelId,
-      targetPackId: packIdOf(q.subjectId, q.topicId, q.levelId),
-      simHash: computeSimHashHex(q.question),
+    const candidateDoc = stripUndefinedDeep({
+      id: String(q.id || ''),
+      examId: String(teacherExamDoc.id || ''),
+      examTitle: String(teacherExamDoc.title || '').slice(0, 200),
+      subjectId,
+      topicId: String(finalTopicId || 'CHUNG'),
+      levelId: String(finalLevelId || 'TH'),
+      targetPackId: String(packIdOf(subjectId, finalTopicId, finalLevelId) || ''),
+      simHash: sig.simHashHex,
       maxSimilarity: maxSim,
-      duplicateOfId: isDup ? duplicateOfId : null,
+      duplicateOfId: isDup ? (matchedQuestion?.id || null) : null,
       status: isDup ? 'rejected_duplicate' : 'candidate',
-      rejectReason: isDup ? `Trùng lặp ${Math.round(maxSim * 100)}% với câu ${duplicateOfId}` : null,
-      metrics: { sampleSize: 0, p: null, rPb: null, calibratedB: null },
-      contributorUid: q.contributorUid || teacherExamDoc.teacherId,
-      contributorName: q.contributorName || teacherExamDoc.teacherName,
-      questionData: q,
+      rejectReason: isDup ? `Trùng lặp bản chất (${Math.round(maxSim * 100)}%) với câu ${matchedQuestion?.id || ''}`.slice(0, 480) : null,
+      decisionNote: decisionNote ? decisionNote.slice(0, 480) : null,
+      metrics: {
+        sampleSize: 0,
+        p: null,
+        rPb: null,
+        calibratedB: null,
+        relation,
+        evalSource,
+        ...(relation === 'VARIANT' && matchedQuestion?.id ? { variantOfId: matchedQuestion.id } : {}),
+      },
+      contributorUid: String(q.contributorUid || teacherExamDoc.teacherId || ''),
+      contributorName: String(q.contributorName || teacherExamDoc.teacherName || 'Giáo viên').slice(0, 100),
+      questionData: enrichedQuestionData,
       createdAt: Date.now(),
-    };
+    });
 
     byId.set(candidateDoc.id, candidateDoc);
+    docsToWrite.push(candidateDoc);
+  }
 
-    if (typeof navigator === 'undefined' || navigator.onLine) {
+  // Ghi hàng loạt lên Firestore theo lô tối đa 450 câu / writeBatch (tránh N lượt mạng tuần tự)
+  if ((typeof navigator === 'undefined' || navigator.onLine) && docsToWrite.length > 0) {
+    const CHUNK = 450;
+    for (let i = 0; i < docsToWrite.length; i += CHUNK) {
       try {
-        await setDoc(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, candidateDoc.id), {
-          ...candidateDoc,
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
+        const batch = writeBatch(db);
+        const slice = docsToWrite.slice(i, i + CHUNK);
+        slice.forEach((candidateDoc) => {
+          batch.set(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, candidateDoc.id), {
+            ...candidateDoc,
+            updatedAt: serverTimestamp(),
+          }, { merge: true });
+        });
+        await batch.commit();
       } catch (err) {
-        console.warn('[harvester] Lỗi lưu candidate_questions:', err);
+        console.warn('[harvester] Lỗi ghi writeBatch candidate_questions:', err);
       }
     }
   }
 
   writeLocalList(LOCAL_CANDIDATES_KEY, [...byId.values()]);
-  return { staged, duplicates };
+
+  // Lazy Trigger chống đốt token đề nháp: đề giao lớp chạy sau 6s, đề chưa giao lớp chờ 45s (hủy ngay nếu GV xóa đề)
+  if (needsAiCount > 0) {
+    const delayMs = teacherExamDoc.classId ? 6000 : 45000;
+    scheduleLazyRubricEvaluation(teacherExamDoc.id, { delayMs });
+  }
+
+  return { staged, duplicates, variantsInherited, needsAiCount };
 }
 
 /**
- * Giai đoạn B: Chạy Kiểm định Thực nghiệm trên toàn bộ câu ứng viên của 1 đề giáo viên
- * ngay khi số học sinh nộp bài đạt `submissions.length >= minSample` (mặc định 10 học sinh).
+ * Hủy lịch chấm AI ngầm cho 1 đề thi (gọi ngay khi Giáo viên xóa đề nháp -> tốn 0 token).
+ * @param {string} examId
+ */
+export function cancelScheduledRubricEvaluation(examId) {
+  const cleanId = String(examId || '').trim();
+  if (!cleanId) return;
+  const timer = scheduledRubricTimers.get(cleanId);
+  if (timer) {
+    clearTimeout(timer);
+    scheduledRubricTimers.delete(cleanId);
+  }
+}
+
+/**
+ * Đặt lịch chạy ngầm đánh giá mức độ câu hỏi theo Bộ sườn môn học sau khoảng chờ an toàn.
+ * @param {string} examId
+ * @param {{delayMs?: number}} [opts]
+ */
+export function scheduleLazyRubricEvaluation(examId, { delayMs = 8000 } = {}) {
+  const cleanId = String(examId || '').trim();
+  if (!cleanId || inFlightRubricExams.has(cleanId)) return;
+  cancelScheduledRubricEvaluation(cleanId);
+
+  const timer = setTimeout(() => {
+    scheduledRubricTimers.delete(cleanId);
+    ensurePublicExamRubricEvaluated(cleanId).catch((err) => {
+      console.warn('[harvester] Chấm ngầm AI Rubric lỗi:', err);
+    });
+  }, Math.max(1000, Number(delayMs) || 8000));
+
+  scheduledRubricTimers.set(cleanId, timer);
+}
+
+/**
+ * Đảm bảo toàn bộ câu hỏi `needs_ai_rubric` của 1 đề công khai đã được chấm theo Bộ sườn môn:
+ * - Tự hủy nếu đề đã bị xóa / đóng hoặc không bật `allowSelectiveHarvest`.
+ * - Đồng bộ kết quả lên `candidate_questions`, `teacher_exams` (ẩn đáp án & microTrace) và `teacher_exam_keys`.
+ * @param {string} examId
+ */
+export async function ensurePublicExamRubricEvaluated(examId) {
+  const cleanId = String(examId || '').trim();
+  if (!cleanId || inFlightRubricExams.has(cleanId)) {
+    return { evaluated: 0, keyMismatches: 0, skipped: true };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { evaluated: 0, keyMismatches: 0, skipped: true };
+  }
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) return { evaluated: 0, keyMismatches: 0, skipped: true };
+
+  inFlightRubricExams.add(cleanId);
+  try {
+    // 1) Kiểm tra đề vẫn còn tồn tại và đang mở (nếu GV vừa xóa nháp -> dừng ngay 0 token)
+    let assignmentData = null;
+    try {
+      const aSnap = await getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId));
+      if (!aSnap.exists()) return { evaluated: 0, keyMismatches: 0, skipped: true };
+      assignmentData = aSnap.data();
+    } catch {
+      return { evaluated: 0, keyMismatches: 0, skipped: true };
+    }
+
+    if (!assignmentData?.allowSelectiveHarvest || assignmentData.status === 'closed') {
+      return { evaluated: 0, keyMismatches: 0, skipped: true };
+    }
+
+    const candidates = await fetchCandidateQuestions({ examId: cleanId });
+    const pendingCands = candidates.filter(
+      (c) => c.status === 'candidate'
+        && (c.metrics?.evalSource === 'needs_ai_rubric' || c.questionData?.evalSource === 'needs_ai_rubric' || c.questionData?.evalSource === 'heuristic_pending')
+    );
+    if (!pendingCands.length) {
+      return { evaluated: 0, keyMismatches: 0, skipped: false };
+    }
+
+    const subjectId = String(assignmentData.subjectId || pendingCands[0]?.subjectId || 'toan').toLowerCase();
+    await loadTopics(subjectId, { includeEmpty: true }).catch(() => {});
+    const { evaluateQuestionsBatchWithRubric } = await import('./difficulty-rubric.service.js');
+    const questionsToEval = pendingCands.map((c) => c.questionData).filter(Boolean);
+    const { evaluatedMap, stats } = await evaluateQuestionsBatchWithRubric(questionsToEval, subjectId);
+
+    if (!evaluatedMap.size) {
+      return { evaluated: 0, keyMismatches: 0, skipped: false };
+    }
+
+    // 2) Đồng bộ lên candidate_questions theo lô writeBatch
+    const localMap = new Map(readLocalList(LOCAL_CANDIDATES_KEY).map((c) => [c.id, c]));
+    const batch = writeBatch(db);
+    let writeCount = 0;
+
+    pendingCands.forEach((cand) => {
+      const res = evaluatedMap.get(cand.id);
+      if (!res) return;
+      const nextTopic = res.topicId && res.topicId !== 'CUSTOM' ? res.topicId : cand.topicId;
+      const nextLevel = res.levelId || cand.levelId;
+      const nextPack = packIdOf(subjectId, nextTopic, nextLevel);
+
+      const updatedQData = {
+        ...cand.questionData,
+        topicId: nextTopic,
+        levelId: nextLevel,
+        ...(res.stmtLevels ? { stmtLevels: res.stmtLevels } : {}),
+        ...(res.microTrace ? { microTrace: res.microTrace } : {}),
+        evalSource: 'ai_rubric',
+        qualityFlag: res.qualityFlag,
+        aiConfidence: res.aiConfidence,
+      };
+      if (Array.isArray(updatedQData.statements) && res.stmtLevels) {
+        updatedQData.statements = updatedQData.statements.map((s) => ({
+          ...s,
+          ...(res.stmtLevels[String(s.id || '').toLowerCase()]
+            ? { levelId: res.stmtLevels[String(s.id || '').toLowerCase()] }
+            : {}),
+        }));
+      }
+
+      const nextMetrics = {
+        ...(cand.metrics || {}),
+        evalSource: 'ai_rubric',
+        qualityFlag: res.qualityFlag,
+        aiConfidence: res.aiConfidence,
+        stepsCount: res.stepsCount,
+      };
+      const nextNote = res.qualityFlag === 'key_mismatch'
+        ? '⚠️ AI phát hiện đáp án gốc có dấu hiệu lệch với kết quả giải — đã tạm khóa khỏi Chẩn đoán năng lực & Kho chung.'
+        : `AI chấm mức ${nextLevel} (${res.stepsCount} bước · tin cậy ${Math.round(res.aiConfidence * 100)}%).`;
+
+      const updatedCand = {
+        ...cand,
+        topicId: nextTopic,
+        levelId: nextLevel,
+        targetPackId: nextPack,
+        decisionNote: nextNote,
+        metrics: nextMetrics,
+        questionData: updatedQData,
+        evaluatedAt: Date.now(),
+      };
+      localMap.set(cand.id, updatedCand);
+
+      batch.set(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, cand.id), stripUndefinedDeep({
+        id: String(cand.id || ''),
+        examId: String(cand.examId || cleanId),
+        subjectId,
+        contributorUid: String(cand.contributorUid || user.uid),
+        status: cand.status || 'candidate',
+        topicId: String(nextTopic || 'CHUNG'),
+        levelId: String(nextLevel || 'TH'),
+        targetPackId: String(nextPack || ''),
+        decisionNote: nextNote.slice(0, 480),
+        metrics: nextMetrics,
+        questionData: updatedQData,
+        evaluatedAt: updatedCand.evaluatedAt,
+        updatedAt: serverTimestamp(),
+      }), { merge: true });
+      writeCount += 1;
+    });
+
+    // 3) Đồng bộ nhãn mới sang teacher_exams (ẩn đáp án/microTrace) & teacher_exam_keys (lưu microTrace) nếu người chạy là chủ đề hoặc Admin
+    const isOwnerOrAdmin = assignmentData.teacherId === user.uid || user.role === 'admin' || user.email === ADMIN_EMAIL;
+    if (isOwnerOrAdmin && writeCount > 0) {
+      try {
+        const [examSnap, keySnap] = await Promise.all([
+          getDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, cleanId)),
+          getDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, cleanId)),
+        ]);
+
+        if (examSnap.exists()) {
+          const examData = examSnap.data();
+          const updatedPublicQs = (examData.questions || []).map((q) => {
+            const r = evaluatedMap.get(q.id || q.key);
+            if (!r) return q;
+            const copy = {
+              ...q,
+              topicId: r.topicId && r.topicId !== 'CUSTOM' ? r.topicId : q.topicId,
+              levelId: r.levelId || q.levelId,
+              ...(r.stmtLevels ? { stmtLevels: r.stmtLevels } : {}),
+              evalSource: 'ai_rubric',
+              qualityFlag: r.qualityFlag,
+              aiConfidence: r.aiConfidence,
+            };
+            delete copy.answer;
+            delete copy.explanation;
+            delete copy.microTrace;
+            return copy;
+          });
+          batch.update(doc(db, COLLECTIONS.TEACHER_EXAMS, cleanId), {
+            questions: updatedPublicQs,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        if (keySnap.exists()) {
+          const keyData = keySnap.data();
+          const nextKeys = { ...(keyData.keys || {}) };
+          evaluatedMap.forEach((r, qId) => {
+            if (nextKeys[qId] && r.microTrace) {
+              nextKeys[qId] = { ...nextKeys[qId], microTrace: r.microTrace };
+            }
+          });
+          batch.update(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, cleanId), {
+            keys: nextKeys,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        console.warn('[harvester] Không đọc được teacher_exams để đồng bộ nhãn:', err);
+      }
+    }
+
+    if (writeCount > 0) {
+      await batch.commit();
+      writeLocalList(LOCAL_CANDIDATES_KEY, [...localMap.values()]);
+
+      // Cập nhật cả bản cache đề cục bộ của Giáo viên
+      const localExams = readLocalList(LOCAL_TEACHER_EXAMS_KEY);
+      const exIdx = localExams.findIndex((e) => e?.id === cleanId);
+      if (exIdx >= 0 && Array.isArray(localExams[exIdx].questions)) {
+        localExams[exIdx].questions = localExams[exIdx].questions.map((q) => {
+          const r = evaluatedMap.get(q.id || q.key);
+          if (!r) return q;
+          return {
+            ...q,
+            topicId: r.topicId && r.topicId !== 'CUSTOM' ? r.topicId : q.topicId,
+            levelId: r.levelId || q.levelId,
+            ...(r.stmtLevels ? { stmtLevels: r.stmtLevels } : {}),
+            ...(r.microTrace ? { microTrace: r.microTrace } : {}),
+            evalSource: 'ai_rubric',
+            qualityFlag: r.qualityFlag,
+            aiConfidence: r.aiConfidence,
+          };
+        });
+        writeLocalList(LOCAL_TEACHER_EXAMS_KEY, localExams);
+      }
+    }
+
+    return { evaluated: stats.aiEvaluated + stats.cachedHits, keyMismatches: stats.keyMismatches, skipped: false };
+  } finally {
+    inFlightRubricExams.delete(cleanId);
+  }
+}
+
+function isCurrentUserVerifiedAdmin() {
+  const user = getState('user') || auth.currentUser;
+  const fbUser = auth.currentUser;
+  const isAdmin = user?.role === 'admin' || user?.email === ADMIN_EMAIL || fbUser?.email === ADMIN_EMAIL;
+  if (!isAdmin) return false;
+  if (fbUser && fbUser.emailVerified === false) return false;
+  return true;
+}
+
+/**
+ * Giai đoạn B: Chạy Kiểm định Thực nghiệm & Tự hiệu chỉnh mức độ trên toàn bộ câu ứng viên của 1 đề công khai
+ * ngay khi số học sinh nộp bài đạt `submissions.length >= minSample` (mặc định 15 học sinh):
+ * - Chạy cho CẢ Giáo viên chủ đề (hiệu chỉnh `levelId` + `empiricalIrt` phục vụ chẩn đoán lớp học) LẪN Admin.
+ * - Khi Admin mở: tự động bung lời giải chuẩn từ `microTrace` cho các câu tinh hoa trống lời giải,
+ *   đúc lại ID khớp Pack mới và thăng hạng thẳng vào `question_packs_overlay`.
  * @param {string} examId
  * @param {Array<Object>} submissions
  * @param {number} [minSample=MIN_EMPIRICAL_SAMPLE_SIZE]
@@ -320,68 +1112,169 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
     return { ready: true, sampleSize: submissions.length, minRequired: minSample, promoted: [], rejected: [], reviewNeeded: [] };
   }
 
+  // Đảm bảo taxonomy đã nạp trước khi tính packIdOf (tránh trả về chuỗi rỗng khi Admin F5 thẳng vào trang Giáo viên)
+  if (activeCandidates[0]?.subjectId) {
+    await loadTopics(activeCandidates[0].subjectId, { includeEmpty: true }).catch(() => {});
+  }
+
+  const canPromoteOverlay = isCurrentUserVerifiedAdmin();
   const promotedByPack = new Map();
   const promoted = [];
   const rejected = [];
   const reviewNeeded = [];
+  const examQuestionUpdates = new Map();
+  let synthesizedExplanationsCount = 0;
 
   for (const cand of activeCandidates) {
-    const metrics = computeItemPsychometrics(cand.id, submissions);
-    const validFormat = hasValidExplanationAndLatex(cand.questionData);
+    const psych = computeItemPsychometrics(cand.id, submissions);
+    const prevMetrics = cand.metrics || {};
+    const qualityFlag = prevMetrics.qualityFlag || cand.questionData?.qualityFlag || 'unverified';
+    const aiLevel = prevMetrics.aiLevel || cand.levelId || 'TH';
+    const calibratedLevel = calibrateLevelByPsychometrics(aiLevel, psych);
+    const pid = packIdOf(cand.subjectId, cand.topicId, calibratedLevel) || cand.targetPackId;
+
+    let qData = {
+      ...cand.questionData,
+      levelId: calibratedLevel,
+      empiricalIrt: {
+        p: psych.p,
+        rPb: psych.rPb,
+        b: psych.calibratedB,
+        sampleSize: psych.sampleSize,
+      },
+    };
+
+    let validFormat = hasValidExplanationAndLatex(qData);
+    const passesGoldStandard = psych.rPb >= 0.25 && psych.p >= 0.08 && psych.p <= 0.92 && qualityFlag !== 'key_mismatch';
+
+    // Chỉ tốn token sinh lời giải đầy đủ cho đúng những câu tinh hoa đã vượt qua kiểm định thực nghiệm (tối đa 6 câu/lượt)
+    if (canPromoteOverlay && passesGoldStandard && !validFormat && synthesizedExplanationsCount < 6) {
+      try {
+        const { synthesizeCanonicalExplanationFromTrace } = await import('./difficulty-rubric.service.js');
+        const genExpl = await synthesizeCanonicalExplanationFromTrace(qData);
+        if (genExpl && genExpl.length >= 12) {
+          qData = { ...qData, explanation: genExpl };
+          validFormat = hasValidExplanationAndLatex(qData);
+          synthesizedExplanationsCount += 1;
+        }
+      } catch { /* ignore */ }
+    }
+
     let nextStatus = 'review_needed';
     let reason = '';
 
-    if (metrics.rPb < 0.15) {
+    if (psych.rPb < 0.15 || (qualityFlag === 'key_mismatch' && psych.rPb < 0.25)) {
       nextStatus = 'rejected_low_rpb';
-      reason = `Độ phân biệt thấp (r_pb = ${metrics.rPb} < 0.15) — cần rà soát lại đáp án hoặc độ rõ ràng của đề.`;
-      rejected.push({ id: cand.id, metrics, reason });
-    } else if (metrics.rPb >= 0.25 && metrics.p >= 0.08 && metrics.p <= 0.92 && validFormat) {
+      reason = qualityFlag === 'key_mismatch'
+        ? `Lệch đáp án gốc & độ phân biệt thấp (r_pb = ${psych.rPb}) — đã khóa khỏi Chẩn đoán năng lực & Kho chung.`
+        : `Độ phân biệt thấp (r_pb = ${psych.rPb} < 0.15) — tự động loại để bảo vệ Chẩn đoán năng lực.`;
+      qData.qualityFlag = 'key_mismatch';
+      rejected.push({ id: cand.id, metrics: psych, reason });
+    } else if (passesGoldStandard && validFormat && canPromoteOverlay && pid) {
       nextStatus = 'promoted';
-      reason = `Đạt chuẩn thực nghiệm (N=${metrics.sampleSize}, p=${metrics.p}, r_pb=${metrics.rPb}, b_IRT=${metrics.calibratedB}).`;
-      const enrichedQ = {
-        ...cand.questionData,
-        empiricalIrt: {
-          p: metrics.p,
-          rPb: metrics.rPb,
-          b: metrics.calibratedB,
-          sampleSize: metrics.sampleSize,
-        },
+      const promotedId = rewritePromotedQuestionId(qData.id || cand.id, pid);
+      const levelNote = calibratedLevel !== aiLevel ? ` · hiệu chỉnh ${aiLevel}->${calibratedLevel}` : '';
+      reason = `Đạt chuẩn thực nghiệm (N=${psych.sampleSize}, p=${psych.p}, r_pb=${psych.rPb}${levelNote}) -> Kho ${pid}.`;
+      const promotedQ = {
+        ...qData,
+        id: promotedId,
+        key: promotedId,
         status: 'active',
       };
-      const pid = cand.targetPackId || packIdOf(cand.subjectId, cand.topicId, cand.levelId);
-      if (pid) {
-        if (!promotedByPack.has(pid)) promotedByPack.set(pid, []);
-        promotedByPack.get(pid).push(enrichedQ);
-      }
-      promoted.push({ id: cand.id, packId: pid, metrics });
+      delete promotedQ.microTrace;
+      if (!promotedByPack.has(pid)) promotedByPack.set(pid, []);
+      promotedByPack.get(pid).push(promotedQ);
+      promoted.push({ id: cand.id, promotedId, packId: pid, metrics: psych });
     } else {
       nextStatus = 'review_needed';
-      reason = !validFormat
-        ? `Chỉ số tốt (r_pb = ${metrics.rPb}) nhưng thiếu lời giải chi tiết (>=10 ký tự) nên chờ duyệt tay.`
-        : `Độ phân biệt trung bình (r_pb = ${metrics.rPb}, p = ${metrics.p}) — chờ Admin/Tổ chuyên môn duyệt.`;
-      reviewNeeded.push({ id: cand.id, metrics, reason });
+      if (qualityFlag === 'key_mismatch') {
+        reason = `⚠️ AI cảnh báo lệch đáp án gốc dù r_pb = ${psych.rPb} — chờ Admin kiểm tra đáp án trước khi vào kho.`;
+      } else if (passesGoldStandard && !canPromoteOverlay) {
+        reason = `🌟 Đạt chuẩn thực nghiệm (N=${psych.sampleSize}, p=${psych.p}, r_pb=${psych.rPb}, mức ${calibratedLevel}) — sẵn sàng tự động vào Kho chung khi Admin đồng bộ.`;
+      } else if (!validFormat) {
+        reason = `Chỉ số tốt (r_pb = ${psych.rPb}, mức ${calibratedLevel}) — chờ bổ sung lời giải để vào Kho chung.`;
+      } else {
+        reason = `Độ phân biệt khá (r_pb = ${psych.rPb}, p = ${psych.p}, mức ${calibratedLevel}) — chờ Admin duyệt 1 chạm.`;
+      }
+      reviewNeeded.push({ id: cand.id, metrics: psych, reason });
     }
 
+    const mergedMetrics = {
+      ...prevMetrics,
+      ...psych,
+      aiLevel,
+      calibratedLevel,
+      readyForOverlay: Boolean(passesGoldStandard),
+    };
+
+    cand.levelId = calibratedLevel;
+    cand.targetPackId = pid;
+    cand.questionData = qData;
     cand.status = nextStatus;
-    cand.metrics = metrics;
+    cand.metrics = mergedMetrics;
     cand.decisionNote = reason;
     cand.evaluatedAt = Date.now();
 
-    if (typeof navigator === 'undefined' || navigator.onLine) {
-      try {
-        await setDoc(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, cand.id), {
-          status: nextStatus,
-          metrics,
-          decisionNote: reason,
+    examQuestionUpdates.set(cand.id, {
+      levelId: calibratedLevel,
+      empiricalIrt: qData.empiricalIrt,
+      qualityFlag: qData.qualityFlag || qualityFlag,
+    });
+  }
+
+  // Ghi hàng loạt lên Firestore (candidate_questions + đồng bộ ngược empiricalIrt sang teacher_exams cho HS hưởng lợi ngay)
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    try {
+      const batch = writeBatch(db);
+      const user = getState('user') || auth.currentUser;
+      activeCandidates.forEach((cand) => {
+        batch.set(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, cand.id), stripUndefinedDeep({
+          id: String(cand.id || ''),
+          examId: String(cand.examId || examId),
+          subjectId: String(cand.subjectId || 'toan'),
+          contributorUid: String(cand.contributorUid || user?.uid || ''),
+          levelId: String(cand.levelId || 'TH'),
+          targetPackId: String(cand.targetPackId || ''),
+          questionData: cand.questionData,
+          status: cand.status,
+          metrics: cand.metrics,
+          decisionNote: cand.decisionNote ? String(cand.decisionNote).slice(0, 480) : null,
           evaluatedAt: cand.evaluatedAt,
           updatedAt: serverTimestamp(),
-        }, { merge: true });
-      } catch { /* ignore */ }
+        }), { merge: true });
+      });
+      const exSnap = await getDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, examId)).catch(() => null);
+      if (exSnap?.exists()) {
+        const exData = exSnap.data();
+        if (canPromoteOverlay || exData?.teacherId === user?.uid) {
+          const nextPublicQs = (exData.questions || []).map((q) => {
+            const upd = examQuestionUpdates.get(q.id || q.key);
+            if (!upd) return q;
+            const copy = {
+              ...q,
+              levelId: upd.levelId || q.levelId,
+              empiricalIrt: upd.empiricalIrt,
+              qualityFlag: upd.qualityFlag,
+            };
+            delete copy.answer;
+            delete copy.explanation;
+            delete copy.microTrace;
+            return copy;
+          });
+          batch.update(doc(db, COLLECTIONS.TEACHER_EXAMS, examId), {
+            questions: nextPublicQs,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      await batch.commit();
+    } catch (err) {
+      console.warn('[harvester] Lỗi đồng bộ kết quả thực nghiệm:', err);
     }
   }
 
   // Đẩy toàn bộ các câu đạt chuẩn vào Lớp phủ Ngân hàng chung (Delta-Sync - chỉ Admin)
-  if (promotedByPack.size > 0) {
+  if (promotedByPack.size > 0 && canPromoteOverlay) {
     assertAdminVerified();
     for (const [pid, qs] of promotedByPack.entries()) {
       await upsertQuestionsToPackOverlay(pid, qs);
@@ -426,11 +1319,25 @@ export async function manuallyPromoteOrRejectCandidate(candidateId, decision = '
 
   if (decision === 'promote') {
     assertAdminVerified();
+    if (target.subjectId) {
+      await loadTopics(target.subjectId, { includeEmpty: true }).catch(() => {});
+    }
     const pid = target.targetPackId || packIdOf(target.subjectId, target.topicId, target.levelId);
     if (!pid) throw new Error('Không xác định được Pack đích của câu hỏi.');
-    await upsertQuestionsToPackOverlay(pid, [{ ...target.questionData, status: 'active' }]);
+    let qToPromote = { ...target.questionData, levelId: target.levelId || target.questionData?.levelId };
+    if (!hasValidExplanationAndLatex(qToPromote)) {
+      try {
+        const { synthesizeCanonicalExplanationFromTrace } = await import('./difficulty-rubric.service.js');
+        const genExpl = await synthesizeCanonicalExplanationFromTrace(qToPromote);
+        if (genExpl) qToPromote.explanation = genExpl;
+      } catch { /* ignore */ }
+    }
+    const promotedId = rewritePromotedQuestionId(qToPromote.id || target.id, pid);
+    qToPromote = { ...qToPromote, id: promotedId, key: promotedId, status: 'active' };
+    delete qToPromote.microTrace;
+    await upsertQuestionsToPackOverlay(pid, [qToPromote]);
     target.status = 'promoted';
-    target.decisionNote = 'Đã được duyệt thăng hạng thủ công vào kho chung.';
+    target.decisionNote = `Đã được duyệt thăng hạng vào kho chung (${pid}).`;
   } else {
     target.status = 'rejected_manual';
     target.decisionNote = 'Đã từ chối thủ công.';
@@ -657,11 +1564,13 @@ export async function applyHotfixFromErrataReport(report, patch = {}) {
  */
 export async function publishContributedQuestionsToSystem(teacherExamDoc, preparedQuestions = []) {
   if (!teacherExamDoc?.allowSelectiveHarvest || !preparedQuestions.length) {
-    return { published: 0, duplicates: 0 };
+    return { published: 0, duplicates: 0, variantsInherited: 0, needsAiCount: 0 };
   }
   const res = await stageCandidateQuestionsFromTeacherExam(teacherExamDoc, preparedQuestions);
   return {
     published: res?.staged || 0,
     duplicates: res?.duplicates || 0,
+    variantsInherited: res?.variantsInherited || 0,
+    needsAiCount: res?.needsAiCount || 0,
   };
 }

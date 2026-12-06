@@ -66,6 +66,7 @@ export function initSettingsModal({ toast } = {}) {
       shuffleOptions: fd.get('shuffleOptions') === 'on',
       viewMode: fd.get('viewMode') === 'single' ? 'single' : 'scroll',
       explainMode: fd.get('explainMode') === 'instant' ? 'instant' : 'after',
+      fontSize: fd.get('fontSize') === 'sm' || fd.get('fontSize') === 'lg' ? String(fd.get('fontSize')) : 'md',
     };
 
     try {
@@ -87,11 +88,19 @@ export function initSettingsModal({ toast } = {}) {
   bindStep3InlineSettings();
 
   // Tự động đồng bộ UI mỗi khi settings thay đổi
-  subscribe('settings', () => {
+  subscribe('settings', (s) => {
     syncStep3InlineSettingsUI();
+    applyFontSizeSetting(s?.fontSize);
   });
 
   syncStep3InlineSettingsUI();
+  applyFontSizeSetting(getState('settings')?.fontSize);
+}
+
+/** Áp dụng cỡ chữ bài làm qua data-attribute trên <html>. */
+function applyFontSizeSetting(fontSize) {
+  const val = fontSize === 'sm' || fontSize === 'lg' ? fontSize : 'md';
+  document.documentElement.dataset.quizFont = val;
 }
 
 /**
@@ -197,6 +206,7 @@ export function openSettingsModal() {
 
   setRadioValue(form, 'viewMode', s.viewMode);
   setRadioValue(form, 'explainMode', s.explainMode);
+  setRadioValue(form, 'fontSize', s.fontSize || 'md');
 
   document.body.classList.add('is-locked');
   if (!dialog.open) dialog.showModal();

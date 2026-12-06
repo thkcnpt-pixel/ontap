@@ -579,7 +579,13 @@
         <!-- Bảng số câu: nhảy nhanh tới câu bất kỳ -->
         <details class="palette">
           <summary class="palette__summary">Bảng câu hỏi</summary>
+          <div id="quiz-palette-filters" class="palette__filters" role="group" aria-label="Lọc bảng câu hỏi">
+            <button type="button" class="palette__filter is-active" data-filter="all" aria-pressed="true">Tất cả</button>
+            <button type="button" class="palette__filter" data-filter="unanswered" aria-pressed="false">Chưa làm</button>
+            <button type="button" class="palette__filter" data-filter="flagged" aria-pressed="false">Đã gắn cờ</button>
+          </div>
           <div id="quiz-palette" class="palette__grid"></div>
+          <p id="quiz-palette-empty" class="palette__empty muted xsmall" hidden>Không có câu nào khớp bộ lọc.</p>
         </details>
 
         <button type="button" id="btn-submit" class="btn btn--primary btn--block btn--lg">Nộp bài</button>
@@ -1386,6 +1392,24 @@
             <label class="segmented__item">
               <input type="radio" name="explainMode" value="after" checked />
               <span>Sau khi nộp bài</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="fieldset">
+          <legend class="form__label">Cỡ chữ bài làm</legend>
+          <div class="segmented">
+            <label class="segmented__item">
+              <input type="radio" name="fontSize" value="sm" />
+              <span>Nhỏ</span>
+            </label>
+            <label class="segmented__item">
+              <input type="radio" name="fontSize" value="md" checked />
+              <span>Vừa</span>
+            </label>
+            <label class="segmented__item">
+              <input type="radio" name="fontSize" value="lg" />
+              <span>Lớn</span>
             </label>
           </div>
         </fieldset>

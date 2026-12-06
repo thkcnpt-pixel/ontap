@@ -617,8 +617,8 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
     'Nếu cuối đề có bảng đáp án (VD: 1A 2B 3C...), hãy tự khớp đúng đáp án vào từng câu.',
     'Mỗi phần tử tuân thủ đúng 1 trong 3 dạng:',
     '1) MCQ: {"part":1,"type":"mcq","topicId":"...","levelId":"NB|TH|VD|VDC","question":"...","options":[{"text":"...","shuffle":true},...],"answer":0,"explanation":"..."} (answer là số 0..3).',
-    '2) Đúng/Sai: {"part":2,"type":"truefalse","topicId":"...","levelId":"TH|VD","question":"...","statements":[{"id":"a","text":"...","answer":true},{"id":"b",...},{"id":"c",...},{"id":"d",...}],"explanation":"..."}.',
-    '3) Trả lời ngắn: {"part":3,"type":"short","topicId":"...","levelId":"VD|VDC","question":"...","answer":["1,5","1.5"],"explanation":"..."}.',
+    '2) Đúng/Sai: {"part":2,"type":"truefalse","topicId":"...","levelId":"NB|TH|VD|VDC","question":"...","statements":[{"id":"a","text":"...","answer":true,"levelId":"NB|TH|VD|VDC"},{"id":"b",...},{"id":"c",...},{"id":"d",...}],"explanation":"..."}.',
+    '3) Trả lời ngắn: {"part":3,"type":"short","topicId":"...","levelId":"NB|TH|VD|VDC","question":"...","answer":["1,5","1.5"],"explanation":"..."}.',
     'Chỉ trả về JSON thuần dạng {"questions":[...]}. Văn bản đề:',
     String(rawText || '').slice(0, 18000),
   ].join('\n');
@@ -657,16 +657,18 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
       }));
     }
     if (Array.isArray(cleanQ.statements)) {
+      const validLv = ['NB', 'TH', 'VD', 'VDC'];
       cleanQ.statements = cleanQ.statements.map((s, idx) => ({
         id: s.id || ['a', 'b', 'c', 'd'][idx] || `s${idx + 1}`,
         text: sanitizeQuestionText(s.text || ''),
         answer: Boolean(s.answer),
+        ...(validLv.includes(s?.levelId) ? { levelId: s.levelId } : {}),
       }));
       cleanQ.answer = cleanQ.statements.map((s) => s.answer);
     }
     return classify
-      ? { ...cleanQ, ...suggestQuestionTags(subjectId, cleanQ) }
-      : { ...cleanQ, topicId: 'CUSTOM', levelId: 'CUSTOM', skill: null };
+      ? { ...cleanQ, ...suggestQuestionTags(subjectId, cleanQ), evalSource: 'heuristic_pending' }
+      : { ...cleanQ, topicId: 'CUSTOM', levelId: 'CUSTOM', skill: null, evalSource: 'unrated_private' };
   }).filter((q) => q.question);
 }
 
@@ -709,6 +711,7 @@ export function stripQuestionAnswers(questions = []) {
     const copy = { ...q };
     delete copy.answer;
     delete copy.explanation;
+    delete copy.microTrace;
     if (Array.isArray(copy.statements)) {
       copy.statements = copy.statements.map((s) => {
         const st = { ...s };
@@ -735,6 +738,7 @@ export function buildExamAnswerKeyMap(questions = []) {
       ...(q.answer !== undefined ? { answer: q.answer } : {}),
       ...(Array.isArray(q.statements) ? { statementAnswers: q.statements.map((s) => Boolean(s.answer)) } : {}),
       ...(q.explanation ? { explanation: q.explanation } : {}),
+      ...(q.microTrace ? { microTrace: q.microTrace } : {}),
     };
   });
   return keys;
@@ -768,6 +772,9 @@ export function mergeExamAnswerKey(questions = [], keyDoc = null) {
     }
     if (entry.explanation && !merged.explanation) {
       merged.explanation = entry.explanation;
+    }
+    if (entry.microTrace && !merged.microTrace) {
+      merged.microTrace = entry.microTrace;
     }
     return merged;
   });
@@ -842,9 +849,15 @@ export async function saveTeacherCustomExam({
   const subjCode = SUBJECT_CODES[subjectId] || subjectId.toUpperCase();
   const baseTimeSeq = Date.now() % 900000;
 
+  const isPublicHarvest = Boolean(allowSelectiveHarvest);
   const preparedQuestions = questions.map((q, idx) => {
     const seq = String(baseTimeSeq + idx + 1).padStart(6, '0');
-    const tags = suggestQuestionTags(subjectId, q);
+    const tags = isPublicHarvest
+      ? suggestQuestionTags(subjectId, q)
+      : { topicId: 'CUSTOM', levelId: 'CUSTOM', skill: null };
+    const evalSource = !isPublicHarvest
+      ? 'unrated_private'
+      : (q.evalSource === 'ai_rubric' || q.evalSource === 'inherited_variant' ? q.evalSource : 'heuristic_pending');
     const qId = q.id && /^T[A-Z0-9]+-[A-Z]+-[A-Z0-9]+-[A-Z]+-\d+$/.test(q.id)
       ? q.id
       : `${teacherPrefix}-${subjCode}-${tags.topicId}-${tags.levelId}-${seq}`;
@@ -857,6 +870,7 @@ export async function saveTeacherCustomExam({
       topicId: tags.topicId,
       levelId: tags.levelId,
       skill: tags.skill,
+      evalSource,
       question: sanitizeQuestionText(q.question || ''),
       explanation: sanitizeQuestionText(q.explanation || ''),
       contributorUid: user.uid,
@@ -870,7 +884,7 @@ export async function saveTeacherCustomExam({
   const code = await pickUniqueTeacherExamCode();
   const examId = `texam_${code}_${Date.now().toString(36)}`;
   const now = Date.now();
-  const effectiveAnalyticsTier = analyticsTier || 'deep';
+  const effectiveAnalyticsTier = !isPublicHarvest ? 'basic' : (analyticsTier || 'deep');
 
   const safeScoreVis = scoreVisibility === 'after_release' ? 'after_release' : 'immediate';
   const safeAnswerVis = ['immediate', 'after_release', 'never'].includes(answerVisibility)

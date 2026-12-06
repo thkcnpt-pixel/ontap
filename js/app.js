@@ -44,7 +44,6 @@ import {
   loadLocalAttemptSnapshot,
   updateLocalAttemptSnapshotVisibility,
 } from './services/history.service.js';
-import { fetchAssignmentVisibilityMap } from './services/classroom.service.js';
 import {
   initOfflineSync,
   flushQueue,
@@ -730,14 +729,18 @@ function bindHomeWizardEvents() {
     updateStep3BreakdownAndPreview();
   });
 
-  // Tìm nhanh chuyên đề ở Bước 2
+  // Tìm nhanh chuyên đề ở Bước 2 (debounce 150ms)
   const topicSearchInput = /** @type {HTMLInputElement|null} */ (document.getElementById('step2-topic-search'));
+  let topicSearchTimer = null;
   topicSearchInput?.addEventListener('input', () => {
-    const q = topicSearchInput.value.trim().toLowerCase();
-    document.querySelectorAll('#category-accordion-list .category-item').forEach((item) => {
-      const title = item.querySelector('.category-item__title')?.textContent?.toLowerCase() || '';
-      /** @type {HTMLElement} */ (item).hidden = Boolean(q) && !title.includes(q);
-    });
+    clearTimeout(topicSearchTimer);
+    topicSearchTimer = setTimeout(() => {
+      const q = topicSearchInput.value.trim().toLowerCase();
+      document.querySelectorAll('#category-accordion-list .category-item').forEach((item) => {
+        const title = item.querySelector('.category-item__title')?.textContent?.toLowerCase() || '';
+        /** @type {HTMLElement} */ (item).hidden = Boolean(q) && !title.includes(q);
+      });
+    }, 150);
   });
 
   // Đồng bộ trạng thái khóa thanh trượt thời gian khi chọn "Đề chuẩn THPT 2025"
@@ -1239,7 +1242,9 @@ async function refreshHomeHistory() {
 
   const assignmentIds = records.map((r) => r.assignmentId).filter(Boolean);
   const visMap = assignmentIds.length
-    ? await fetchAssignmentVisibilityMap(assignmentIds).catch(() => ({}))
+    ? await import('./services/classroom.service.js')
+      .then((m) => m.fetchAssignmentVisibilityMap(assignmentIds))
+      .catch(() => ({}))
     : {};
 
   const frag = document.createDocumentFragment();

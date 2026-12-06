@@ -429,9 +429,12 @@ export function renderPalette(paletteEl, questions, onSelect) {
  * @param {number} currentIndex
  * @param {string} viewMode  'scroll' | 'single'
  */
-export function updatePaletteState(paletteEl, questions, answers, checked, currentIndex, viewMode, subjectId = null, flagged = null) {
-  if (!paletteEl) return;
+export function updatePaletteState(paletteEl, questions, answers, checked, currentIndex, viewMode, subjectId = null, flagged = null, filter = 'all') {
+  if (!paletteEl) return { total: 0, unanswered: 0, flaggedCount: 0, visibleCount: 0 };
   const items = paletteEl.querySelectorAll('.palette__item');
+  let unanswered = 0;
+  let flaggedCount = 0;
+  let visibleCount = 0;
 
   items.forEach((btn, idx) => {
     const q = questions[idx];
@@ -440,6 +443,10 @@ export function updatePaletteState(paletteEl, questions, answers, checked, curre
     const ans = answers[q.key];
     const hasAns = isAnswered(ans, q);
     const isChecked = Boolean(checked?.[q.key]);
+    const isFlagged = Boolean(flagged?.[q.key]);
+
+    if (!hasAns) unanswered += 1;
+    if (isFlagged) flaggedCount += 1;
 
     btn.classList.remove('is-answered', 'is-correct', 'is-wrong', 'is-current', 'is-flagged');
 
@@ -450,12 +457,20 @@ export function updatePaletteState(paletteEl, questions, answers, checked, curre
       btn.classList.add('is-answered');
     }
 
-    if (flagged?.[q.key]) {
+    if (isFlagged) {
       btn.classList.add('is-flagged');
     }
 
     if (viewMode === 'single' && idx === currentIndex) {
       btn.classList.add('is-current');
     }
+
+    const shouldHide =
+      (filter === 'unanswered' && hasAns) ||
+      (filter === 'flagged' && !isFlagged);
+    /** @type {HTMLElement} */ (btn).hidden = shouldHide;
+    if (!shouldHide) visibleCount += 1;
   });
+
+  return { total: questions.length, unanswered, flaggedCount, visibleCount };
 }
