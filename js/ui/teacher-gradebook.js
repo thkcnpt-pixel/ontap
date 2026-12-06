@@ -7,6 +7,9 @@
    ========================================================================== */
 
 import { escapeHtml } from '../core/dom.js';
+import { gradeQuestion } from '../quiz/grader.js';
+
+const OPT_LETTERS_CSV = ['A', 'B', 'C', 'D', 'E', 'F'];
 
 function normalizeCode(val) {
   return String(val || '').trim().toUpperCase();
@@ -219,6 +222,20 @@ export function buildMultiExamClassGradebook({
       row.deltaScore = Math.round((validScores[validScores.length - 1] - validScores[0]) * 100) / 100;
     }
     return row;
+  });
+
+  // Tính xếp hạng trong lớp dựa trên ĐTB tích lũy
+  const ranked = [...rows]
+    .filter((r) => Number.isFinite(r.avgScore))
+    .sort((a, b) => (b.avgScore ?? -1) - (a.avgScore ?? -1));
+  let curRank = 0;
+  let prevAvg = null;
+  ranked.forEach((r, idx) => {
+    if (r.avgScore !== prevAvg) {
+      curRank = idx + 1;
+      prevAvg = r.avgScore;
+    }
+    r.rank = curRank;
   });
 
   return { exams, rows, scoreMode };
@@ -462,6 +479,230 @@ export function renderExamRosterAndControlsHtml({ exam, rosterAnalysis, classDoc
       </div>
     </div>
   `;
+}
+
+/**
+ * Mẫu 2 (Chuẩn Azota): Xuất Ma trận Chi tiết Từng câu của 1 Đề (`Học sinh × Câu 1..N`)
+ * kèm dòng tổng kết tỷ lệ `% Làm đúng` cho từng câu ở cuối bảng.
+ */
+export function formatQuestionMatrixCsv({
+  exam = null,
+  questions = [],
+  submissions = [],
+  classDocsMap = new Map(),
+  includeNames = true,
+  binaryMode = false,
+  filterClassId = 'all',
+} = {}) {
+  const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const headers = includeNames
+    ? ['MaHS', 'HoVaTen', 'Lop', 'TongDiem']
+    : ['MaHS_AnDanh', 'Lop', 'TongDiem'];
+  questions.forEach((_, idx) => headers.push(`Cau_${idx + 1}`));
+
+  const resolveCls = (sub) => {
+    const uid = sub.studentUid || sub.id || '';
+    if (sub.classId && classDocsMap.has(sub.classId)) {
+      const c = classDocsMap.get(sub.classId);
+      return { id: c.id, name: c.name || sub.className || '' };
+    }
+    for (const c of classDocsMap.values()) {
+      if (c.membersMap?.[uid] || (Array.isArray(c.approvedStudentIds) && c.approvedStudentIds.includes(uid))) {
+        return { id: c.id, name: c.name || '' };
+      }
+    }
+    return { id: '__free__', name: sub.className || 'Tu do' };
+  };
+
+  const correctCounts = new Array(questions.length).fill(0);
+  const lines = [];
+  let includedCount = 0;
+  let anonIdx = 1;
+
+  (Array.isArray(submissions) ? submissions : []).forEach((sub) => {
+    const cls = resolveCls(sub);
+    if (filterClassId !== 'all' && cls.id !== filterClassId) return;
+    includedCount += 1;
+    const classDoc = classDocsMap.get(cls.id);
+    const uid = sub.studentUid || sub.id || '';
+    const code = normalizeCode(sub.studentCode) || normalizeCode(classDoc?.membersMap?.[uid]?.studentCode) || `HS_${String(anonIdx++).padStart(2, '0')}`;
+    const sc = sub.approvalStatus === 'rejected' ? 0 : (Math.round((Number(sub.score) || 0) * 100) / 100);
+    const row = includeNames
+      ? [csvQuote(code), csvQuote(sub.studentName || classDoc?.rosterMap?.[code] || ''), csvQuote(cls.name), sc]
+      : [csvQuote(code), csvQuote(cls.name), sc];
+
+    const rawAnswers = sub?.rawAnswers && typeof sub.rawAnswers === 'object' ? sub.rawAnswers : {};
+    questions.forEach((q, qIdx) => {
+      const qKey = q.key || q.id;
+      const ans = rawAnswers[qKey];
+      const res = gradeQuestion(q, ans, { subjectId: exam?.subjectId || '' });
+      if (res.isCorrect) correctCounts[qIdx] += 1;
+      if (binaryMode) {
+        row.push(res.isCorrect ? 1 : 0);
+      } else {
+        let cellText = 'Bo trong';
+        if (q.type === 'mcq' && Number.isInteger(ans)) {
+          const letter = OPT_LETTERS_CSV[ans] || String(ans + 1);
+          cellText = `${letter} (${res.isCorrect ? 'Dung' : 'Sai'})`;
+        } else if (q.type === 'truefalse' && Array.isArray(q.statements)) {
+          const obj = ans && typeof ans === 'object' ? ans : {};
+          const parts = q.statements.map((st) => {
+            const v = obj[st.id];
+            return typeof v === 'boolean' ? (v ? 'D' : 'S') : '-';
+          });
+          cellText = `${parts.join('-')} (${res.correctCount || 0}/${res.totalStatements || q.statements.length})`;
+        } else if (q.type === 'short' && res.answered) {
+          cellText = `${String(ans).trim()} (${res.isCorrect ? 'Dung' : 'Sai'})`;
+        }
+        row.push(csvQuote(cellText));
+      }
+    });
+    lines.push(row.join(','));
+  });
+
+  // Dòng tổng kết tỷ lệ % làm đúng ở cuối bảng
+  const summaryRow = includeNames
+    ? [csvQuote('TONG_KET'), csvQuote(`Ty le lam dung (${includedCount} HS)`), '""', '""']
+    : [csvQuote('TONG_KET'), csvQuote(`Ty le dung (${includedCount} HS)`), '""'];
+  correctCounts.forEach((cnt) => {
+    const pct = includedCount ? `${Math.round((cnt / includedCount) * 100)}%` : '0%';
+    summaryRow.push(csvQuote(pct));
+  });
+  lines.push(summaryRow.join(','));
+
+  return '\uFEFF' + [headers.join(','), ...lines].join('\n');
+}
+
+/**
+ * Mẫu 4: Xuất Phiếu điểm cá nhân của riêng 1 Học sinh xuyên suốt các đề.
+ */
+export function formatStudentPersonalReportCsv({
+  studentName = '',
+  studentCode = '',
+  className = '',
+  items = [],
+} = {}) {
+  const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const headers = ['MaHS', 'HoVaTen', 'Lop', 'TenDe', 'PhamVi', 'TrangThai', 'DiemLan1', 'DiemCaoNhat', 'DiemGanNhat', 'DiemTB_Lop', 'ThoiGianGiay', 'RoiTab'];
+  const lines = (Array.isArray(items) ? items : []).map((it) => [
+    csvQuote(studentCode),
+    csvQuote(studentName),
+    csvQuote(className),
+    csvQuote(it.title || ''),
+    csvQuote(it.scopeLabel || ''),
+    csvQuote(it.submitted ? 'DaNop' : 'ChuaNop'),
+    it.submitted && Number.isFinite(it.firstScore) ? it.firstScore : '',
+    it.submitted && Number.isFinite(it.bestScore) ? it.bestScore : '',
+    it.submitted && Number.isFinite(it.latestScore) ? it.latestScore : '',
+    Number.isFinite(it.classAvg) ? it.classAvg : '',
+    it.submitted ? (it.durationSec || 0) : '',
+    it.submitted ? (it.tabSwitches || 0) : '',
+  ].join(','));
+  return '\uFEFF' + [headers.join(','), ...lines].join('\n');
+}
+
+/**
+ * Chuyển chuỗi CSV (UTF-8 BOM, có dấu ngoặc kép) thành mảng 2D để dùng chung cho xuất Excel `.xlsx`.
+ * @param {string} csvText
+ * @returns {Array<Array<string|number>>}
+ */
+export function csvTextToRows(csvText) {
+  const clean = String(csvText || '').replace(/^\uFEFF/, '');
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < clean.length; i += 1) {
+    const ch = clean[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\r') {
+      continue;
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows.map((r) => r.map((cell) => {
+    const trimmed = String(cell).trim();
+    if (trimmed !== '' && /^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+    return cell;
+  }));
+}
+
+let sheetJsLoadPromise = null;
+
+function ensureSheetJsLoaded() {
+  if (typeof window !== 'undefined' && window.XLSX) return Promise.resolve(window.XLSX);
+  if (sheetJsLoadPromise) return sheetJsLoadPromise;
+  sheetJsLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    script.async = true;
+    script.onload = () => {
+      if (window.XLSX) resolve(window.XLSX);
+      else reject(new Error('Không khởi tạo được thư viện Excel (SheetJS).'));
+    };
+    script.onerror = () => {
+      sheetJsLoadPromise = null;
+      reject(new Error('Không tải được thư viện xuất Excel từ CDN (hãy kiểm tra kết nối mạng hoặc chọn định dạng CSV Offline).'));
+    };
+    document.head.appendChild(script);
+  });
+  return sheetJsLoadPromise;
+}
+
+function sanitizeSheetName(raw, usedNames) {
+  let base = String(raw || 'Sheet')
+    .replace(/[\\/*?:[\]]/g, ' ')
+    .trim()
+    .slice(0, 28) || 'Sheet';
+  let name = base;
+  let seq = 2;
+  while (usedNames.has(name.toLowerCase())) {
+    name = `${base.slice(0, 25)}_${seq}`;
+    seq += 1;
+  }
+  usedNames.add(name.toLowerCase());
+  return name;
+}
+
+/**
+ * Xuất file Excel `.xlsx` nhiều sheet (lazy-load SheetJS chỉ khi bấm xuất `.xlsx`).
+ * @param {{sheets: Array<{name: string, rows: Array<Array<any>>}>, filename: string}} params
+ */
+export async function exportWorkbookXlsx({ sheets = [], filename = 'BaoCao.xlsx' }) {
+  const XLSX = await ensureSheetJsLoaded();
+  const wb = XLSX.utils.book_new();
+  const usedNames = new Set();
+  sheets.forEach((sh) => {
+    const ws = XLSX.utils.aoa_to_sheet(Array.isArray(sh.rows) ? sh.rows : []);
+    XLSX.utils.book_append_sheet(wb, ws, sanitizeSheetName(sh.name, usedNames));
+  });
+  XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
 
 /**

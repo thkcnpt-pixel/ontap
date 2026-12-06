@@ -661,3 +661,94 @@
 .modal__content--xl {
   max-width: min(860px, 95vw);
 }
+
+/* Thanh tìm kiếm Học sinh toàn cục & Hộp thoại Xuất 4 mẫu chuẩn Azota */
+.global-student-search {
+  position: relative;
+  margin-bottom: 12px;
+}
+
+.global-student-results {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg, 0 10px 28px rgba(0, 0, 0, 0.28));
+  z-index: 45;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.global-student-results[hidden] {
+  display: none;
+}
+
+.global-student-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--c-text);
+  cursor: pointer;
+  font-size: 0.86rem;
+}
+
+.global-student-item:hover {
+  background: var(--c-surface-2, rgba(148, 163, 184, 0.14));
+}
+
+.azota-status-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.export-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.export-template-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-md);
+  background: var(--c-bg);
+  cursor: pointer;
+  text-align: left;
+}
+
+.export-template-card.is-active {
+  border-color: var(--c-primary);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.export-template-card strong {
+  font-size: 0.88rem;
+}
+
+.export-template-card small {
+  color: var(--c-text-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}

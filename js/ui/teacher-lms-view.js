@@ -53,12 +53,17 @@ import {
   generateQrSvg,
   getAssignmentClassIds,
   loadAssignmentQuestionsWithAnswersForTeacher,
+  resetStudentSubmission,
 } from '../services/classroom.service.js';
 import {
   analyzeRosterSubmissionStatus,
   buildMultiExamClassGradebook,
   formatGradebookCsv,
   formatSingleExamCsv,
+  formatQuestionMatrixCsv,
+  formatStudentPersonalReportCsv,
+  csvTextToRows,
+  exportWorkbookXlsx,
   renderExamRosterAndControlsHtml,
   renderMultiExamGradebookHtml,
 } from './teacher-gradebook.js';
@@ -73,6 +78,10 @@ import {
   renderStudentAttemptSheetHtml,
   renderClassOnlineGradebookHtml,
   renderStudentProfileModalHtml,
+  buildZaloMissingListText,
+  buildZaloParentReportText,
+  renderClassWorkspaceHtml,
+  renderStudent360ModalHtml,
 } from './teacher-analytics-azota.js';
 import { ADMIN_EMAIL } from '../core/firebase.js';
 import {
@@ -108,6 +117,44 @@ let lastClassGradebookData = null;
 let lastExamRosterAnalysis = null;
 let lastExamClassDocs = [];
 let lastQuestionMatrixSort = 'wrong_desc';
+let activeClassWorkspaceTab = 'exams';
+let activeClassStudentFilter = 'all';
+let lastOpenedStudent360Profile = null;
+let selectedExportTemplate = 'exam_scores';
+
+async function copyTextWithToast(text, successMsg) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    toastFn(successMsg || '📋 Đã copy vào bộ nhớ tạm!', 'success');
+  } catch {
+    toastFn('Không copy được tự động, vui lòng thử lại.', 'warning');
+  }
+}
+
+function switchAnalyticsViewMode(nextView) {
+  analyticsViewMode = nextView === 'class' ? 'class' : 'exam';
+  document.querySelectorAll('[data-analytics-view]').forEach((b) => {
+    const active = /** @type {HTMLElement} */ (b).dataset.analyticsView === analyticsViewMode;
+    b.classList.toggle('btn--primary', active);
+    b.classList.toggle('btn--ghost', !active);
+    b.setAttribute('aria-selected', String(active));
+  });
+  const examTb = document.getElementById('analytics-exam-toolbar');
+  const classTb = document.getElementById('analytics-class-toolbar');
+  if (examTb) examTb.hidden = analyticsViewMode !== 'exam';
+  if (classTb) classTb.hidden = analyticsViewMode !== 'class';
+}
 
 function getSelectedClassIdsForForm(kind) {
   const isCustom = kind === 'custom';
@@ -381,33 +428,58 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     });
   });
 
-  // 10) Giáo viên: Xuất dữ liệu đa kịch bản (Menu Xuất CSV + 2 chế độ Giấu tên / Công bố tên)
+  // 10) Giáo viên: Trung tâm Xuất Dữ Liệu 4 Mẫu chuẩn Azota (CSV / Excel .xlsx)
   document.getElementById('csv-privacy-mode-select')?.addEventListener('change', (e) => {
     syncPrivacyModeControls(/** @type {HTMLSelectElement} */ (e.target).value);
   });
   const exportBtn = document.getElementById('btn-export-khkt-csv');
-  const exportMenu = document.getElementById('export-csv-menu');
+  const exportDialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('export-center-dialog'));
   exportBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (!exportMenu) {
-      exportClassReportCsv('exam_all');
-      return;
+    openExportCenterModal();
+  });
+  document.getElementById('export-template-picker')?.addEventListener('click', (e) => {
+    const card = /** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-export-tpl]');
+    if (!card) return;
+    selectedExportTemplate = card.dataset.exportTpl || 'exam_scores';
+    syncExportCenterModalUI();
+  });
+  document.getElementById('btn-confirm-export-center')?.addEventListener('click', async () => {
+    await executeExportCenterAction();
+  });
+  document.addEventListener('click', (e) => {
+    if (/** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-action="close-export-center"]')) {
+      if (exportDialog?.open && typeof exportDialog.close === 'function') exportDialog.close();
+      else exportDialog?.removeAttribute('open');
+      document.body.classList.remove('is-locked');
     }
-    const nextHidden = !exportMenu.hidden;
-    exportMenu.hidden = nextHidden;
-    exportBtn.setAttribute('aria-expanded', String(!nextHidden));
   });
-  exportMenu?.addEventListener('click', (e) => {
-    const item = /** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-export-action]');
-    if (!item) return;
-    exportMenu.hidden = true;
-    exportBtn?.setAttribute('aria-expanded', 'false');
-    exportClassReportCsv(item.dataset.exportAction || 'exam_all');
+  exportDialog?.addEventListener('click', (e) => {
+    if (e.target === exportDialog) {
+      if (exportDialog.open && typeof exportDialog.close === 'function') exportDialog.close();
+      document.body.classList.remove('is-locked');
+    }
   });
-  document.addEventListener('click', () => {
-    if (exportMenu && !exportMenu.hidden) {
-      exportMenu.hidden = true;
-      exportBtn?.setAttribute('aria-expanded', 'false');
+  exportDialog?.addEventListener('close', () => document.body.classList.remove('is-locked'));
+
+  // 10b) Thanh Tra cứu nhanh 1 Học sinh toàn cục -> mở Hồ sơ 360°
+  const globalStuInput = /** @type {HTMLInputElement|null} */ (document.getElementById('global-student-search-input'));
+  const globalStuResults = document.getElementById('global-student-search-results');
+  let globalStuTimer = null;
+  globalStuInput?.addEventListener('input', () => {
+    clearTimeout(globalStuTimer);
+    globalStuTimer = setTimeout(() => {
+      renderGlobalStudentSearchSuggestions(globalStuInput.value);
+    }, 150);
+  });
+  globalStuInput?.addEventListener('focus', () => {
+    if (globalStuInput.value.trim()) renderGlobalStudentSearchSuggestions(globalStuInput.value);
+  });
+  document.addEventListener('click', (e) => {
+    if (!globalStuResults || globalStuResults.hidden) return;
+    const t = /** @type {HTMLElement|null} */ (e.target);
+    if (!t?.closest?.('.global-student-search')) {
+      globalStuResults.hidden = true;
     }
   });
 
@@ -1194,6 +1266,7 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="small muted">✓ ${approvedList.length} chính thức · ⏳ ${pendingList.length} chờ duyệt</span>
+              <button type="button" class="btn btn--primary btn--sm btn-open-class-workspace" title="Xem danh sách đề đã giao, sổ điểm và hồ sơ học sinh của lớp này">📊 Điểm &amp; Đề lớp</button>
               <button type="button" class="btn btn--ghost btn--sm btn-qr-class" title="Chiếu mã QR cho học sinh quét vào lớp">📷 Mã QR lớp</button>
               ${pendingList.length > 0 ? `<button type="button" class="btn btn--primary btn--sm btn-approve-all-class" title="Duyệt toàn bộ học sinh chờ trong 1 lượt ghi">✓ Duyệt tất cả (${pendingList.length})</button>` : ''}
               <button type="button" class="btn btn--ghost btn--sm btn-delete-class" title="Xóa lớp học này">🗑️ Xóa lớp</button>
@@ -1208,6 +1281,18 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
             </div>
           </details>
         `;
+
+        card.querySelector('.btn-open-class-workspace')?.addEventListener('click', async () => {
+          activeGradebookClassId = cls.id;
+          selectedGradebookExamIds = [];
+          activeClassWorkspaceTab = 'exams';
+          const gbSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-gradebook-class-select'));
+          if (gbSel) gbSel.value = cls.id;
+          switchAnalyticsViewMode('class');
+          const analyticsTabBtn = /** @type {HTMLElement|null} */ (document.querySelector('[data-teacher-tab="analytics"]'));
+          analyticsTabBtn?.click();
+          await renderTeacherClassGradebookView();
+        });
 
         card.querySelector('.btn-qr-class')?.addEventListener('click', () => {
           const joinUrl = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(cls.code)}`;
@@ -1938,7 +2023,7 @@ function rerenderAnalyticsTableOnly() {
         : '<span class="small muted">Ổn định</span>';
     tr.innerHTML = `
       <td>${idx + 1}</td>
-      <td><strong>${s.studentCode ? `${escapeHtml(s.studentCode)} · ` : ''}${escapeHtml(s.studentName)}</strong><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
+      <td><button type="button" class="azota-link-btn btn-student-360">${s.studentCode ? `${escapeHtml(s.studentCode)} · ` : ''}${escapeHtml(s.studentName)}</button><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
       <td><span class="badge">${escapeHtml(clsInfo.className)}</span></td>
       <td><span class="status-badge ${badgeCls}">${isRejected ? '0 đ (Hủy)' : `${sc} đ`}</span></td>
       <td>${Number(s.correct) || 0}/${Number(s.total) || 0}</td>
@@ -1946,10 +2031,35 @@ function rerenderAnalyticsTableOnly() {
       <td>${cheatWarn}</td>
       <td style="display:flex;gap:4px;flex-wrap:wrap">
         <button type="button" class="btn btn--ghost btn--sm btn-student-detail">👁️ Xem bài</button>
+        <button type="button" class="btn btn--ghost btn--sm btn-student-reset" title="Xóa bài nộp cũ để cho riêng học sinh này làm lại">🔄 Cho làm lại</button>
         ${(tabs >= 3 || isRejected) ? `<button type="button" class="btn btn--ghost btn--sm btn-toggle-sub-approval">${isRejected ? 'Khôi phục' : 'Hủy bài'}</button>` : ''}
       </td>
     `;
+    tr.querySelector('.btn-student-360')?.addEventListener('click', () => {
+      openStudent360Profile({
+        studentCode: s.studentCode || '',
+        studentUid: s.studentUid || s.id || '',
+        studentName: s.studentName || 'Học sinh',
+        studentEmail: s.studentEmail || '',
+        classId: clsInfo.classId !== '__free__' ? clsInfo.classId : null,
+      });
+    });
     tr.querySelector('.btn-student-detail')?.addEventListener('click', () => openStudentSubmissionDetail(s));
+    tr.querySelector('.btn-student-reset')?.addEventListener('click', async () => {
+      const ok = await confirmFn({
+        title: 'Cho học sinh làm lại bài?',
+        message: `Xóa kết quả đã nộp của "${s.studentName}" ở đề "${lastAnalyzedExam?.title || ''}" để học sinh có thể vào làm lại từ đầu?`,
+        okText: 'Cho làm lại',
+      });
+      if (!ok) return;
+      try {
+        await resetStudentSubmission(lastAnalyzedExam?.id, s.studentUid || s.id);
+        toastFn(`🔄 Đã mở lại lượt thi cho ${s.studentName}.`, 'success');
+        await renderTeacherExamAnalytics(lastAnalyzedExam);
+      } catch (err) {
+        toastFn(err?.message || 'Không thể mở lại lượt làm bài.', 'error');
+      }
+    });
     tr.querySelector('.btn-toggle-sub-approval')?.addEventListener('click', async () => {
       try {
         const nextStatus = isRejected ? 'approved' : 'rejected';
@@ -2097,21 +2207,34 @@ async function renderTeacherExamAnalytics(exam) {
 
   let subTabBodyHtml = '';
   if (analyticsSubTab === 'students') {
+    const missingNow = getMissingRosterForCurrentFilter();
+    const warnNow = scopedSubs.filter((s) => (Number(s.tabSwitches) || 0) > 0).length;
+    const totalExpectedNow = scopedSubs.length + missingNow.length;
+    const curFilterVal = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-filter-select'))?.value || 'all';
     subTabBodyHtml = `
       ${renderExamRosterAndControlsHtml({ exam, rosterAnalysis, classDoc, privacyMode: csvPrivacyMode })}
       ${deepAnalyticsBlockHtml}
+      <div class="azota-status-tabs">
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <button type="button" class="btn btn--sm ${curFilterVal === 'with_missing' ? 'btn--primary' : 'btn--ghost'}" data-azota-quick-filter="with_missing">Tất cả (${totalExpectedNow})</button>
+          <button type="button" class="btn btn--sm ${curFilterVal === 'all' ? 'btn--primary' : 'btn--ghost'}" data-azota-quick-filter="all">✅ Đã nộp (${scopedSubs.length})</button>
+          <button type="button" class="btn btn--sm ${curFilterVal === 'missing' ? 'btn--primary' : 'btn--ghost'}" data-azota-quick-filter="missing">⏳ Chưa nộp (${missingNow.length})</button>
+          <button type="button" class="btn btn--sm ${curFilterVal === 'warn' ? 'btn--primary' : 'btn--ghost'}" data-azota-quick-filter="warn">⚠️ Rời tab (${warnNow})</button>
+        </div>
+        ${missingNow.length > 0 ? '<button type="button" class="btn btn--ghost btn--sm" data-azota-copy-missing="1">📋 Copy HS chưa nộp (Zalo)</button>' : ''}
+      </div>
       <div class="lms-table-wrap">
         <table class="lms-table">
           <thead>
             <tr>
               <th>#</th>
-              <th>Học sinh</th>
+              <th>Học sinh (bấm xem Hồ sơ 360°)</th>
               <th>Lớp</th>
               <th>Điểm</th>
               <th>Đúng</th>
               <th>Thời gian</th>
               <th>Giám sát</th>
-              <th>Xem bài</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody id="teacher-analytics-tbody"></tbody>
@@ -2170,6 +2293,31 @@ async function renderTeacherExamAnalytics(exam) {
 
   if (analyticsSubTab === 'students') {
     rerenderAnalyticsTableOnly();
+    wrap.querySelectorAll('[data-azota-quick-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const val = /** @type {HTMLElement} */ (btn).dataset.azotaQuickFilter || 'all';
+        const filterSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-filter-select'));
+        if (filterSel) filterSel.value = val;
+        wrap.querySelectorAll('[data-azota-quick-filter]').forEach((b) => {
+          const active = /** @type {HTMLElement} */ (b).dataset.azotaQuickFilter === val;
+          b.classList.toggle('btn--primary', active);
+          b.classList.toggle('btn--ghost', !active);
+        });
+        rerenderAnalyticsTableOnly();
+      });
+    });
+    wrap.querySelector('[data-azota-copy-missing]')?.addEventListener('click', () => {
+      const miss = getMissingRosterForCurrentFilter();
+      const clsName = analyticsClassFilter !== 'all'
+        ? (cachedTeacherClassesMap.get(analyticsClassFilter)?.name || '')
+        : (classDoc?.name || '');
+      const text = buildZaloMissingListText({
+        examTitle: exam.title || exam.code,
+        className: clsName,
+        missingList: miss,
+      });
+      copyTextWithToast(text, `📋 Đã copy danh sách ${miss.length} học sinh chưa nộp để dán vào Zalo!`);
+    });
   } else if (analyticsSubTab === 'questions') {
     const host = document.getElementById('azota-question-matrix-host');
     loadAssignmentQuestionsWithAnswersForTeacher(exam)
@@ -2357,7 +2505,7 @@ async function renderTeacherClassGradebookView() {
   const chosenExams = allClassExams.filter((e) => selectedGradebookExamIds.includes(e.id));
   const submissionsByExam = {};
   await Promise.all(
-    chosenExams.map(async (ex) => {
+    allClassExams.map(async (ex) => {
       const res = await fetchSubmissionsAndAnalyzeClass(ex.id, ex).catch(() => ({ submissions: [] }));
       submissionsByExam[ex.id] = (res.submissions || []).filter((s) => {
         const cls = resolveSubmissionClass(s, ex, cachedTeacherClassesMap);
@@ -2389,13 +2537,87 @@ function paintClassGradebookPanel() {
   if (!wrap || !lastClassGradebookData) return;
   const { classDoc, allClassExams, selectedExamIds, gradebook, submissionsByExam } = lastClassGradebookData;
 
-  wrap.innerHTML = renderClassOnlineGradebookHtml({
+  wrap.innerHTML = renderClassWorkspaceHtml({
     classDoc,
+    activeTab: activeClassWorkspaceTab,
     allClassExams,
     selectedExamIds,
     gradebook,
+    submissionsByExam,
     scoreMode: analyticsClassScoreMode,
-    includeNames: csvPrivacyMode === 'named' || true,
+    includeNames: true,
+    studentFilter: activeClassStudentFilter,
+  });
+
+  // Chuyển 3 tab con trong Không gian Lớp học
+  wrap.querySelectorAll('[data-cls-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeClassWorkspaceTab = /** @type {HTMLElement} */ (btn).dataset.clsTab || 'exams';
+      paintClassGradebookPanel();
+    });
+  });
+
+  // Lọc học sinh trong Tab Học sinh lớp
+  wrap.querySelectorAll('[data-cls-stu-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeClassStudentFilter = /** @type {HTMLElement} */ (btn).dataset.clsStuFilter || 'all';
+      paintClassGradebookPanel();
+    });
+  });
+
+  // Tab Đề của lớp: Xem kết quả đề đã lọc sẵn lớp này
+  wrap.querySelectorAll('[data-cls-open-exam]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const examId = /** @type {HTMLElement} */ (btn).dataset.clsOpenExam || '';
+      const exam = allClassExams.find((e) => e.id === examId);
+      if (!exam) return;
+      activeTeacherExamId = exam.id;
+      analyticsClassFilter = classDoc.id;
+      analyticsSubTab = 'students';
+      const examSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-exam-select'));
+      if (examSel) examSel.value = exam.id;
+      switchAnalyticsViewMode('exam');
+      await renderTeacherExamAnalytics(exam);
+    });
+  });
+
+  // Tab Đề của lớp: Xuất bảng điểm riêng lớp này cho 1 đề cụ thể
+  wrap.querySelectorAll('[data-cls-export-exam]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const examId = /** @type {HTMLElement} */ (btn).dataset.clsExportExam || '';
+      const exam = allClassExams.find((e) => e.id === examId);
+      if (!exam) return;
+      const subs = submissionsByExam[examId] || [];
+      const includeNames = csvPrivacyMode === 'named';
+      const csv = formatSingleExamCsv({
+        exam,
+        submissions: subs,
+        classDocsMap: cachedTeacherClassesMap,
+        includeNames,
+        includeMissingRoster: true,
+        scoreMode: analyticsClassScoreMode,
+        filterClassId: classDoc.id,
+      });
+      downloadCsvBlob(csv, `${includeNames ? 'GV' : 'KHKT'}_${String(classDoc.name || 'Lop').replace(/\s+/g, '')}_${exam.code}`);
+      toastFn(`📥 Đã xuất bảng điểm lớp ${classDoc.name} cho đề "${exam.title}"!`, 'success');
+    });
+  });
+
+  // Tab Đề của lớp: Copy danh sách HS chưa nộp gửi Zalo
+  wrap.querySelectorAll('[data-cls-copy-missing]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const examId = /** @type {HTMLElement} */ (btn).dataset.clsCopyMissing || '';
+      const exam = allClassExams.find((e) => e.id === examId);
+      if (!exam) return;
+      const subs = submissionsByExam[examId] || [];
+      const { missingRoster } = analyzeRosterSubmissionStatus(classDoc, subs);
+      const text = buildZaloMissingListText({
+        examTitle: exam.title || exam.code,
+        className: classDoc.name || '',
+        missingList: missingRoster,
+      });
+      copyTextWithToast(text, `📋 Đã copy danh sách ${missingRoster.length} HS chưa nộp đề "${exam.title}"!`);
+    });
   });
 
   wrap.querySelectorAll('[data-azota-gb-exam]').forEach((cb) => {
@@ -2423,7 +2645,14 @@ function paintClassGradebookPanel() {
   wrap.querySelectorAll('[data-azota-open-profile]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const code = /** @type {HTMLElement} */ (btn).dataset.azotaOpenProfile || '';
-      openStudentProfileDialog(code);
+      const row = gradebook.rows.find((r) => r.studentCode === code);
+      openStudent360Profile({
+        studentCode: code,
+        studentUid: row?.studentUid || '',
+        studentName: row?.studentName || code,
+        studentEmail: '',
+        classId: classDoc.id,
+      });
     });
   });
 
@@ -2441,48 +2670,305 @@ function paintClassGradebookPanel() {
   });
 }
 
-function openStudentProfileDialog(studentCode) {
-  if (!lastClassGradebookData) return;
-  const { classDoc, gradebook, submissionsByExam } = lastClassGradebookData;
-  const studentRow = gradebook.rows.find((r) => r.studentCode === studentCode);
-  if (!studentRow) return;
+function downloadCsvBlob(csvContent, prefix) {
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${prefix}_${Date.now()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
+/**
+ * Xây dựng danh bạ Học sinh toàn cục từ tất cả các lớp của Giáo viên + bài nộp hiện có.
+ */
+function buildGlobalStudentDirectory() {
+  const entries = new Map();
+  cachedTeacherClasses.forEach((cls) => {
+    const roster = cls.rosterMap && typeof cls.rosterMap === 'object' ? cls.rosterMap : {};
+    const members = cls.membersMap && typeof cls.membersMap === 'object' ? cls.membersMap : {};
+    const codeToMember = new Map();
+    Object.entries(members).forEach(([uid, m]) => {
+      const code = String(m?.studentCode || '').trim().toUpperCase();
+      if (code) codeToMember.set(code, { uid, ...m });
+    });
+
+    Object.entries(roster).forEach(([rawCode, fullName]) => {
+      const code = String(rawCode || '').trim().toUpperCase();
+      const mem = codeToMember.get(code);
+      const key = `${cls.id}::${code}`;
+      entries.set(key, {
+        studentCode: code,
+        studentUid: mem?.uid || '',
+        studentName: String(fullName || mem?.name || code).trim(),
+        studentEmail: mem?.email || '',
+        classId: cls.id,
+        className: cls.name || '',
+      });
+    });
+
+    Object.entries(members).forEach(([uid, m]) => {
+      if (m?.status === 'rejected') return;
+      const code = String(m?.studentCode || '').trim().toUpperCase();
+      const key = code ? `${cls.id}::${code}` : `${cls.id}::uid_${uid}`;
+      if (!entries.has(key)) {
+        entries.set(key, {
+          studentCode: code,
+          studentUid: uid,
+          studentName: String(m?.name || 'Học sinh').trim(),
+          studentEmail: m?.email || '',
+          classId: cls.id,
+          className: cls.name || '',
+        });
+      }
+    });
+  });
+
+  (lastAnalyzedSubmissions || []).forEach((s) => {
+    const uid = s.studentUid || s.id || '';
+    if (!uid) return;
+    const exists = [...entries.values()].some((e) => e.studentUid === uid);
+    if (!exists) {
+      const cls = resolveSubmissionClass(s, lastAnalyzedExam, cachedTeacherClassesMap);
+      entries.set(`sub::${uid}`, {
+        studentCode: String(s.studentCode || '').trim().toUpperCase(),
+        studentUid: uid,
+        studentName: String(s.studentName || 'Học sinh').trim(),
+        studentEmail: s.studentEmail || '',
+        classId: cls.classId !== '__free__' ? cls.classId : null,
+        className: cls.className || 'Tự do',
+      });
+    }
+  });
+
+  return [...entries.values()];
+}
+
+function renderGlobalStudentSearchSuggestions(rawQuery) {
+  const box = document.getElementById('global-student-search-results');
+  if (!box) return;
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  const dir = buildGlobalStudentDirectory();
+  const hits = dir
+    .filter((st) =>
+      st.studentName.toLowerCase().includes(q) ||
+      st.studentCode.toLowerCase().includes(q) ||
+      st.studentEmail.toLowerCase().includes(q) ||
+      st.className.toLowerCase().includes(q)
+    )
+    .slice(0, 12);
+
+  if (!hits.length) {
+    box.innerHTML = '<div class="small muted" style="padding:8px 10px">Không tìm thấy học sinh nào khớp từ khóa.</div>';
+    box.hidden = false;
+    return;
+  }
+
+  box.innerHTML = hits.map((st, idx) => `
+    <button type="button" class="global-student-item" data-gstu-idx="${idx}">
+      <div>
+        <strong>${st.studentCode ? `${escapeHtml(st.studentCode)} · ` : ''}${escapeHtml(st.studentName)}</strong>
+        ${st.studentEmail ? `<small class="muted"> (${escapeHtml(st.studentEmail)})</small>` : ''}
+      </div>
+      <span class="badge badge--info">${escapeHtml(st.className || 'Tự do')}</span>
+    </button>
+  `).join('');
+  box.hidden = false;
+
+  box.querySelectorAll('[data-gstu-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(/** @type {HTMLElement} */ (btn).dataset.gstuIdx);
+      const chosen = hits[idx];
+      box.hidden = true;
+      if (chosen) openStudent360Profile(chosen);
+    });
+  });
+}
+
+/**
+ * Mở Hồ sơ Học sinh 360° riêng biệt (xuyên suốt tất cả đề của lớp + đề tự do em đó làm).
+ */
+async function openStudent360Profile({ studentCode = '', studentUid = '', studentName = '', studentEmail = '', classId = null }) {
   const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('student-detail-dialog'));
   const titleEl = document.getElementById('student-detail-title');
   const subEl = document.getElementById('student-detail-sub');
   const bodyEl = document.getElementById('student-detail-body');
   if (!dialog || !bodyEl) return;
 
-  const classAvgByExam = {};
-  gradebook.exams.forEach((ex, idx) => {
-    const vals = gradebook.rows.map((r) => r.cells?.[idx]?.score).filter((v) => Number.isFinite(v));
-    if (vals.length) {
-      classAvgByExam[ex.id] = Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100;
+  const classDoc = classId ? cachedTeacherClassesMap.get(classId) || null : null;
+  if (titleEl) titleEl.textContent = `👤 Hồ sơ 360°: ${studentName || studentCode || 'Học sinh'}`;
+  if (subEl) subEl.textContent = `${studentCode ? `Mã HS: ${studentCode} · ` : ''}Lớp: ${classDoc?.name || 'Tự do'}${studentEmail ? ` · ${studentEmail}` : ''}`;
+  bodyEl.innerHTML = '<p class="muted small" style="padding:12px">⏳ Đang tổng hợp toàn bộ lịch sử bài kiểm tra &amp; tiến độ của học sinh...</p>';
+
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+  document.body.classList.add('is-locked');
+
+  const allExams = cachedTeacherAssignments.length ? cachedTeacherAssignments : await fetchTeacherAssignments();
+  const normCode = String(studentCode || '').trim().toUpperCase();
+  const normName = String(studentName || '').trim().toLowerCase();
+
+  // Lấy các đề thuộc lớp của HS + các đề tự do gần nhất (tối đa 30 đề để tải nhanh)
+  const relevantExams = allExams
+    .filter((ex) => {
+      const cids = getAssignmentClassIds(ex);
+      if (classDoc && cids.includes(classDoc.id)) return true;
+      if (cids.length === 0) return true; // đề tự do
+      return false;
+    })
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0))
+    .slice(-30);
+
+  const subEntries = await Promise.all(
+    relevantExams.map(async (ex) => {
+      const res = await fetchSubmissionsAndAnalyzeClass(ex.id, ex).catch(() => ({ submissions: [] }));
+      return { ex, subs: res.submissions || [] };
+    })
+  );
+
+  const items = [];
+  const wrongFreq = new Map();
+  let totalTabSwitches = 0;
+  const matchedSubmissions = new Map();
+
+  subEntries.forEach(({ ex, subs }) => {
+    const cids = getAssignmentClassIds(ex);
+    const isFreeExam = cids.length === 0;
+    const match = subs.find((s) =>
+      (studentUid && (s.studentUid === studentUid || s.id === studentUid)) ||
+      (normCode && String(s.studentCode || '').trim().toUpperCase() === normCode) ||
+      (normName && String(s.studentName || '').trim().toLowerCase() === normName)
+    );
+    if (isFreeExam && !match) return; // Đề tự do chỉ hiện nếu HS này có làm
+
+    const scopedClassSubs = classDoc
+      ? subs.filter((s) => resolveSubmissionClass(s, ex, cachedTeacherClassesMap).classId === classDoc.id || cids.length === 1)
+      : subs;
+    const classScores = scopedClassSubs.map((s) => resolveSubmissionScore(s, 'latest'));
+    const classAvg = classScores.length
+      ? Math.round((classScores.reduce((a, b) => a + b, 0) / classScores.length) * 100) / 100
+      : null;
+
+    if (match) {
+      matchedSubmissions.set(ex.id, { ex, sub: match });
+      totalTabSwitches += Number(match.tabSwitches) || 0;
+      (Array.isArray(match.wrongIds) ? match.wrongIds : []).forEach((wid) => {
+        const parts = String(wid).split('-');
+        const label = parts.length >= 3 ? `${parts[1] || ''}-${parts[2] || ''}` : String(wid).slice(-12);
+        wrongFreq.set(label, (wrongFreq.get(label) || 0) + 1);
+      });
     }
-  });
 
-  if (titleEl) titleEl.textContent = `👤 Hồ sơ học tập: ${studentRow.studentName || studentRow.studentCode}`;
-  if (subEl) subEl.textContent = `Mã HS: ${studentRow.studentCode} · Lớp: ${classDoc?.name || ''}`;
-  bodyEl.innerHTML = renderStudentProfileModalHtml({
-    studentRow,
-    classDoc,
-    exams: gradebook.exams,
-    classAvgByExam,
-  });
-
-  bodyEl.querySelectorAll('[data-azota-open-attempt]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const el = /** @type {HTMLElement} */ (btn);
-      const examId = el.dataset.azotaOpenAttempt || '';
-      const uid = el.dataset.azotaStudentUid || '';
-      const code = el.dataset.azotaStudentCode || '';
-      const ex = gradebook.exams.find((e) => e.id === examId);
-      const subs = submissionsByExam[examId] || [];
-      const sub = subs.find((s) => (uid && (s.studentUid === uid || s.id === uid)) || (code && String(s.studentCode || '').toUpperCase() === code));
-      if (sub && ex) openStudentSubmissionDetail(sub, ex);
+    items.push({
+      examId: ex.id,
+      title: ex.title || ex.code,
+      isFreeExam,
+      scopeLabel: isFreeExam ? 'Đề tự do' : (cids.length > 1 ? `Chung ${cids.length} lớp` : 'Đề lớp'),
+      submitted: Boolean(match),
+      firstScore: match ? resolveSubmissionScore(match, 'first') : null,
+      bestScore: match ? resolveSubmissionScore(match, 'best') : null,
+      latestScore: match ? resolveSubmissionScore(match, 'latest') : null,
+      attemptCount: Array.isArray(match?.attemptHistory) ? match.attemptHistory.length : (match ? 1 : 0),
+      durationSec: match ? (Number(match.durationSec) || 0) : 0,
+      tabSwitches: match ? (Number(match.tabSwitches) || 0) : 0,
+      classAvg,
     });
   });
 
+  const validScores = items.filter((i) => i.submitted && Number.isFinite(i.latestScore)).map((i) => i.latestScore);
+  const avgScore = validScores.length
+    ? Math.round((validScores.reduce((a, b) => a + b, 0) / validScores.length) * 100) / 100
+    : null;
+  const weakTopics = [...wrongFreq.entries()]
+    .map(([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count);
+
+  // Tra xếp hạng nếu đang có sổ điểm của lớp đó
+  let rank = null;
+  let classSize = classDoc?.rosterMap ? Object.keys(classDoc.rosterMap).length : null;
+  if (lastClassGradebookData?.classDoc?.id === classDoc?.id && lastClassGradebookData?.gradebook?.rows) {
+    const foundRow = lastClassGradebookData.gradebook.rows.find((r) => r.studentCode === normCode);
+    if (foundRow?.rank) rank = foundRow.rank;
+    classSize = lastClassGradebookData.gradebook.rows.length;
+  }
+
+  const profile = {
+    studentCode: normCode,
+    studentUid,
+    studentName: studentName || normCode || 'Học sinh',
+    studentEmail,
+    classId: classDoc?.id || null,
+    className: classDoc?.name || 'Tự do',
+    avgScore,
+    rank,
+    classSize,
+    totalTabSwitches,
+    weakTopics,
+    items,
+  };
+  lastOpenedStudent360Profile = profile;
+
+  let curFilter = 'all';
+  const paint360 = () => {
+    bodyEl.innerHTML = renderStudent360ModalHtml({ profile, filterMode: curFilter });
+    bodyEl.querySelectorAll('[data-s360-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        curFilter = /** @type {HTMLElement} */ (btn).dataset.s360Filter || 'all';
+        paint360();
+      });
+    });
+    bodyEl.querySelector('[data-s360-action="copy-zalo"]')?.addEventListener('click', () => {
+      const msg = buildZaloParentReportText(profile);
+      copyTextWithToast(msg, `📋 Đã copy báo cáo của em ${profile.studentName} để gửi Zalo Phụ huynh!`);
+    });
+    bodyEl.querySelector('[data-s360-action="export-csv"]')?.addEventListener('click', () => {
+      const csv = formatStudentPersonalReportCsv(profile);
+      downloadCsvBlob(csv, `PhieuDiem_${String(profile.studentCode || profile.studentName).replace(/\s+/g, '')}`);
+      toastFn(`📥 Đã xuất phiếu điểm cá nhân của ${profile.studentName}!`, 'success');
+    });
+    bodyEl.querySelectorAll('[data-s360-open-attempt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const eid = /** @type {HTMLElement} */ (btn).dataset.s360OpenAttempt || '';
+        const pair = matchedSubmissions.get(eid);
+        if (pair) openStudentSubmissionDetail(pair.sub, pair.ex);
+      });
+    });
+  };
+  paint360();
+}
+
+function syncExportCenterModalUI() {
+  document.querySelectorAll('#export-template-picker [data-export-tpl]').forEach((card) => {
+    const active = /** @type {HTMLElement} */ (card).dataset.exportTpl === selectedExportTemplate;
+    card.classList.toggle('is-active', active);
+  });
+  const examOpts = document.getElementById('export-opts-exam');
+  const matOpts = document.getElementById('export-opts-matrix');
+  if (examOpts) examOpts.hidden = selectedExportTemplate !== 'exam_scores';
+  if (matOpts) matOpts.hidden = selectedExportTemplate !== 'exam_question_matrix';
+}
+
+function openExportCenterModal() {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('export-center-dialog'));
+  if (!dialog) {
+    exportClassReportCsv('exam_all');
+    return;
+  }
+  selectedExportTemplate = analyticsViewMode === 'class' ? 'class_gradebook' : 'exam_scores';
+  const privSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('export-privacy-select'));
+  if (privSel) privSel.value = csvPrivacyMode;
+  syncExportCenterModalUI();
   if (typeof dialog.showModal === 'function') {
     if (!dialog.open) dialog.showModal();
   } else {
@@ -2491,67 +2977,151 @@ function openStudentProfileDialog(studentCode) {
   document.body.classList.add('is-locked');
 }
 
-/**
- * Trung tâm Xuất CSV đa kịch bản (1 đề / kèm HS chưa nộp / lọc theo lớp / sổ điểm đa đề theo lớp).
- */
-async function exportClassReportCsv(action = 'exam_all') {
-  const includeNames = csvPrivacyMode === 'named';
-  const downloadFile = (csvContent, prefix) => {
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${prefix}_${Date.now()}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  };
+async function executeExportCenterAction() {
+  const format = /** @type {HTMLSelectElement|null} */ (document.getElementById('export-format-select'))?.value || 'csv';
+  const privacy = /** @type {HTMLSelectElement|null} */ (document.getElementById('export-privacy-select'))?.value || csvPrivacyMode;
+  const includeNames = privacy === 'named';
+  syncPrivacyModeControls(privacy);
 
-  if (action === 'class_gradebook') {
-    let gb = lastClassGradebookData?.gradebook || lastMultiGradebook;
-    if (!gb && activeGradebookClassId) {
-      await renderTeacherClassGradebookView();
-      gb = lastClassGradebookData?.gradebook;
-    }
-    if (!gb || !gb.rows?.length) {
-      toastFn('Chưa có dữ liệu sổ điểm lớp. Hãy chuyển sang "Sổ điểm theo Lớp học" và chọn lớp trước.', 'warning');
+  const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-confirm-export-center'));
+  if (btn) btn.disabled = true;
+  try {
+    if (selectedExportTemplate === 'student_report') {
+      if (!lastOpenedStudent360Profile) {
+        toastFn('Hãy gõ tên 1 học sinh vào thanh "Tra cứu nhanh học sinh" ở trên để mở Hồ sơ 360° trước khi xuất.', 'warning');
+        return;
+      }
+      const csv = formatStudentPersonalReportCsv(lastOpenedStudent360Profile);
+      const prefix = `PhieuDiem_${String(lastOpenedStudent360Profile.studentCode || lastOpenedStudent360Profile.studentName).replace(/\s+/g, '')}`;
+      if (format === 'xlsx') {
+        await exportWorkbookXlsx({
+          sheets: [{ name: lastOpenedStudent360Profile.studentName || 'PhieuDiem', rows: csvTextToRows(csv) }],
+          filename: `${prefix}_${Date.now()}.xlsx`,
+        });
+      } else {
+        downloadCsvBlob(csv, prefix);
+      }
+      toastFn(`📥 Đã xuất phiếu điểm riêng của ${lastOpenedStudent360Profile.studentName}!`, 'success');
       return;
     }
-    const csv = formatGradebookCsv(gb, { includeNames });
-    downloadFile(csv, includeNames ? 'GV_SoDiemLop_CoTen' : 'KHKT_SoDiemLop_AnDanh');
-    toastFn('📒 Đã xuất CSV Sổ điểm đa đề theo lớp!', 'success');
-    return;
-  }
 
-  if (!lastAnalyzedExam) {
-    toastFn('Chưa có đề thi nào đang được chọn để xuất CSV.', 'warning');
-    return;
-  }
-  const includeMissingRoster = action === 'exam_with_missing';
-  const filterClassId = action === 'exam_filtered_class' ? analyticsClassFilter : 'all';
-  if (!includeMissingRoster && (!lastAnalyzedSubmissions || lastAnalyzedSubmissions.length === 0)) {
-    toastFn('Chưa có bài nộp nào để xuất CSV.', 'warning');
-    return;
-  }
+    if (selectedExportTemplate === 'class_gradebook') {
+      let gbData = lastClassGradebookData;
+      if (!gbData?.gradebook?.rows?.length && activeGradebookClassId) {
+        await renderTeacherClassGradebookView();
+        gbData = lastClassGradebookData;
+      }
+      const gb = gbData?.gradebook || lastMultiGradebook;
+      if (!gb || !gb.rows?.length) {
+        toastFn('Chưa có dữ liệu sổ điểm lớp. Hãy chọn tab "Sổ điểm theo Lớp học" và chọn lớp trước.', 'warning');
+        return;
+      }
+      const csv = formatGradebookCsv(gb, { includeNames });
+      const prefix = `${includeNames ? 'GV_SoDiemLop' : 'KHKT_SoDiemLop'}_${String(gbData?.classDoc?.name || 'Lop').replace(/\s+/g, '')}`;
+      if (format === 'xlsx') {
+        await exportWorkbookXlsx({
+          sheets: [{ name: `SoDiem_${gbData?.classDoc?.name || 'Lop'}`, rows: csvTextToRows(csv) }],
+          filename: `${prefix}_${Date.now()}.xlsx`,
+        });
+      } else {
+        downloadCsvBlob(csv, prefix);
+      }
+      toastFn('📒 Đã xuất Sổ điểm lớp theo tập đề đã chọn!', 'success');
+      return;
+    }
 
-  const csvContent = formatSingleExamCsv({
-    exam: lastAnalyzedExam,
-    submissions: lastAnalyzedSubmissions,
-    classDocsMap: cachedTeacherClassesMap,
-    includeNames,
-    includeMissingRoster,
-    scoreMode: analyticsScoreMode,
-    filterClassId,
-  });
-  const suffix = includeMissingRoster ? 'KemChuaNop' : (filterClassId !== 'all' ? 'TheoLop' : 'ToanDe');
-  downloadFile(csvContent, `${includeNames ? 'GV_BangDiem_CoTen' : 'KHKT_AnDanh'}_${suffix}`);
-  toastFn(
-    includeNames
-      ? `📊 Đã xuất file CSV (${suffix} · kèm Họ tên HS)!`
-      : `📊 Đã xuất file CSV (${suffix} · ẩn danh HS01..)!`,
-    'success'
-  );
+    if (!lastAnalyzedExam) {
+      toastFn('Chưa có đề thi nào đang được chọn để xuất dữ liệu.', 'warning');
+      return;
+    }
+
+    if (selectedExportTemplate === 'exam_question_matrix') {
+      const qs = await loadAssignmentQuestionsWithAnswersForTeacher(lastAnalyzedExam);
+      if (!qs.length) {
+        toastFn('Không tải được danh sách câu hỏi của đề này.', 'warning');
+        return;
+      }
+      const binaryMode = Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('export-opt-binary-matrix'))?.checked);
+      const csv = formatQuestionMatrixCsv({
+        exam: lastAnalyzedExam,
+        questions: qs,
+        submissions: lastAnalyzedSubmissions,
+        classDocsMap: cachedTeacherClassesMap,
+        includeNames,
+        binaryMode,
+        filterClassId: analyticsClassFilter,
+      });
+      const prefix = `${includeNames ? 'GV' : 'KHKT'}_MaTranCauHoi_${lastAnalyzedExam.code}`;
+      if (format === 'xlsx') {
+        await exportWorkbookXlsx({
+          sheets: [{ name: `MaTran_${lastAnalyzedExam.code}`, rows: csvTextToRows(csv) }],
+          filename: `${prefix}_${Date.now()}.xlsx`,
+        });
+      } else {
+        downloadCsvBlob(csv, prefix);
+      }
+      toastFn('🧩 Đã xuất Ma trận chi tiết từng câu (HS × Câu 1..N)!', 'success');
+      return;
+    }
+
+    // Mẫu 1: Bảng điểm theo 1 Đề thi
+    const includeMissing = Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('export-opt-include-missing'))?.checked);
+    const splitSheets = Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('export-opt-split-sheets'))?.checked);
+    const onlyFiltered = Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('export-opt-only-filtered-class'))?.checked);
+    const targetFilter = onlyFiltered ? analyticsClassFilter : 'all';
+
+    const mainCsv = formatSingleExamCsv({
+      exam: lastAnalyzedExam,
+      submissions: lastAnalyzedSubmissions,
+      classDocsMap: cachedTeacherClassesMap,
+      includeNames,
+      includeMissingRoster: includeMissing,
+      scoreMode: analyticsScoreMode,
+      filterClassId: targetFilter,
+    });
+    const prefix = `${includeNames ? 'GV_BangDiem' : 'KHKT_BangDiem'}_${lastAnalyzedExam.code}`;
+
+    if (format === 'xlsx') {
+      const sheets = [{ name: 'TongHop', rows: csvTextToRows(mainCsv) }];
+      if (splitSheets && targetFilter === 'all') {
+        const stats = buildClassComparisonStats(lastAnalyzedExam, lastAnalyzedSubmissions, cachedTeacherClassesMap, analyticsScoreMode);
+        if (stats.length >= 2) {
+          stats.forEach((st) => {
+            const clsCsv = formatSingleExamCsv({
+              exam: lastAnalyzedExam,
+              submissions: lastAnalyzedSubmissions,
+              classDocsMap: cachedTeacherClassesMap,
+              includeNames,
+              includeMissingRoster: includeMissing,
+              scoreMode: analyticsScoreMode,
+              filterClassId: st.classId,
+            });
+            sheets.push({ name: st.className || st.classId, rows: csvTextToRows(clsCsv) });
+          });
+        }
+      }
+      await exportWorkbookXlsx({ sheets, filename: `${prefix}_${Date.now()}.xlsx` });
+      toastFn(`📥 Đã xuất Excel (${sheets.length} sheet) cho đề "${lastAnalyzedExam.title}"!`, 'success');
+    } else {
+      downloadCsvBlob(mainCsv, prefix);
+      toastFn(`📥 Đã xuất CSV bảng điểm đề "${lastAnalyzedExam.title}"!`, 'success');
+    }
+  } catch (err) {
+    toastFn(err?.message || 'Không thể xuất dữ liệu lúc này.', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+    const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('export-center-dialog'));
+    if (dialog?.open && typeof dialog.close === 'function') dialog.close();
+    document.body.classList.remove('is-locked');
+  }
+}
+
+/**
+ * Fallback giữ tương thích nếu có chỗ nào gọi trực tiếp exportClassReportCsv.
+ */
+async function exportClassReportCsv(action = 'exam_all') {
+  selectedExportTemplate = action === 'class_gradebook' ? 'class_gradebook' : 'exam_scores';
+  await executeExportCenterAction();
 }
 
 /**

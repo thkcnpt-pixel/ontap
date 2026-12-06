@@ -606,6 +606,7 @@ export function renderClassOnlineGradebookHtml({
               ${includeNames ? '<th class="is-sticky-2">Họ và tên (bấm xem hồ sơ)</th>' : ''}
               ${exams.map((ex, i) => `<th title="${escapeHtml(ex.title || '')}">Đề ${i + 1}<br><small class="muted">${escapeHtml(String(ex.title || '').slice(0, 16))}</small></th>`).join('')}
               <th>ĐTB</th>
+              <th>Hạng</th>
               <th>Nợ bài</th>
               <th>Tiến bộ (Δ)</th>
             </tr>
@@ -623,6 +624,7 @@ export function renderClassOnlineGradebookHtml({
                   return `<td><button type="button" class="azota-score-btn status-badge ${cls}" data-azota-open-attempt="${escapeHtml(ex.id)}" data-azota-student-code="${escapeHtml(r.studentCode)}" data-azota-student-uid="${escapeHtml(c.studentUid || r.studentUid || '')}" title="Bấm xem bài làm chi tiết">${sc}đ</button></td>`;
                 }).join('')}
                 <td><strong>${Number.isFinite(r.avgScore) ? `${r.avgScore}đ` : '—'}</strong></td>
+                <td>${r.rank ? `<span class="badge badge--info">#${r.rank}</span>` : '<span class="muted">—</span>'}</td>
                 <td>${r.missingCount > 0 ? `<span class="badge badge--warn">${r.missingCount}</span>` : '<span class="small text-ok">0</span>'}</td>
                 <td>${r.deltaScore !== null ? `<span class="status-badge ${r.deltaScore >= 0 ? 'status-badge--good' : 'status-badge--low'}">${r.deltaScore >= 0 ? `+${r.deltaScore}` : r.deltaScore}đ</span>` : '<span class="muted">—</span>'}</td>
               </tr>
@@ -730,6 +732,301 @@ export function renderStudentProfileModalHtml({
               <td>${p.cell ? `<button type="button" class="btn btn--ghost btn--sm" data-azota-open-attempt="${escapeHtml(p.examId)}" data-azota-student-code="${escapeHtml(studentRow.studentCode)}" data-azota-student-uid="${escapeHtml(p.cell.studentUid || studentRow.studentUid || '')}">👁️ Xem bài</button>` : '—'}</td>
             </tr>
           `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/**
+ * Sinh văn bản gọn đẹp danh sách học sinh chưa nộp bài để dán thẳng vào Zalo nhóm lớp.
+ */
+export function buildZaloMissingListText({ examTitle = '', className = '', missingList = [] }) {
+  const header = `📢 Nhắc nhở các em CHƯA NỘP BÀI "${examTitle}"${className ? ` — Lớp ${className}` : ''} (${missingList.length} em):`;
+  if (!missingList.length) {
+    return `✅ Tất cả học sinh${className ? ` lớp ${className}` : ''} đã hoàn thành bài "${examTitle}"!`;
+  }
+  const lines = missingList.map((m, i) => `${i + 1}. ${m.studentCode ? `${m.studentCode} - ` : ''}${m.studentName || 'Học sinh'}`);
+  return `${header}\n${lines.join('\n')}\nVui lòng hoàn thành và nộp bài sớm nhé!`;
+}
+
+/**
+ * Sinh văn bản báo cáo kết quả học tập riêng của 1 học sinh để gửi Zalo Phụ huynh.
+ */
+export function buildZaloParentReportText(profile) {
+  const name = profile?.studentName || profile?.studentCode || 'Học sinh';
+  const cls = profile?.className ? ` (Lớp ${profile.className})` : '';
+  const items = Array.isArray(profile?.items) ? profile.items : [];
+  const doneItems = items.filter((it) => it.submitted);
+  const missItems = items.filter((it) => !it.submitted);
+  const rankStr = profile?.rank && profile?.classSize ? ` · Xếp hạng: ${profile.rank}/${profile.classSize}` : '';
+  const avgStr = Number.isFinite(profile?.avgScore) ? `${profile.avgScore}đ` : 'chưa có';
+
+  const lines = [
+    `📋 BÁO CÁO KẾT QUẢ HỌC TẬP — Em ${name}${cls}`,
+    `• Đã hoàn thành: ${doneItems.length}/${items.length} bài | Điểm TB: ${avgStr}${rankStr}`,
+  ];
+  if (doneItems.length > 0) {
+    lines.push('• Chi tiết các bài đã làm:');
+    doneItems.slice(-8).forEach((it) => {
+      lines.push(`  - ${it.title}: ${it.latestScore}đ${Number.isFinite(it.classAvg) ? ` (TB lớp: ${it.classAvg}đ)` : ''}`);
+    });
+  }
+  if (missItems.length > 0) {
+    lines.push(`• Bài còn thiếu (${missItems.length} bài): ${missItems.map((m) => m.title).join(', ')}`);
+  } else if (items.length > 0) {
+    lines.push('• Em đã hoàn thành đầy đủ tất cả các bài được giao.');
+  }
+  if (Array.isArray(profile?.weakTopics) && profile.weakTopics.length > 0) {
+    lines.push(`• Nội dung cần ôn thêm: ${profile.weakTopics.slice(0, 3).map((w) => w.label).join(', ')}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Không gian Chi tiết Lớp học (1 Lớp × Nhiều Đề) chuẩn Azota với 3 tab con:
+ * 1) Danh sách Đề đã giao cho lớp (tiến độ nộp, ĐTB, xem/xuất/copy chưa nộp)
+ * 2) Sổ điểm tổng hợp đa đề
+ * 3) Danh sách Học sinh & Tiến độ (bấm mở Hồ sơ 360°)
+ */
+export function renderClassWorkspaceHtml({
+  classDoc,
+  activeTab = 'exams',
+  allClassExams = [],
+  selectedExamIds = [],
+  gradebook,
+  submissionsByExam = {},
+  scoreMode = 'first',
+  includeNames = true,
+  studentFilter = 'all',
+}) {
+  if (!classDoc) {
+    return '<p class="muted small" style="padding:12px">Hãy chọn 1 lớp học ở danh sách trên để quản lý đề thi và sổ điểm lớp.</p>';
+  }
+  const rows = Array.isArray(gradebook?.rows) ? gradebook.rows : [];
+  const rosterCount = classDoc?.rosterMap ? Object.keys(classDoc.rosterMap).length : rows.length;
+
+  const navHtml = `
+    <div class="analytics-subtabs" role="tablist" aria-label="Không gian chi tiết lớp học">
+      <button type="button" class="btn btn--sm ${activeTab === 'exams' ? 'btn--primary' : 'btn--ghost'}" data-cls-tab="exams">📋 Đề của lớp (${allClassExams.length})</button>
+      <button type="button" class="btn btn--sm ${activeTab === 'gradebook' ? 'btn--primary' : 'btn--ghost'}" data-cls-tab="gradebook">📒 Sổ điểm tổng hợp</button>
+      <button type="button" class="btn btn--sm ${activeTab === 'students' ? 'btn--primary' : 'btn--ghost'}" data-cls-tab="students">👥 Học sinh lớp (${rosterCount})</button>
+    </div>
+  `;
+
+  if (activeTab === 'gradebook') {
+    return navHtml + renderClassOnlineGradebookHtml({
+      classDoc,
+      allClassExams,
+      selectedExamIds,
+      gradebook,
+      scoreMode,
+      includeNames,
+    });
+  }
+
+  if (activeTab === 'students') {
+    const filteredRows = rows.filter((r) => {
+      if (studentFilter === 'missing') return (r.missingCount || 0) > 0;
+      if (studentFilter === 'low') return Number.isFinite(r.avgScore) && r.avgScore < 5;
+      if (studentFilter === 'good') return Number.isFinite(r.avgScore) && r.avgScore >= 8;
+      return true;
+    });
+    return `
+      ${navHtml}
+      <div class="azota-matrix-toolbar">
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          <button type="button" class="btn btn--sm ${studentFilter === 'all' ? 'btn--primary' : 'btn--ghost'}" data-cls-stu-filter="all">Tất cả (${rows.length})</button>
+          <button type="button" class="btn btn--sm ${studentFilter === 'missing' ? 'btn--primary' : 'btn--ghost'}" data-cls-stu-filter="missing">⏳ Đang nợ bài (${rows.filter((r) => (r.missingCount || 0) > 0).length})</button>
+          <button type="button" class="btn btn--sm ${studentFilter === 'low' ? 'btn--primary' : 'btn--ghost'}" data-cls-stu-filter="low">🚨 ĐTB &lt; 5.0 (${rows.filter((r) => Number.isFinite(r.avgScore) && r.avgScore < 5).length})</button>
+          <button type="button" class="btn btn--sm ${studentFilter === 'good' ? 'btn--primary' : 'btn--ghost'}" data-cls-stu-filter="good">🌟 ĐTB ≥ 8.0 (${rows.filter((r) => Number.isFinite(r.avgScore) && r.avgScore >= 8).length})</button>
+        </div>
+      </div>
+      <div class="lms-table-wrap">
+        <table class="lms-table">
+          <thead>
+            <tr>
+              <th>Mã HS</th>
+              <th>Họ và tên</th>
+              <th>Đã nộp</th>
+              <th>Nợ bài</th>
+              <th>Điểm TB</th>
+              <th>Hạng</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredRows.length > 0 ? filteredRows.map((r) => `
+              <tr>
+                <td><strong>${escapeHtml(r.studentCode)}</strong></td>
+                <td><button type="button" class="azota-link-btn" data-azota-open-profile="${escapeHtml(r.studentCode)}">${escapeHtml(r.studentName || 'Học sinh')}</button></td>
+                <td>${r.submittedCount || 0}/${gradebook?.exams?.length || 0}</td>
+                <td>${r.missingCount > 0 ? `<span class="badge badge--warn">${r.missingCount}</span>` : '<span class="small text-ok">0</span>'}</td>
+                <td><strong>${Number.isFinite(r.avgScore) ? `${r.avgScore}đ` : '—'}</strong></td>
+                <td>${r.rank ? `<span class="badge badge--info">#${r.rank}</span>` : '—'}</td>
+                <td style="display:flex;gap:4px;flex-wrap:wrap">
+                  <button type="button" class="btn btn--primary btn--sm" data-azota-open-profile="${escapeHtml(r.studentCode)}">👤 Hồ sơ 360°</button>
+                </td>
+              </tr>
+            `).join('') : '<tr><td colspan="7" class="muted small" style="text-align:center;padding:12px">Không có học sinh nào khớp bộ lọc.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  // Tab mặc định: Danh sách Đề đã giao cho lớp (1 Lớp × Nhiều Đề)
+  const examsListHtml = allClassExams.length > 0
+    ? `
+      <div class="lms-table-wrap">
+        <table class="lms-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Tên đề thi / Bài tập</th>
+              <th>Phạm vi</th>
+              <th>Tiến độ nộp lớp này</th>
+              <th>ĐTB lớp</th>
+              <th>Thao tác nhanh</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${allClassExams.map((ex, idx) => {
+              const subs = Array.isArray(submissionsByExam[ex.id]) ? submissionsByExam[ex.id] : [];
+              const scores = subs.map((s) => resolveSubmissionScore(s, scoreMode));
+              const avg = scores.length ? (Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 100) / 100) : null;
+              const pct = rosterCount > 0 ? Math.min(100, Math.round((subs.length / rosterCount) * 100)) : 0;
+              const linkedCount = Array.isArray(ex.classIds) ? ex.classIds.length : (ex.classId ? 1 : 0);
+              const scopeTag = linkedCount > 1 ? `Chung ${linkedCount} lớp` : 'Riêng lớp';
+              return `
+                <tr>
+                  <td>${idx + 1}</td>
+                  <td>
+                    <strong>${escapeHtml(ex.title || ex.code)}</strong><br>
+                    <small class="muted">Mã: <code>${escapeHtml(ex.code)}</code> · ${ex.questionCount || 0} câu · ${ex.status === 'closed' ? '🔒 Đã đóng' : '🟢 Đang mở'}</small>
+                  </td>
+                  <td><span class="badge">${scopeTag}</span></td>
+                  <td style="min-width:130px">
+                    <div class="small"><strong>${subs.length}/${rosterCount || subs.length} HS</strong> (${pct}%)</div>
+                    <div class="wrong-bar-track"><div class="wrong-bar-fill" style="width:${pct}%;background:var(--c-primary)"></div></div>
+                  </td>
+                  <td><strong>${avg !== null ? `${avg}đ` : '—'}</strong></td>
+                  <td style="display:flex;gap:4px;flex-wrap:wrap">
+                    <button type="button" class="btn btn--primary btn--sm" data-cls-open-exam="${escapeHtml(ex.id)}">👁️ Kết quả</button>
+                    <button type="button" class="btn btn--ghost btn--sm" data-cls-export-exam="${escapeHtml(ex.id)}">📥 Xuất đề</button>
+                    <button type="button" class="btn btn--ghost btn--sm" data-cls-copy-missing="${escapeHtml(ex.id)}" title="Copy danh sách HS chưa nộp gửi Zalo">📋 Copy chưa nộp</button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    `
+    : '<div class="lms-box"><p class="muted small">Lớp này chưa được giao đề thi nào. Hãy giao đề ở tab Tạo đề Ma trận hoặc Đưa đề riêng.</p></div>';
+
+  return navHtml + examsListHtml;
+}
+
+/**
+ * Hồ sơ Học sinh 360° (xem riêng 1 học sinh xuyên suốt mọi đề lớp + đề tự do).
+ */
+export function renderStudent360ModalHtml({ profile, filterMode = 'all' }) {
+  const items = Array.isArray(profile?.items) ? profile.items : [];
+  const filtered = items.filter((it) => {
+    if (filterMode === 'submitted') return it.submitted;
+    if (filterMode === 'missing') return !it.submitted;
+    if (filterMode === 'free') return it.isFreeExam;
+    return true;
+  });
+
+  const doneCount = items.filter((i) => i.submitted).length;
+  const missCount = items.filter((i) => !i.submitted).length;
+  const freeCount = items.filter((i) => i.isFreeExam).length;
+
+  // Biểu đồ đường SVG tiến độ điểm
+  const chartItems = items.filter((i) => i.submitted || !i.isFreeExam);
+  const w = 540;
+  const h = 155;
+  const padX = 36;
+  const padY = 18;
+  const innerW = w - padX * 2;
+  const innerH = h - padY * 2;
+  const xFor = (i) => (chartItems.length <= 1 ? padX + innerW / 2 : padX + (i / (chartItems.length - 1)) * innerW);
+  const yFor = (sc) => padY + innerH - (Math.max(0, Math.min(10, sc)) / 10) * innerH;
+  const stuPts = chartItems.map((p, i) => (p.submitted && Number.isFinite(p.latestScore) ? `${xFor(i).toFixed(1)},${yFor(p.latestScore).toFixed(1)}` : null)).filter(Boolean);
+  const avgPts = chartItems.map((p, i) => (Number.isFinite(p.classAvg) ? `${xFor(i).toFixed(1)},${yFor(p.classAvg).toFixed(1)}` : null)).filter(Boolean);
+
+  const chartSvg = chartItems.length > 0
+    ? `
+      <div class="lms-box" style="margin-bottom:10px">
+        <strong class="small" style="display:block;margin-bottom:6px">📈 Biểu đồ tiến độ cá nhân (Xanh: Học sinh · Đứt nét: TB Lớp)</strong>
+        <svg viewBox="0 0 ${w} ${h}" width="100%" height="155" role="img" aria-label="Biểu đồ tiến độ điểm học sinh">
+          ${[0, 5, 8, 10].map((val) => {
+            const y = yFor(val);
+            return `<line x1="${padX}" y1="${y}" x2="${w - padX}" y2="${y}" stroke="currentColor" stroke-opacity="0.15" stroke-dasharray="3 3" />
+                    <text x="6" y="${y + 4}" font-size="10" fill="currentColor" opacity="0.6">${val}đ</text>`;
+          }).join('')}
+          ${avgPts.length >= 2 ? `<polyline fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="5 4" points="${avgPts.join(' ')}" />` : ''}
+          ${stuPts.length >= 2 ? `<polyline fill="none" stroke="var(--c-primary, #10b981)" stroke-width="2.5" points="${stuPts.join(' ')}" />` : ''}
+          ${chartItems.map((p, i) => {
+            const x = xFor(i);
+            const dot = p.submitted && Number.isFinite(p.latestScore)
+              ? `<circle cx="${x}" cy="${yFor(p.latestScore)}" r="4" fill="var(--c-primary, #10b981)" /><text x="${x}" y="${yFor(p.latestScore) - 7}" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor">${p.latestScore}</text>`
+              : '';
+            return `${dot}<text x="${x}" y="${h - 2}" text-anchor="middle" font-size="10" fill="currentColor" opacity="0.7">Đ${i + 1}</text>`;
+          }).join('')}
+        </svg>
+      </div>
+    `
+    : '';
+
+  const weakHtml = Array.isArray(profile?.weakTopics) && profile.weakTopics.length > 0
+    ? `
+      <div class="lms-box" style="margin-bottom:10px">
+        <strong class="small">🎯 Nội dung / Câu học sinh hay sai nhất</strong>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+          ${profile.weakTopics.slice(0, 6).map((wItem) => `<span class="badge badge--bad">${escapeHtml(wItem.label)} (${wItem.count} lần)</span>`).join('')}
+        </div>
+      </div>
+    `
+    : '';
+
+  return `
+    <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-bottom:10px">
+      <button type="button" class="btn btn--primary btn--sm" data-s360-action="copy-zalo">📋 Copy báo cáo Zalo Phụ huynh</button>
+      <button type="button" class="btn btn--ghost btn--sm" data-s360-action="export-csv">📥 Xuất phiếu điểm cá nhân (CSV)</button>
+    </div>
+    <div class="analytics-kpi-grid" style="margin-bottom:10px">
+      <div class="analytics-kpi-card"><small>Lớp &amp; Xếp hạng</small><strong>${escapeHtml(profile.className || 'Tự do')}${profile.rank ? ` (#${profile.rank}/${profile.classSize})` : ''}</strong></div>
+      <div class="analytics-kpi-card"><small>Điểm TB tích lũy</small><strong>${Number.isFinite(profile.avgScore) ? `${profile.avgScore} đ` : '—'}</strong></div>
+      <div class="analytics-kpi-card"><small>Đã nộp / Nợ bài</small><strong>${doneCount} nộp · ${missCount} nợ</strong></div>
+      <div class="analytics-kpi-card"><small>Tổng rời tab</small><strong>${profile.totalTabSwitches || 0} lần</strong></div>
+    </div>
+    ${chartSvg}
+    ${weakHtml}
+    <div class="azota-sheet-filters">
+      <button type="button" class="btn btn--sm ${filterMode === 'all' ? 'btn--primary' : 'btn--ghost'}" data-s360-filter="all">Tất cả (${items.length})</button>
+      <button type="button" class="btn btn--sm ${filterMode === 'submitted' ? 'btn--primary' : 'btn--ghost'}" data-s360-filter="submitted">✅ Đã nộp (${doneCount})</button>
+      <button type="button" class="btn btn--sm ${filterMode === 'missing' ? 'btn--primary' : 'btn--ghost'}" data-s360-filter="missing">⏳ Nợ bài (${missCount})</button>
+      ${freeCount > 0 ? `<button type="button" class="btn btn--sm ${filterMode === 'free' ? 'btn--primary' : 'btn--ghost'}" data-s360-filter="free">🌐 Đề tự do (${freeCount})</button>` : ''}
+    </div>
+    <div class="lms-table-wrap">
+      <table class="lms-table">
+        <thead>
+          <tr><th>Đề thi</th><th>Phạm vi</th><th>Điểm</th><th>TB Lớp</th><th>Thời gian</th><th>Xem bài</th></tr>
+        </thead>
+        <tbody>
+          ${filtered.length > 0 ? filtered.map((it) => `
+            <tr>
+              <td><strong>${escapeHtml(it.title)}</strong></td>
+              <td><span class="badge">${escapeHtml(it.scopeLabel)}</span></td>
+              <td>${it.submitted ? `<span class="status-badge ${it.latestScore >= 8 ? 'status-badge--good' : it.latestScore >= 5 ? 'status-badge--mid' : 'status-badge--low'}">${it.latestScore}đ</span>${it.attemptCount > 1 ? ` <small class="muted">(${it.attemptCount} lần)</small>` : ''}` : '<span class="badge badge--warn">⏳ Chưa nộp</span>'}</td>
+              <td>${Number.isFinite(it.classAvg) ? `${it.classAvg}đ` : '—'}</td>
+              <td>${it.submitted ? `${Math.floor((it.durationSec || 0) / 60)}p ${(it.durationSec || 0) % 60}s` : '—'}</td>
+              <td>${it.submitted ? `<button type="button" class="btn btn--ghost btn--sm" data-s360-open-attempt="${escapeHtml(it.examId)}">👁️ Xem bài</button>` : '—'}</td>
+            </tr>
+          `).join('') : '<tr><td colspan="6" class="muted small" style="text-align:center;padding:12px">Không có đề thi nào khớp bộ lọc.</td></tr>'}
         </tbody>
       </table>
     </div>

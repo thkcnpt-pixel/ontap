@@ -1093,6 +1093,12 @@
               </div>
             </div>
 
+            <!-- Tra cứu nhanh 1 học sinh cụ thể xuyên suốt mọi lớp & đề -->
+            <div class="global-student-search">
+              <input id="global-student-search-input" type="search" class="input" placeholder="🔍 Tra cứu nhanh 1 học sinh cụ thể (nhập Tên, Mã HS như HS05, hoặc Email) để mở Hồ sơ 360°..." aria-label="Tra cứu nhanh học sinh toàn cục" autocomplete="off" />
+              <div id="global-student-search-results" class="global-student-results" hidden></div>
+            </div>
+
             <!-- Thanh chuyển 2 góc nhìn: Theo Đề thi vs Theo Lớp học -->
             <div class="analytics-mode-switch" role="tablist" aria-label="Chế độ xem thống kê">
               <button type="button" class="btn btn--sm btn--primary" data-analytics-view="exam" role="tab" aria-selected="true">📝 Xem theo Đề thi</button>
@@ -1323,6 +1329,86 @@
   <!-- =========================================================
        POPUP XEM CHI TIẾT BÀI LÀM TỪNG HỌC SINH (TRÊN WEB)
        ========================================================= -->
+  <!-- =========================================================
+       HỘP THOẠI TRUNG TÂM XUẤT DỮ LIỆU 4 MẪU CHUẨN AZOTA (CSV / EXCEL .XLSX)
+       ========================================================= -->
+  <dialog id="export-center-dialog" class="modal" aria-labelledby="export-center-title">
+    <div class="modal__content modal__content--wide">
+      <header class="modal__header">
+        <div>
+          <h2 id="export-center-title">📥 Trung Tâm Xuất Dữ Liệu (Chuẩn Azota)</h2>
+          <p class="muted xsmall">Xuất chuẩn theo Đề thi, Ma trận từng câu, Sổ điểm Lớp (nhiều đề) hoặc Phiếu điểm 1 Học sinh</p>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-export-center" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
+      </header>
+      <div class="modal__body">
+        <div class="export-template-grid" id="export-template-picker" role="radiogroup" aria-label="Chọn mẫu xuất dữ liệu">
+          <button type="button" class="export-template-card is-active" data-export-tpl="exam_scores">
+            <strong>📄 1. Bảng điểm theo 1 Đề thi</strong>
+            <small>Toàn bộ thí sinh làm đề đang xem (có cột Lớp, tùy chọn tách mỗi lớp 1 sheet Excel &amp; kèm HS chưa nộp)</small>
+          </button>
+          <button type="button" class="export-template-card" data-export-tpl="exam_question_matrix">
+            <strong>🧩 2. Ma trận Chi tiết Từng câu (HS × Câu 1..N)</strong>
+            <small>Đáp án HS chọn &amp; Đúng/Sai cho từng câu + dòng tổng kết % làm đúng (chuẩn Azota &amp; KHKT)</small>
+          </button>
+          <button type="button" class="export-template-card" data-export-tpl="class_gradebook">
+            <strong>📒 3. Sổ điểm Lớp theo Tập Đề (1 Lớp × Nhiều Đề)</strong>
+            <small>Ghép ngang các đề đã tick của lớp, tính ĐTB, Xếp hạng, Số bài nợ &amp; Tiến bộ (Δ)</small>
+          </button>
+          <button type="button" class="export-template-card" data-export-tpl="student_report">
+            <strong>👤 4. Phiếu điểm riêng 1 Học sinh</strong>
+            <small>Xuất bảng kết quả xuyên suốt của học sinh đang mở Hồ sơ 360° (hoặc tra cứu nhanh phía trên)</small>
+          </button>
+        </div>
+
+        <div class="lms-box" style="display:grid;gap:10px">
+          <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+            <div style="flex:1;min-width:190px">
+              <label class="form__label" for="export-format-select">Định dạng tệp</label>
+              <select id="export-format-select" class="input">
+                <option value="csv">CSV UTF-8 BOM (Mặc định · Chạy Offline 100%)</option>
+                <option value="xlsx">Excel .xlsx nhiều sheet (Tự tách sheet theo lớp)</option>
+              </select>
+            </div>
+            <div style="flex:1;min-width:190px">
+              <label class="form__label" for="export-privacy-select">Chế độ quyền riêng tư</label>
+              <select id="export-privacy-select" class="input">
+                <option value="named">👤 Công bố tên (Sổ điểm Giáo viên)</option>
+                <option value="anonymous">🙈 Giấu tên (Ẩn danh KHKT — HS01..)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="export-opts-exam" style="display:flex;flex-wrap:wrap;gap:12px">
+            <label class="small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" id="export-opt-include-missing" checked />
+              <span>Bao gồm học sinh chưa nộp bài (từ danh sách lớp)</span>
+            </label>
+            <label class="small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" id="export-opt-split-sheets" checked />
+              <span>Tách mỗi lớp 1 sheet riêng (khi xuất Excel .xlsx)</span>
+            </label>
+            <label class="small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" id="export-opt-only-filtered-class" />
+              <span>Chỉ xuất lớp đang lọc trên màn hình</span>
+            </label>
+          </div>
+
+          <div id="export-opts-matrix" hidden style="display:flex;flex-wrap:wrap;gap:12px">
+            <label class="small" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+              <input type="checkbox" id="export-opt-binary-matrix" />
+              <span>Xuất dạng nhị phân 1 / 0 (tiện chạy SPSS / nghiên cứu KHKT)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <footer class="modal__footer">
+        <button type="button" class="btn btn--ghost btn--sm" data-action="close-export-center">Đóng</button>
+        <button type="button" id="btn-confirm-export-center" class="btn btn--primary btn--sm">📥 Tải xuống ngay</button>
+      </footer>
+    </div>
+  </dialog>
+
   <dialog id="student-detail-dialog" class="modal" aria-labelledby="student-detail-title">
     <div class="modal__content modal__content--wide modal__content--xl">
       <header class="modal__header">

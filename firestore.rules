@@ -792,7 +792,11 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isAdmin();
+        allow delete: if isAdmin() || (
+          isSignedIn()
+          && exists(/databases/$(database)/documents/assignments/$(examId))
+          && get(/databases/$(database)/documents/assignments/$(examId)).data.teacherId == request.auth.uid
+        );
       }
     }
 

@@ -1192,6 +1192,34 @@ export async function deleteAssignment(assignmentId) {
 }
 
 /**
+ * Giáo viên cho phép 1 học sinh cụ thể làm lại bài (xóa bản ghi nộp bài cũ trên Firestore & cache).
+ * @param {string} assignmentId
+ * @param {string} studentUid
+ */
+export async function resetStudentSubmission(assignmentId, studentUid) {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập để thao tác.');
+  const cleanExamId = String(assignmentId || '').trim();
+  const cleanUid = String(studentUid || '').trim();
+  if (!cleanExamId || !cleanUid) throw new Error('Thiếu thông tin bài thi hoặc học sinh.');
+
+  const allSubs = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
+  if (allSubs?.[cleanExamId]?.[cleanUid]) {
+    delete allSubs[cleanExamId][cleanUid];
+    writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubs);
+  }
+
+  if (isOnline()) {
+    await withTimeout(
+      deleteDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanExamId, COLLECTIONS.SUBMISSIONS, cleanUid)),
+      TIMEOUT_MS,
+      'Cho học sinh làm lại bài'
+    );
+  }
+  return { assignmentId: cleanExamId, studentUid: cleanUid };
+}
+
+/**
  * Giáo viên đóng hoặc mở lại đề thi online (`open` <-> `closed`).
  * @param {string} assignmentId
  * @param {'open'|'closed'} nextStatus
