@@ -42,7 +42,9 @@ import {
   getAttemptStatus,
   syncUserProgress,
   loadLocalAttemptSnapshot,
+  updateLocalAttemptSnapshotVisibility,
 } from './services/history.service.js';
+import { fetchAssignmentVisibilityMap } from './services/classroom.service.js';
 import {
   initOfflineSync,
   flushQueue,
@@ -107,12 +109,57 @@ function captureDeepLinkParams() {
     const join = url.searchParams.get('join')?.trim();
     if (exam) sessionStorage.setItem('thkc_deeplink_exam', exam);
     if (join) sessionStorage.setItem('thkc_deeplink_join', join);
-    if (exam || join) {
-      url.searchParams.delete('exam');
-      url.searchParams.delete('join');
-      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-    }
+    // Giữ nguyên ?exam= / ?join= trên thanh địa chỉ cho tới sau khi đăng nhập xong
   } catch { /* ignore */ }
+}
+
+export function setStudentHomeTab(tabName = 'classroom') {
+  const target = ['classroom', 'practice', 'progress'].includes(tabName) ? tabName : 'classroom';
+  const tabsWrap = document.getElementById('student-home-tabs');
+  if (tabsWrap) {
+    tabsWrap.querySelectorAll('[data-home-tab]').forEach((btn) => {
+      const isAct = /** @type {HTMLElement} */ (btn).dataset.homeTab === target;
+      btn.classList.toggle('is-active', isAct);
+      btn.classList.toggle('btn--primary', isAct);
+      btn.classList.toggle('btn--ghost', !isAct);
+      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+  }
+  const step1 = document.getElementById('wizard-step-1');
+  if (step1) {
+    step1.querySelectorAll('[data-home-panel]').forEach((panel) => {
+      const pName = /** @type {HTMLElement} */ (panel).dataset.homePanel;
+      /** @type {HTMLElement} */ (panel).hidden = pName !== target;
+    });
+  }
+}
+
+function initStudentHomeTabs() {
+  const tabsWrap = document.getElementById('student-home-tabs');
+  if (!tabsWrap) return;
+  tabsWrap.addEventListener('click', (e) => {
+    const btn = /** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-home-tab]');
+    if (!btn) return;
+    setStudentHomeTab(btn.dataset.homeTab || 'classroom');
+  });
+  setStudentHomeTab('classroom');
+}
+
+function initInAppBrowserBanner() {
+  const ua = navigator.userAgent || '';
+  const isInApp = /Zalo|FBAN|FBAV|FB_IAB|Messenger|Instagram|Line\//i.test(ua);
+  const banner = document.getElementById('inapp-browser-banner');
+  if (!banner) return;
+  banner.hidden = !isInApp;
+  const copyBtn = document.getElementById('btn-copy-full-link');
+  copyBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      showToast('Đã sao chép liên kết đầy đủ! Hãy dán vào Safari hoặc Chrome để mở.', 'success');
+    } catch {
+      window.prompt('Sao chép liên kết dưới đây và mở bằng Safari / Chrome:', window.location.href);
+    }
+  });
 }
 
 function applyPendingDeepLinkIfAny() {
@@ -121,6 +168,16 @@ function applyPendingDeepLinkIfAny() {
     const exam = sessionStorage.getItem('thkc_deeplink_exam');
     const join = sessionStorage.getItem('thkc_deeplink_join');
     if (!exam && !join) return;
+
+    // Dọn query params sau khi người dùng đã đăng nhập & vào màn hình chính
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('exam') || url.searchParams.has('join')) {
+      url.searchParams.delete('exam');
+      url.searchParams.delete('join');
+      history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+    }
+
+    setStudentHomeTab('classroom');
     if (exam) {
       sessionStorage.removeItem('thkc_deeplink_exam');
       const examInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-exam-code'));
@@ -145,6 +202,8 @@ function applyPendingDeepLinkIfAny() {
 
 function bootstrap() {
   captureDeepLinkParams();
+  initInAppBrowserBanner();
+  initStudentHomeTabs();
   registerServiceWorker();
 
   // 1) Khởi tạo Router & quyền truy cập màn hình
@@ -1178,6 +1237,11 @@ async function refreshHomeHistory() {
     return;
   }
 
+  const assignmentIds = records.map((r) => r.assignmentId).filter(Boolean);
+  const visMap = assignmentIds.length
+    ? await fetchAssignmentVisibilityMap(assignmentIds).catch(() => ({}))
+    : {};
+
   const frag = document.createDocumentFragment();
   records.forEach((rec) => {
     const li = /** @type {HTMLElement} */ (tpl.content.firstElementChild.cloneNode(true));
@@ -1185,14 +1249,32 @@ async function refreshHomeHistory() {
     const dateEl = li.querySelector('.history-item__date');
     const scoreEl = li.querySelector('.history-item__score');
 
+    const snapshot = loadLocalAttemptSnapshot(rec.id);
+    const liveVis = rec.assignmentId ? visMap[rec.assignmentId] : null;
+    const effScoreVis = liveVis?.scoreVisibility || snapshot?.scoreVisibility || 'immediate';
+    const effAnsVis = liveVis?.answerVisibility || snapshot?.answerVisibility || 'immediate';
+    const effReleased = liveVis ? Boolean(liveVis.resultsReleased) : Boolean(snapshot?.resultsReleased);
+    const effRetake = liveVis ? liveVis.allowRetake !== false : (snapshot?.allowRetake !== false);
+    const canShowScore = !rec.assignmentId || effReleased || effScoreVis === 'immediate';
+
     subjEl.textContent = rec.subjectName || rec.subjectId;
     dateEl.textContent = formatDateTime(rec.createdAt);
-    scoreEl.textContent = `${rec.score} đ (${rec.correct}/${rec.total})`;
+    scoreEl.textContent = canShowScore
+      ? `${rec.score} đ (${rec.correct}/${rec.total})`
+      : '🔒 Chờ GV công bố';
 
-    const snapshot = loadLocalAttemptSnapshot(rec.id);
     if (snapshot && Array.isArray(snapshot.questionKeys) && snapshot.questionKeys.length) {
+      if (liveVis) {
+        updateLocalAttemptSnapshotVisibility(rec.id, {
+          assignmentId: rec.assignmentId,
+          scoreVisibility: effScoreVis,
+          answerVisibility: effAnsVis,
+          resultsReleased: effReleased,
+          allowRetake: effRetake,
+        });
+      }
       li.style.cursor = 'pointer';
-      li.title = 'Bấm để xem lại chi tiết bài làm';
+      li.title = canShowScore ? 'Bấm để xem lại chi tiết bài làm' : 'Đề thi đang khóa điểm — chờ giáo viên công bố';
       li.addEventListener('click', async () => {
         try {
           const qs = await loadQuestionsByKeys(snapshot.questionKeys);
@@ -1200,7 +1282,15 @@ async function refreshHomeHistory() {
             showToast('Không tìm thấy câu hỏi của bài làm này.', 'warning');
             return;
           }
-          await viewSavedResultSnapshot({ ...snapshot, questions: qs });
+          await viewSavedResultSnapshot({
+            ...snapshot,
+            assignmentId: rec.assignmentId || snapshot.assignmentId || null,
+            scoreVisibility: effScoreVis,
+            answerVisibility: effAnsVis,
+            resultsReleased: effReleased,
+            allowRetake: effRetake,
+            questions: qs,
+          });
         } catch {
           showToast('Không mở được chi tiết bài làm.', 'error');
         }
@@ -1286,11 +1376,18 @@ function bindNetworkIndicators() {
  * @param {{title?: string, message: string, okText?: string}} opts
  * @returns {Promise<boolean>}
  */
-export function showConfirm({ title = 'Xác nhận', message = '', okText = 'Đồng ý' } = {}) {
+export function showConfirm({
+  title = 'Xác nhận',
+  message = '',
+  okText = 'Đồng ý',
+  cancelText = 'Hủy',
+  emphasizeCancel = false,
+} = {}) {
   const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('confirm-dialog'));
   const titleEl = document.getElementById('confirm-title');
   const msgEl = document.getElementById('confirm-message');
   const okBtn = document.getElementById('confirm-ok');
+  const cancelBtn = document.getElementById('confirm-cancel');
 
   if (!dialog || typeof dialog.showModal !== 'function') {
     return Promise.resolve(window.confirm(message));
@@ -1304,10 +1401,25 @@ export function showConfirm({ title = 'Xác nhận', message = '', okText = 'Đ�
   if (titleEl) titleEl.textContent = title;
   if (msgEl) msgEl.textContent = message;
   if (okBtn) okBtn.textContent = okText;
+  if (cancelBtn) cancelBtn.textContent = cancelText;
+
+  if (emphasizeCancel && cancelBtn && okBtn) {
+    cancelBtn.classList.remove('btn--ghost');
+    cancelBtn.classList.add('btn--primary');
+    okBtn.classList.remove('btn--primary');
+    okBtn.classList.add('btn--ghost');
+  }
 
   return new Promise((resolve) => {
     const handleClose = () => {
       dialog.removeEventListener('close', handleClose);
+      if (cancelBtn && okBtn) {
+        cancelBtn.classList.remove('btn--primary');
+        cancelBtn.classList.add('btn--ghost');
+        okBtn.classList.remove('btn--ghost');
+        okBtn.classList.add('btn--primary');
+        cancelBtn.textContent = 'Hủy';
+      }
       resolve(dialog.returnValue === 'ok');
     };
     dialog.addEventListener('close', handleClose);

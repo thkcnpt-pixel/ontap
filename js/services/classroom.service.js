@@ -40,11 +40,20 @@ import { readJson, writeJson, scopedKey } from '../core/storage.js';
 import { isOnline, withTimeout, enqueue, registerFlusher } from './offline.service.js';
 import { loadQuestions, loadQuestionsByKeys } from './data.service.js';
 import { inferCognitiveLevel, inferSkillAxisId } from './ai-diagnostic.service.js';
+import { gradeQuiz } from '../quiz/grader.js';
+import {
+  stripQuestionAnswers,
+  buildExamAnswerKeyMap,
+  mergeExamAnswerKey,
+} from './exam-ingest.service.js';
 
 const TIMEOUT_MS = 8000;
 const LOCAL_CLASSES_KEY = 'thkc_lms_classes_cache';
 const LOCAL_ASSIGNMENTS_KEY = 'thkc_lms_assignments_cache';
 const LOCAL_SUBMISSIONS_KEY = 'thkc_lms_submissions_cache';
+
+/** Cache tạm đáp án trong RAM cho đề ngân hàng tĩnh khi thi chế độ Commit-then-Reveal */
+const examSecretKeysCache = new Map();
 
 /* --------------------------------------------------------------------------
    Tiện ích sinh mã Lớp / Mã Đề & Lưu dự phòng LocalStorage (khi demo/offline)
@@ -90,13 +99,54 @@ function writeLocalCache(key, data) {
    -------------------------------------------------------------------------- */
 
 /** Giới hạn tối đa số lớp học mỗi giáo viên được quản lý đồng thời */
-export const MAX_CLASSES_PER_TEACHER = 5;
+export const MAX_CLASSES_PER_TEACHER = 20;
 
 /**
- * Giáo viên tạo lớp học mới (tối đa 5 lớp / giáo viên).
- * @param {{name: string, subjectId: string, grade?: string, requireApproval?: boolean}} payload
+ * Chuyển văn bản danh sách lớp nhiều dòng (`Nguyễn Văn A` hoặc `HS01 - Nguyễn Văn A` / `1. Nguyễn Văn A`)
+ * thành `rosterMap` tĩnh: `{ HS01: 'Nguyễn Văn A', HS02: ... }` (tối đa 150 học sinh).
+ * @param {string} rawText
+ * @returns {Record<string, string>}
  */
-export async function createClassroom({ name, subjectId = 'toan', grade = '12', requireApproval = true }) {
+export function parseRosterTextToMap(rawText) {
+  const lines = String(rawText || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 150);
+
+  const map = {};
+  let autoIdx = 1;
+  for (const line of lines) {
+    const prefixed = /^(HS\s*\d{1,3})\s*[:\-|.,\t]\s*(.+)$/i.exec(line);
+    if (prefixed) {
+      const code = prefixed[1].replace(/\s+/g, '').toUpperCase();
+      const name = prefixed[2].trim();
+      if (name) map[code] = name;
+      continue;
+    }
+    const numbered = /^\d{1,3}\s*[.:)\-\t]\s*(.+)$/.exec(line);
+    const cleanName = (numbered ? numbered[1] : line).trim();
+    if (!cleanName) continue;
+    while (map[`HS${String(autoIdx).padStart(2, '0')}`]) autoIdx += 1;
+    const code = `HS${String(autoIdx).padStart(2, '0')}`;
+    map[code] = cleanName;
+    autoIdx += 1;
+  }
+  return map;
+}
+
+/**
+ * Giáo viên tạo lớp học mới (tối đa 20 lớp / giáo viên).
+ * @param {{name: string, subjectId: string, grade?: string, requireApproval?: boolean, rosterMap?: Record<string, string>|string}} payload
+ */
+export async function createClassroom({
+  name,
+  subjectId = 'toan',
+  grade = '12',
+  requireApproval = false,
+  rosterMap = {},
+}) {
   const user = getState('user') || auth.currentUser;
   if (!user?.uid) throw new Error('Vui lòng đăng nhập để tạo lớp học.');
 
@@ -109,6 +159,10 @@ export async function createClassroom({ name, subjectId = 'toan', grade = '12', 
       `Bạn đã đạt giới hạn tối đa ${MAX_CLASSES_PER_TEACHER} lớp học. Vui lòng xóa bớt lớp cũ trước khi tạo lớp mới.`
     );
   }
+
+  const normalizedRoster = typeof rosterMap === 'string'
+    ? parseRosterTextToMap(rosterMap)
+    : (rosterMap && typeof rosterMap === 'object' ? { ...rosterMap } : {});
 
   const code = await pickUniqueCode(COLLECTIONS.CLASS_CODES, 6, false);
   const classId = `cls_${code}_${Date.now().toString(36)}`;
@@ -124,6 +178,7 @@ export async function createClassroom({ name, subjectId = 'toan', grade = '12', 
     teacherEmail: user.email || '',
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     requireApproval: Boolean(requireApproval),
+    rosterMap: normalizedRoster,
     approvedStudentIds: [],
     pendingStudentIds: [],
     membersMap: {}, // uid -> { uid, name, email, studentCode, status: 'pending'|'approved', joinedAt }
@@ -229,10 +284,202 @@ export async function deleteClassroom(classId) {
 }
 
 /**
- * Học sinh gửi yêu cầu tham gia lớp bằng Mã Lớp 6 ký tự (Có kiểm duyệt của giáo viên).
- * @param {{classCode: string, studentName: string, studentClass?: string}} params
+ * Giáo viên cập nhật danh sách học sinh tĩnh (`rosterMap`: `HS01..HSN`) cho lớp học.
+ * @param {string} classId
+ * @param {Record<string, string>|string} rosterMapOrText
  */
-export async function requestJoinClassByCode({ classCode, studentName, studentClass = '' }) {
+export async function updateClassroomRoster(classId, rosterMapOrText) {
+  if (!classId) throw new Error('Thiếu mã lớp học.');
+  const normalized = typeof rosterMapOrText === 'string'
+    ? parseRosterTextToMap(rosterMapOrText)
+    : (rosterMapOrText && typeof rosterMapOrText === 'object' ? { ...rosterMapOrText } : {});
+
+  const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
+  const target = localList.find((c) => c.id === classId);
+  if (target) {
+    target.rosterMap = normalized;
+    writeLocalCache(LOCAL_CLASSES_KEY, localList);
+  }
+
+  if (isOnline()) {
+    await withTimeout(
+      updateDoc(doc(db, COLLECTIONS.CLASSES, classId), {
+        rosterMap: normalized,
+        updatedAt: serverTimestamp(),
+      }),
+      TIMEOUT_MS,
+      'Cập nhật danh sách lớp'
+    );
+  }
+  return normalized;
+}
+
+/**
+ * Tải thông tin 1 lớp học (bao gồm `rosterMap`) cho học sinh trước khi vào phòng thi.
+ * @param {string} classId
+ */
+export async function fetchClassByIdForStudent(classId) {
+  if (!classId) return null;
+  const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
+  const localHit = localList.find((c) => c.id === classId) || null;
+
+  if (isOnline()) {
+    try {
+      const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.CLASSES, classId)), TIMEOUT_MS, 'Tải thông tin lớp');
+      if (snap.exists()) {
+        const cls = { ...snap.data(), id: snap.id };
+        const idx = localList.findIndex((c) => c.id === classId);
+        if (idx >= 0) localList[idx] = cls;
+        else localList.unshift(cls);
+        writeLocalCache(LOCAL_CLASSES_KEY, localList);
+        return cls;
+      }
+    } catch (err) {
+      console.warn('[classroom] Tải thông tin lớp lỗi (dùng cache):', err);
+    }
+  }
+  return localHit;
+}
+
+/**
+ * Học sinh chọn tên trong `rosterMap` (`HS01..HS30`) và ghi `studentCode` vào nhánh riêng `membersMap[uid]` (0 nghẽn mạng).
+ * @param {string} classId
+ * @param {{studentCode: string, studentName?: string}} payload
+ */
+export async function claimClassRosterStudent(classId, { studentCode, studentName = '' }) {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid || !classId) return null;
+
+  const cleanCode = String(studentCode || '').trim().toUpperCase();
+  if (!cleanCode) return null;
+
+  const cls = await fetchClassByIdForStudent(classId);
+  const rosterName = cls?.rosterMap?.[cleanCode] || '';
+  const cleanName = String(studentName || rosterName || user.displayName || 'Học sinh').trim();
+  const existing = cls?.membersMap?.[user.uid];
+  const status = cls?.requireApproval === false
+    ? 'approved'
+    : (existing?.status === 'approved' ? 'approved' : 'pending');
+
+  const memberRecord = {
+    uid: user.uid,
+    email: user.email || '',
+    name: cleanName,
+    studentClass: existing?.studentClass || '',
+    studentCode: cleanCode,
+    status,
+    joinedAt: existing?.joinedAt || Date.now(),
+  };
+
+  const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
+  const idx = localList.findIndex((c) => c.id === classId);
+  if (idx >= 0) {
+    localList[idx].membersMap = localList[idx].membersMap || {};
+    localList[idx].membersMap[user.uid] = memberRecord;
+    writeLocalCache(LOCAL_CLASSES_KEY, localList);
+  }
+
+  if (isOnline()) {
+    try {
+      await withTimeout(
+        setDoc(
+          doc(db, COLLECTIONS.CLASSES, classId),
+          {
+            membersMap: { [user.uid]: memberRecord },
+            ...(status === 'approved'
+              ? { approvedStudentIds: arrayUnion(user.uid) }
+              : { pendingStudentIds: arrayUnion(user.uid) }),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        TIMEOUT_MS,
+        'Xác nhận mã học sinh'
+      );
+    } catch (err) {
+      console.warn('[classroom] Ghi studentCode vào membersMap[uid] lỗi:', err);
+    }
+  }
+  return memberRecord;
+}
+
+/**
+ * Giáo viên gán lại mã số học sinh (`HS01..`) 1 chạm khi 2 tài khoản chọn nhầm trùng mã.
+ * @param {{classId?: string|null, assignmentId?: string|null, studentUid: string, newStudentCode: string}} params
+ */
+export async function reassignStudentRosterCode({ classId = null, assignmentId = null, studentUid, newStudentCode }) {
+  const uid = String(studentUid || '').trim();
+  const cleanCode = String(newStudentCode || '').trim().toUpperCase();
+  if (!uid || !cleanCode) throw new Error('Thiếu thông tin tài khoản hoặc mã số học sinh mới.');
+
+  let resolvedRosterName = '';
+  if (classId) {
+    const cls = await fetchClassByIdForStudent(classId);
+    if (cls) {
+      resolvedRosterName = String(cls.rosterMap?.[cleanCode] || '').trim();
+      const prevMember = cls.membersMap?.[uid] || { uid, status: 'approved', joinedAt: Date.now() };
+      const nextMember = {
+        ...prevMember,
+        uid,
+        studentCode: cleanCode,
+        ...(resolvedRosterName ? { name: resolvedRosterName } : {}),
+      };
+      const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
+      const idx = localList.findIndex((c) => c.id === classId);
+      if (idx >= 0) {
+        localList[idx].membersMap = localList[idx].membersMap || {};
+        localList[idx].membersMap[uid] = nextMember;
+        writeLocalCache(LOCAL_CLASSES_KEY, localList);
+      }
+      if (isOnline()) {
+        await withTimeout(
+          setDoc(
+            doc(db, COLLECTIONS.CLASSES, classId),
+            {
+              membersMap: { [uid]: nextMember },
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          TIMEOUT_MS,
+          'Gán lại mã học sinh trong lớp'
+        );
+      }
+    }
+  }
+
+  if (assignmentId) {
+    const allSubs = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
+    if (allSubs?.[assignmentId]?.[uid]) {
+      allSubs[assignmentId][uid].studentCode = cleanCode;
+      if (resolvedRosterName) allSubs[assignmentId][uid].studentName = resolvedRosterName;
+      writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubs);
+    }
+    if (isOnline()) {
+      const subRef = doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, uid);
+      const subSnap = await withTimeout(getDoc(subRef), TIMEOUT_MS, 'Đọc bài nộp học sinh');
+      if (subSnap.exists()) {
+        await withTimeout(
+          updateDoc(subRef, {
+            studentCode: cleanCode,
+            ...(resolvedRosterName ? { studentName: resolvedRosterName } : {}),
+            updatedAt: serverTimestamp(),
+          }),
+          TIMEOUT_MS,
+          'Cập nhật mã học sinh trên bài nộp'
+        );
+      }
+    }
+  }
+
+  return { uid, studentCode: cleanCode, studentName: resolvedRosterName };
+}
+
+/**
+ * Học sinh gửi yêu cầu tham gia lớp bằng Mã Lớp 6 ký tự.
+ * @param {{classCode: string, studentName: string, studentClass?: string, studentCode?: string}} params
+ */
+export async function requestJoinClassByCode({ classCode, studentName, studentClass = '', studentCode = '' }) {
   const user = getState('user') || auth.currentUser;
   if (!user?.uid) throw new Error('Vui lòng đăng nhập trước khi tham gia lớp.');
 
@@ -282,6 +529,7 @@ export async function requestJoinClassByCode({ classCode, studentName, studentCl
     email: user.email || '',
     name: cleanName,
     studentClass: String(studentClass || '').trim(),
+    ...(studentCode ? { studentCode: String(studentCode).trim().toUpperCase() } : {}),
     status: initialStatus,
     joinedAt: existingMember?.joinedAt || Date.now(),
   };
@@ -723,6 +971,11 @@ export async function createOnlineAssignment({
   allowRetake = false,
   deadlineAt = null,
   maxAttempts = null,
+  scoreVisibility = 'immediate',
+  answerVisibility = 'immediate',
+  resultsReleased = false,
+  forceShuffleQuestions = false,
+  forceShuffleOptions = false,
   customQuestionKeys = null,
   blueprintRows = null,
 }) {
@@ -780,6 +1033,11 @@ export async function createOnlineAssignment({
     allowRetake: Boolean(allowRetake),
     deadlineAt: Number(deadlineAt) > 0 ? Number(deadlineAt) : null,
     maxAttempts: Number(maxAttempts) > 0 ? Number(maxAttempts) : null,
+    scoreVisibility: scoreVisibility === 'after_release' ? 'after_release' : 'immediate',
+    answerVisibility: ['after_release', 'never'].includes(answerVisibility) ? answerVisibility : 'immediate',
+    resultsReleased: Boolean(resultsReleased),
+    forceShuffleQuestions: Boolean(forceShuffleQuestions),
+    forceShuffleOptions: Boolean(forceShuffleOptions),
     status: 'open', // 'open' | 'closed'
     createdAt: now,
   };
@@ -937,6 +1195,111 @@ export async function setSubmissionApprovalStatus(assignmentId, studentUid, appr
  * Kiểm tra chặt chẽ quyền kiểm duyệt của giáo viên!
  * @param {string} examCode
  */
+/**
+ * Giáo viên Công bố / Khóa lại kết quả điểm & đáp án cho cả lớp (`resultsReleased`).
+ * @param {string} assignmentId
+ * @param {boolean} [released=true]
+ */
+export async function releaseAssignmentResults(assignmentId, released = true) {
+  if (!assignmentId) return false;
+  const flag = Boolean(released);
+  const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  const target = localExams.find((e) => e.id === assignmentId);
+  if (target) {
+    target.resultsReleased = flag;
+    writeLocalCache(LOCAL_ASSIGNMENTS_KEY, localExams);
+  }
+  if (isOnline()) {
+    await withTimeout(
+      updateDoc(doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId), {
+        resultsReleased: flag,
+        updatedAt: serverTimestamp(),
+      }),
+      TIMEOUT_MS,
+      'Công bố kết quả đề thi'
+    );
+  }
+  return flag;
+}
+
+/**
+ * Tra cứu nhanh cờ công bố & hiển thị điểm/đáp án cho danh sách `assignmentId` (phục vụ màn Lịch sử).
+ * @param {Array<string>} assignmentIds
+ */
+export async function fetchAssignmentVisibilityMap(assignmentIds = []) {
+  const uniqueIds = [...new Set((Array.isArray(assignmentIds) ? assignmentIds : []).filter(Boolean))];
+  const out = {};
+  if (!uniqueIds.length) return out;
+
+  const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  uniqueIds.forEach((id) => {
+    const hit = localExams.find((e) => e.id === id);
+    if (hit) {
+      out[id] = {
+        scoreVisibility: hit.scoreVisibility || 'immediate',
+        answerVisibility: hit.answerVisibility || 'immediate',
+        resultsReleased: Boolean(hit.resultsReleased),
+        allowRetake: hit.allowRetake !== false,
+      };
+    }
+  });
+
+  if (isOnline()) {
+    await Promise.all(
+      uniqueIds.map(async (id) => {
+        try {
+          const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, id)), TIMEOUT_MS, 'Đọc cờ công bố đề');
+          if (snap.exists()) {
+            const d = snap.data() || {};
+            out[id] = {
+              scoreVisibility: d.scoreVisibility || 'immediate',
+              answerVisibility: d.answerVisibility || 'immediate',
+              resultsReleased: Boolean(d.resultsReleased),
+              allowRetake: d.allowRetake !== false,
+            };
+          }
+        } catch { /* fallback local */ }
+      })
+    );
+  }
+  return out;
+}
+
+/**
+ * Kiểm tra học sinh đã nộp bài cho đề thi `assignmentId` hay chưa (local + Firestore).
+ * @param {string} assignmentId
+ * @param {string|null} [uid=null]
+ * @returns {Promise<{submitted: boolean, submission: Object|null}>}
+ */
+export async function hasStudentSubmittedAssignment(assignmentId, uid = null) {
+  const targetUid = uid || getState('user')?.uid || auth.currentUser?.uid;
+  if (!assignmentId || !targetUid) return { submitted: false, submission: null };
+
+  const allSubs = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
+  const localSub = allSubs?.[assignmentId]?.[targetUid] || null;
+  if (localSub && (localSub.gradingStatus === 'graded' || localSub.gradingStatus === 'submitted' || Number(localSub.submittedAt) > 0)) {
+    return { submitted: true, submission: localSub };
+  }
+
+  if (isOnline()) {
+    try {
+      const snap = await withTimeout(
+        getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, targetUid)),
+        TIMEOUT_MS,
+        'Kiểm tra trạng thái nộp bài'
+      );
+      if (snap.exists()) {
+        const subData = { ...snap.data(), id: snap.id };
+        allSubs[assignmentId] = allSubs[assignmentId] || {};
+        allSubs[assignmentId][targetUid] = subData;
+        writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubs);
+        return { submitted: true, submission: subData };
+      }
+    } catch { /* ignore */ }
+  }
+  return { submitted: false, submission: null };
+}
+
 export async function findAssignmentByCode(examCode) {
   const user = getState('user') || auth.currentUser;
   const cleanCode = String(examCode || '').trim();
@@ -979,6 +1342,13 @@ export async function findAssignmentByCode(examCode) {
     throw new Error('Đề thi này đã quá hạn nộp bài.');
   }
 
+  if (exam.allowRetake === false && user?.uid && exam.teacherId !== user.uid) {
+    const { submitted } = await hasStudentSubmittedAssignment(exam.id, user.uid);
+    if (submitted) {
+      throw new Error('Bạn đã nộp bài cho đề thi này rồi (giáo viên không cho phép làm lại).');
+    }
+  }
+
   // Nếu đề gắn với 1 lớp học và yêu cầu học sinh phải được giáo viên duyệt trong lớp đó
   if (exam.classId && exam.requireApproval && user?.uid && exam.teacherId !== user.uid) {
     const studentClasses = await fetchStudentClasses();
@@ -991,23 +1361,38 @@ export async function findAssignmentByCode(examCode) {
     }
   }
 
-  const questions = await loadQuestionsForAssignment(exam);
+  const questions = await loadQuestionsForAssignment(exam, { stripAnswersForExam: true });
   return { exam, questions };
 }
 
 /**
  * Tải danh sách câu hỏi cho 1 đề giao: nếu là Đề Riêng Giáo Viên (`isCustomTeacherExam`)
  * thì đọc nguyên khối từ `teacher_exams/{examId}` (1 lượt đọc), ngược lại tra cứu từ Ngân hàng chuẩn.
+ * Khi `stripAnswersForExam === true`, ẩn toàn bộ `answer`/`explanation` khỏi RAM phiên thi trước khi nộp.
  * @param {Object} exam
+ * @param {{stripAnswersForExam?: boolean}} [opts]
  */
-export async function loadQuestionsForAssignment(exam) {
+export async function loadQuestionsForAssignment(exam, { stripAnswersForExam = false } = {}) {
   if (!exam) return [];
+  let qs = [];
   if (exam.isCustomTeacherExam || String(exam.id || '').startsWith('texam_')) {
     const { loadCustomTeacherExamQuestions } = await import('./exam-ingest.service.js');
-    const customQs = await loadCustomTeacherExamQuestions(exam.customExamRef || exam.id);
-    if (customQs.length > 0) return customQs;
+    qs = await loadCustomTeacherExamQuestions(exam.customExamRef || exam.id);
   }
-  return loadQuestionsByKeys(exam.questionKeys || []);
+  if (!qs.length && Array.isArray(exam.questionKeys) && exam.questionKeys.length > 0) {
+    qs = await loadQuestionsByKeys(exam.questionKeys);
+  }
+
+  if (stripAnswersForExam && qs.length > 0) {
+    const hasInlineAnswers = qs.some(
+      (q) => q.answer !== undefined || (Array.isArray(q.statements) && q.statements.some((s) => typeof s.answer === 'boolean'))
+    );
+    if (hasInlineAnswers && exam.id) {
+      examSecretKeysCache.set(exam.id, buildExamAnswerKeyMap(qs));
+    }
+    return stripQuestionAnswers(qs);
+  }
+  return qs;
 }
 
 /**
@@ -1119,14 +1504,61 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
     }
   }
 
-  const { loadCustomTeacherExamAnswerKey, mergeExamAnswerKey } = await import('./exam-ingest.service.js');
+  if (examSecretKeysCache.has(assignmentId)) {
+    return mergeExamAnswerKey(questions, { keys: examSecretKeysCache.get(assignmentId) });
+  }
+
+  const { loadCustomTeacherExamAnswerKey } = await import('./exam-ingest.service.js');
   const keyDoc = await loadCustomTeacherExamAnswerKey(assignmentId);
-  return keyDoc ? mergeExamAnswerKey(questions, keyDoc) : questions;
+  if (keyDoc) return mergeExamAnswerKey(questions, keyDoc);
+
+  // Fallback cho đề ngân hàng tĩnh nếu người dùng vừa F5 trang
+  const bankQuestions = await loadQuestionsByKeys(questions.map((q) => q.key || q.id));
+  if (bankQuestions.length > 0) {
+    return mergeExamAnswerKey(questions, { keys: buildExamAnswerKeyMap(bankQuestions) });
+  }
+  return questions;
 }
 
 export async function submitAssignmentResult(assignmentId, fullResult, sessionDiagnosis) {
   const user = getState('user') || auth.currentUser;
   if (!assignmentId || !user?.uid) return null;
+
+  const allSubs = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
+  let prevSub = allSubs?.[assignmentId]?.[user.uid] || null;
+  if (!prevSub && isOnline()) {
+    try {
+      const prevSnap = await withTimeout(
+        getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, user.uid)),
+        4000,
+        'Đọc lượt thi trước'
+      );
+      if (prevSnap.exists()) prevSub = prevSnap.data();
+    } catch { /* ignore */ }
+  }
+
+  const now = Date.now();
+  const currScore = Number(fullResult.score) || 0;
+  const prevFirst = Number(prevSub?.firstScore);
+  const prevScore = Number(prevSub?.score);
+  const firstScore = Number.isFinite(prevFirst)
+    ? prevFirst
+    : (Number.isFinite(prevScore) ? prevScore : currScore);
+  const bestScore = Math.max(
+    Number.isFinite(Number(prevSub?.bestScore)) ? Number(prevSub.bestScore) : 0,
+    Number.isFinite(prevScore) ? prevScore : 0,
+    currScore
+  );
+  const prevHistory = Array.isArray(prevSub?.attemptHistory) ? prevSub.attemptHistory : [];
+  const attemptHistory = [
+    ...prevHistory,
+    {
+      score: currScore,
+      earnedPoints: Number(fullResult.earnedPoints) || 0,
+      durationSec: Number(fullResult.durationSec) || 0,
+      submittedAt: now,
+    },
+  ].slice(-10);
 
   const submission = {
     id: user.uid,
@@ -1134,9 +1566,13 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
     studentUid: user.uid,
     studentEmail: user.email || '',
     studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
+    ...(fullResult.studentCode ? { studentCode: String(fullResult.studentCode).trim().toUpperCase() } : {}),
     gradingStatus: 'graded',
     rawAnswers: fullResult.answers || {},
-    score: Number(fullResult.score) || 0,
+    score: currScore,
+    firstScore,
+    bestScore,
+    attemptHistory,
     earnedPoints: Number(fullResult.earnedPoints) || 0,
     total: Number(fullResult.total) || 0,
     correct: Number(fullResult.correct) || 0,
@@ -1148,13 +1584,12 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
     timePerQuestion: fullResult.timePerQuestion || {},
     aiHeadline: sessionDiagnosis?.headline || '',
     aiArchetypes: (sessionDiagnosis?.topArchetypes || []).map((a) => a.id),
-    predictedScore10: sessionDiagnosis?.predictedScore10 || fullResult.score || 0,
+    predictedScore10: sessionDiagnosis?.predictedScore10 || currScore,
     approvalStatus: 'approved', // Giáo viên có thể hậu kiểm / hủy kết quả nếu phát hiện gian lận
-    submittedAt: Date.now(),
+    submittedAt: now,
   };
 
   // Lưu local cache
-  const allSubs = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
   allSubs[assignmentId] = allSubs[assignmentId] || {};
   allSubs[assignmentId][user.uid] = submission;
   writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubs);
@@ -1314,4 +1749,326 @@ export function buildClassPedagogicalAiReport(submissions = [], assignmentDoc = 
     topWrongQuestions,
     pedagogicalAdvice,
   };
+}
+
+/**
+ * Chấm lại toàn bộ bảng điểm của 1 đề thi từ `rawAnswers` đã lưu (dùng khi giáo viên sửa đáp án 1 câu sau khi HS đã nộp).
+ * @param {string} assignmentId
+ * @param {Object|null} [assignmentDoc=null]
+ */
+export async function regradeAssignmentSubmissions(assignmentId, assignmentDoc = null) {
+  if (!assignmentId) throw new Error('Thiếu mã đề cần chấm lại.');
+  let exam = assignmentDoc;
+  if (!exam) {
+    const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+    exam = localExams.find((e) => e.id === assignmentId) || null;
+    if (!exam && isOnline()) {
+      const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId)), TIMEOUT_MS, 'Tải thông tin đề');
+      if (snap.exists()) exam = { ...snap.data(), id: snap.id };
+    }
+  }
+  if (!exam) throw new Error('Không tìm thấy thông tin đề thi để chấm lại.');
+
+  let questions = await loadQuestionsForAssignment(exam, { stripAnswersForExam: false });
+  if (exam.isCustomTeacherExam || String(exam.id || '').startsWith('texam_')) {
+    const { loadCustomTeacherExamAnswerKey } = await import('./exam-ingest.service.js');
+    const keyDoc = await loadCustomTeacherExamAnswerKey(exam.customExamRef || exam.id);
+    if (keyDoc) questions = mergeExamAnswerKey(questions, keyDoc);
+  }
+  if (!questions.length) throw new Error('Không tải được danh sách câu hỏi kèm đáp án để chấm lại.');
+
+  const { submissions } = await fetchSubmissionsAndAnalyzeClass(assignmentId, exam);
+  if (!submissions.length) return { updatedCount: 0, submissions: [] };
+
+  const allSubsCache = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
+  allSubsCache[assignmentId] = allSubsCache[assignmentId] || {};
+
+  const updatedSubs = [];
+  for (const sub of submissions) {
+    const rawAnswers = sub.rawAnswers && typeof sub.rawAnswers === 'object' ? sub.rawAnswers : {};
+    const graded = gradeQuiz(questions, rawAnswers, { subjectId: exam.subjectId });
+    const historyCount = Array.isArray(sub.attemptHistory) ? sub.attemptHistory.length : 0;
+    const nextFirstScore = historyCount <= 1 ? graded.score : (Number.isFinite(Number(sub.firstScore)) ? Number(sub.firstScore) : graded.score);
+    const nextBestScore = Math.max(Number(sub.bestScore) || 0, graded.score);
+
+    const nextSub = {
+      ...sub,
+      gradingStatus: 'graded',
+      score: graded.score,
+      firstScore: nextFirstScore,
+      bestScore: historyCount <= 1 ? graded.score : nextBestScore,
+      earnedPoints: graded.earnedPoints,
+      total: graded.total,
+      correct: graded.correct,
+      wrong: graded.wrong,
+      unanswered: graded.unanswered,
+      wrongIds: graded.wrongIds,
+    };
+    allSubsCache[assignmentId][sub.id || sub.studentUid] = nextSub;
+    updatedSubs.push(nextSub);
+  }
+  writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubsCache);
+
+  if (isOnline()) {
+    for (let i = 0; i < updatedSubs.length; i += 400) {
+      const batch = writeBatch(db);
+      updatedSubs.slice(i, i + 400).forEach((sub) => {
+        const uid = sub.id || sub.studentUid;
+        batch.set(
+          doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, uid),
+          {
+            gradingStatus: 'graded',
+            score: sub.score,
+            firstScore: sub.firstScore,
+            bestScore: sub.bestScore,
+            earnedPoints: sub.earnedPoints,
+            total: sub.total,
+            correct: sub.correct,
+            wrong: sub.wrong,
+            unanswered: sub.unanswered,
+            wrongIds: sub.wrongIds,
+            syncedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      });
+      await withTimeout(batch.commit(), TIMEOUT_MS, 'Cập nhật bảng điểm chấm lại');
+    }
+  }
+
+  return { updatedCount: updatedSubs.length, submissions: updatedSubs };
+}
+
+/* --------------------------------------------------------------------------
+   4. SINH MÃ QR SVG NỘI BỘ (ISO/IEC 18004 BYTE MODE, ECC-L, 0 PHỤ THUỘC CDN)
+   -------------------------------------------------------------------------- */
+
+const QR_GF_EXP = new Uint8Array(512);
+const QR_GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i += 1) {
+    QR_GF_EXP[i] = x;
+    QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11d;
+  }
+  for (let i = 255; i < 512; i += 1) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+})();
+
+function qrGfMul(a, b) {
+  if (a === 0 || b === 0) return 0;
+  return QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+}
+
+function qrRsGenPoly(degree) {
+  let poly = [1];
+  for (let i = 0; i < degree; i += 1) {
+    const next = new Array(poly.length + 1).fill(0);
+    const factor = QR_GF_EXP[i];
+    for (let j = 0; j < poly.length; j += 1) {
+      next[j] ^= poly[j];
+      next[j + 1] ^= qrGfMul(poly[j], factor);
+    }
+    poly = next;
+  }
+  return poly;
+}
+
+function qrRsEncode(data, ecCount) {
+  const gen = qrRsGenPoly(ecCount);
+  const res = new Uint8Array(data.length + ecCount);
+  res.set(data);
+  for (let i = 0; i < data.length; i += 1) {
+    const coef = res[i];
+    if (coef !== 0) {
+      for (let j = 0; j < gen.length; j += 1) {
+        res[i + j] ^= qrGfMul(gen[j], coef);
+      }
+    }
+  }
+  return res.slice(data.length);
+}
+
+// Bảng thông số ECC-L cho Version 1..6: [totalCodewords, ecPerBlock, numBlocks, alignCoords]
+const QR_VER_SPEC = [
+  null,
+  [26, 7, 1, []],
+  [44, 10, 1, [6, 18]],
+  [70, 15, 1, [6, 22]],
+  [100, 20, 1, [6, 26]],
+  [134, 26, 1, [6, 30]],
+  [172, 18, 2, [6, 34]],
+];
+
+function qrFormatBits(mask) {
+  const data = (1 << 3) | mask; // ECC-L = 01
+  let d = data << 10;
+  for (let i = 14; i >= 10; i -= 1) {
+    if ((d >> i) & 1) d ^= 0x537 << (i - 10);
+  }
+  return ((data << 10) | d) ^ 0x5412;
+}
+
+/**
+ * Sinh chuỗi SVG Mã QR chuẩn xác 100% nội bộ (không cần thư viện ngoài hay Internet).
+ * Hỗ trợ URL/text tới ~134 byte (đủ cho link `https://onluyendevbythkc.click/?exam=849201`).
+ * @param {string} text
+ * @param {{size?: number, margin?: number, darkColor?: string, lightColor?: string}} [opts]
+ * @returns {string}
+ */
+export function generateQrSvg(text, { size = 180, margin = 2, darkColor = '#111827', lightColor = '#ffffff' } = {}) {
+  const bytes = new TextEncoder().encode(String(text || ''));
+  let ver = 1;
+  while (ver < QR_VER_SPEC.length) {
+    const spec = QR_VER_SPEC[ver];
+    const dataCap = spec[0] - spec[1] * spec[2];
+    if (bytes.length + 2 <= dataCap) break;
+    ver += 1;
+  }
+  if (ver >= QR_VER_SPEC.length) ver = QR_VER_SPEC.length - 1;
+
+  const [totalCw, ecPerBlock, numBlocks, alignCoords] = QR_VER_SPEC[ver];
+  const dataCw = totalCw - ecPerBlock * numBlocks;
+
+  const bits = [];
+  const pushBits = (val, len) => {
+    for (let i = len - 1; i >= 0; i -= 1) bits.push((val >> i) & 1);
+  };
+  pushBits(0b0100, 4);
+  pushBits(bytes.length, 8);
+  for (const b of bytes) pushBits(b, 8);
+  const maxBits = dataCw * 8;
+  for (let i = 0; i < 4 && bits.length < maxBits; i += 1) bits.push(0);
+  while (bits.length % 8 !== 0) bits.push(0);
+  const padBytes = [0xec, 0x11];
+  for (let p = 0; bits.length < maxBits; p += 1) pushBits(padBytes[p % 2], 8);
+
+  const dataBytes = new Uint8Array(dataCw);
+  for (let i = 0; i < dataCw; i += 1) {
+    let v = 0;
+    for (let b = 0; b < 8; b += 1) v = (v << 1) | bits[i * 8 + b];
+    dataBytes[i] = v;
+  }
+
+  const blockSize = Math.floor(dataCw / numBlocks);
+  const extraBlocks = dataCw % numBlocks;
+  const dataBlocks = [];
+  const ecBlocks = [];
+  let offset = 0;
+  for (let b = 0; b < numBlocks; b += 1) {
+    const len = blockSize + (b >= numBlocks - extraBlocks ? 1 : 0);
+    const blk = dataBytes.slice(offset, offset + len);
+    offset += len;
+    dataBlocks.push(blk);
+    ecBlocks.push(qrRsEncode(blk, ecPerBlock));
+  }
+
+  const finalCw = [];
+  const maxBlockLen = Math.max(...dataBlocks.map((b) => b.length));
+  for (let i = 0; i < maxBlockLen; i += 1) {
+    for (let b = 0; b < numBlocks; b += 1) if (i < dataBlocks[b].length) finalCw.push(dataBlocks[b][i]);
+  }
+  for (let i = 0; i < ecPerBlock; i += 1) {
+    for (let b = 0; b < numBlocks; b += 1) finalCw.push(ecBlocks[b][i]);
+  }
+
+  const n = ver * 4 + 17;
+  const grid = Array.from({ length: n }, () => new Int8Array(n).fill(-1));
+  const isFunc = Array.from({ length: n }, () => new Uint8Array(n));
+
+  const setFunc = (r, c, v) => {
+    if (r >= 0 && r < n && c >= 0 && c < n) {
+      grid[r][c] = v ? 1 : 0;
+      isFunc[r][c] = 1;
+    }
+  };
+
+  const drawFinder = (r0, c0) => {
+    for (let dr = -1; dr <= 7; dr += 1) {
+      for (let dc = -1; dc <= 7; dc += 1) {
+        const r = r0 + dr;
+        const c = c0 + dc;
+        if (r < 0 || r >= n || c < 0 || c >= n) continue;
+        const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+        const onBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+        const inCenter = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+        setFunc(r, c, inOuter && (onBorder || inCenter));
+      }
+    }
+  };
+  drawFinder(0, 0);
+  drawFinder(0, n - 7);
+  drawFinder(n - 7, 0);
+
+  for (let i = 8; i < n - 8; i += 1) {
+    setFunc(6, i, i % 2 === 0);
+    setFunc(i, 6, i % 2 === 0);
+  }
+
+  if (alignCoords.length >= 2) {
+    const ar = alignCoords[1];
+    const ac = alignCoords[1];
+    for (let dr = -2; dr <= 2; dr += 1) {
+      for (let dc = -2; dc <= 2; dc += 1) {
+        const v = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
+        setFunc(ar + dr, ac + dc, v);
+      }
+    }
+  }
+
+  setFunc(n - 8, 8, 1);
+  for (let i = 0; i < 9; i += 1) {
+    if (!isFunc[8][i]) setFunc(8, i, 0);
+    if (!isFunc[i][8]) setFunc(i, 8, 0);
+  }
+  for (let i = 0; i < 8; i += 1) {
+    if (!isFunc[8][n - 1 - i]) setFunc(8, n - 1 - i, 0);
+    if (!isFunc[n - 1 - i][8]) setFunc(n - 1 - i, 8, 0);
+  }
+
+  const bitStream = [];
+  for (const cw of finalCw) {
+    for (let b = 7; b >= 0; b -= 1) bitStream.push((cw >> b) & 1);
+  }
+  let bitIdx = 0;
+  let up = true;
+  for (let col = n - 1; col > 0; col -= 2) {
+    if (col === 6) col -= 1;
+    for (let i = 0; i < n; i += 1) {
+      const r = up ? n - 1 - i : i;
+      for (let dc = 0; dc < 2; dc += 1) {
+        const c = col - dc;
+        if (!isFunc[r][c]) {
+          const bit = bitIdx < bitStream.length ? bitStream[bitIdx] : 0;
+          bitIdx += 1;
+          grid[r][c] = bit ^ ((r + c) % 2 === 0 ? 1 : 0);
+        }
+      }
+    }
+    up = !up;
+  }
+
+  const fmt = qrFormatBits(0);
+  for (let i = 0; i < 15; i += 1) {
+    const bit = (fmt >> i) & 1;
+    if (i < 6) setFunc(i, 8, bit);
+    else if (i < 8) setFunc(i + 1, 8, bit);
+    else setFunc(n - 15 + i, 8, bit);
+
+    if (i < 8) setFunc(8, n - 1 - i, bit);
+    else if (i < 9) setFunc(8, 15 - i, bit);
+    else setFunc(8, 14 - i, bit);
+  }
+
+  const totalSize = n + margin * 2;
+  const rects = [];
+  for (let r = 0; r < n; r += 1) {
+    for (let c = 0; c < n; c += 1) {
+      if (grid[r][c] === 1) {
+        rects.push(`<rect x="${c + margin}" y="${r + margin}" width="1" height="1"/>`);
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalSize} ${totalSize}" width="${size}" height="${size}" shape-rendering="crispEdges" role="img" aria-label="Mã QR vào thi"><rect width="${totalSize}" height="${totalSize}" fill="${lightColor}"/><g fill="${darkColor}">${rects.join('')}</g></svg>`;
 }

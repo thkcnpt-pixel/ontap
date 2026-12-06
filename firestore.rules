@@ -193,7 +193,7 @@ service cloud.firestore {
           'id', 'code', 'name', 'subjectId', 'grade',
           'teacherId', 'teacherEmail', 'teacherName',
           'requireApproval', 'approvedStudentIds', 'pendingStudentIds',
-          'membersMap', 'createdAt', 'updatedAt'
+          'membersMap', 'rosterMap', 'createdAt', 'updatedAt'
         ])
         && hasRequiredFields(['code', 'name', 'subjectId', 'teacherId'])
         && isValidOptionalString(data, 'id', 100)
@@ -208,6 +208,7 @@ service cloud.firestore {
         && (!('approvedStudentIds' in data) || isValidList(data.approvedStudentIds, 500))
         && (!('pendingStudentIds' in data) || isValidList(data.pendingStudentIds, 500))
         && (!('membersMap' in data) || (data.membersMap is map && data.membersMap.size() <= 500))
+        && (!('rosterMap' in data) || (data.rosterMap is map && data.rosterMap.size() <= 200))
         && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
     }
 
@@ -324,6 +325,8 @@ service cloud.firestore {
           'durationMin', 'questionKeys', 'questionCount',
           'requireApproval', 'allowRetake', 'deadlineAt', 'maxAttempts', 'status',
           'isCustomTeacherExam', 'customExamRef', 'allowSelectiveHarvest', 'analyticsTier',
+          'scoreVisibility', 'answerVisibility', 'resultsReleased',
+          'forceShuffleQuestions', 'forceShuffleOptions',
           'createdAt', 'updatedAt'
         ])
         && hasRequiredFields(['code', 'title', 'subjectId', 'teacherId'])
@@ -349,14 +352,20 @@ service cloud.firestore {
         && isValidNullableString(data, 'customExamRef', 100)
         && (!('allowSelectiveHarvest' in data) || data.allowSelectiveHarvest is bool)
         && isValidOptionalString(data, 'analyticsTier', 30)
+        && (!('scoreVisibility' in data) || data.scoreVisibility in ['immediate', 'after_release'])
+        && (!('answerVisibility' in data) || data.answerVisibility in ['immediate', 'after_release', 'never'])
+        && (!('resultsReleased' in data) || data.resultsReleased is bool)
+        && (!('forceShuffleQuestions' in data) || data.forceShuffleQuestions is bool)
+        && (!('forceShuffleOptions' in data) || data.forceShuffleOptions is bool)
         && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
     }
 
     function isValidSubmission(data, studentUid) {
       return hasOnlyAllowedFields([
-          'id', 'assignmentId', 'studentUid', 'studentEmail', 'studentName',
+          'id', 'assignmentId', 'studentUid', 'studentEmail', 'studentName', 'studentCode',
           'gradingStatus', 'rawAnswers',
-          'score', 'earnedPoints', 'total', 'correct', 'wrong', 'unanswered',
+          'score', 'firstScore', 'bestScore', 'attemptHistory',
+          'earnedPoints', 'total', 'correct', 'wrong', 'unanswered',
           'durationSec', 'tabSwitches', 'wrongIds', 'timePerQuestion',
           'aiHeadline', 'aiArchetypes', 'predictedScore10',
           'approvalStatus', 'reviewedBy', 'reviewedAt', 'submittedAt', 'syncedAt'
@@ -368,9 +377,13 @@ service cloud.firestore {
         && isValidOptionalString(data, 'assignmentId', 100)
         && isValidOptionalString(data, 'studentEmail', 200)
         && isValidOptionalString(data, 'studentName', 100)
+        && isValidOptionalString(data, 'studentCode', 50)
         && (!('gradingStatus' in data) || data.gradingStatus in ['submitted', 'graded'])
         && (!('rawAnswers' in data) || (data.rawAnswers is map && data.rawAnswers.size() <= 300))
         && (!('score' in data) || (data.score is number && data.score >= 0 && data.score <= 10))
+        && (!('firstScore' in data) || (data.firstScore is number && data.firstScore >= 0 && data.firstScore <= 10))
+        && (!('bestScore' in data) || (data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 10))
+        && (!('attemptHistory' in data) || isValidList(data.attemptHistory, 20))
         && (!('earnedPoints' in data) || (data.earnedPoints is number && data.earnedPoints >= 0 && data.earnedPoints <= 500))
         && (!('total' in data) || (data.total is number && data.total >= 0 && data.total <= 500))
         && (!('correct' in data) || (data.correct is number && data.correct >= 0 && data.correct <= 500))

@@ -19,12 +19,14 @@
  */
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const SECONDARY_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
 const FIREBASE_PROJECT_ID = 'thkc-project';
 const FIREBASE_JWK_URL = 'https://www.googleapis.com/robot/v1/metadata/jwk/securetoken@system.gserviceaccount.com';
 const ALLOWED_MODELS = new Set([
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
+  'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
 ]);
@@ -49,9 +51,9 @@ const ACTION_MAX_TOKENS = Object.freeze({
   general: 1024,
 });
 
-// Rate limit theo UID & IP cho lượt MISS
+// Rate limit theo UID & IP cho lượt MISS (nâng IP = 90 cho Wi-Fi trường học 30-90 HS)
 const RATE_WINDOW_MS = 60_000;
-const MAX_MISS_PER_MIN_PER_IP = 20;
+const MAX_MISS_PER_MIN_PER_IP = 90;
 const MAX_MISS_PER_MIN_PER_UID = 8;
 const MAX_PARSE_EXAM_PER_MIN_PER_UID = 3;
 const missBuckets = new Map();
@@ -401,6 +403,9 @@ export default {
       let upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(model), cappedPayload, apiKey);
       if ((upstream.status === 404 || upstream.status === 503) && model !== FALLBACK_MODEL) {
         upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(FALLBACK_MODEL), cappedPayload, apiKey);
+      }
+      if ((upstream.status === 404 || upstream.status === 503) && model !== SECONDARY_FALLBACK_MODEL) {
+        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(SECONDARY_FALLBACK_MODEL), cappedPayload, apiKey);
       }
       const responseText = await upstream.text();
 

@@ -125,6 +125,11 @@
   </noscript>
 
   <!-- Thanh trạng thái mạng (hiện khi offline / khi đang đồng bộ) -->
+  <div id="inapp-browser-banner" class="net-status inapp-browser-banner" role="region" aria-label="Cảnh báo trình duyệt nhúng" hidden style="background:#fff7ed;color:#9a3412;border-bottom:1px solid #fed7aa;padding:10px 14px">
+    <span class="small"><strong>⚠️ Bạn đang mở trong Zalo / Messenger:</strong> Đăng nhập Google có thể bị chặn hoặc mất phiên. Hãy mở bằng Safari / Chrome!</span>
+    <button type="button" id="btn-copy-full-link" class="btn btn--primary btn--sm">📋 Sao chép liên kết đầy đủ để mở bằng Safari / Chrome</button>
+  </div>
+
   <div id="net-status" class="net-status" role="status" aria-live="polite" hidden>
     <span class="net-status__dot"></span>
     <span id="net-status-text">Bạn đang offline</span>
@@ -247,7 +252,14 @@
         <!-- ==================== WIZARD BƯỚC 1: CHỌN MÔN HỌC ==================== -->
         <div id="wizard-step-1" class="wizard-pane" data-wizard-step="1">
 
-          <section class="panel" aria-labelledby="h-subject">
+          <!-- Thanh 3 Tab gọn cho Học sinh (ẩn/hiện khối sẵn có, giữ nguyên 100% ID cũ) -->
+          <div id="student-home-tabs" class="segmented" role="tablist" aria-label="Chế độ học tập" style="margin-bottom:12px">
+            <button type="button" class="btn btn--primary btn--sm is-active" role="tab" aria-selected="true" data-home-tab="classroom">🏫 Lớp học</button>
+            <button type="button" class="btn btn--ghost btn--sm" role="tab" aria-selected="false" data-home-tab="practice">📚 Tự luyện</button>
+            <button type="button" class="btn btn--ghost btn--sm" role="tab" aria-selected="false" data-home-tab="progress">🧠 Tiến trình</button>
+          </div>
+
+          <section class="panel" aria-labelledby="h-subject" data-home-panel="practice">
             <div class="panel__head">
               <h2 id="h-subject" class="panel__title"><span class="step">1</span> Tự luyện theo môn học</h2>
             </div>
@@ -263,7 +275,7 @@
           </section>
 
           <!-- Trung tâm Phân tích Năng lực AI -->
-          <section class="panel ai-hero-banner" aria-labelledby="h-ai-hero">
+          <section class="panel ai-hero-banner" aria-labelledby="h-ai-hero" data-home-panel="progress">
             <div class="ai-hero-banner__main">
               <div>
                 <span class="badge badge--info"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-8"/></svg> Phân Tích Năng Lực AI</span>
@@ -292,7 +304,7 @@
           </section>
 
           <!-- Khu vực Lớp học & Nhập Mã Đề Thi Online -->
-          <section class="panel" aria-labelledby="h-classroom-student">
+          <section class="panel" aria-labelledby="h-classroom-student" data-home-panel="classroom">
             <div class="panel__head">
               <h2 id="h-classroom-student" class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-10"/></svg><span>Lớp Học &amp; Đề Thi Giáo Viên Giao</span></h2>
             </div>
@@ -324,7 +336,7 @@
 
 
           <!-- Lịch sử gần đây đặt ở màn 1 để dễ theo dõi -->
-          <section class="panel" aria-labelledby="h-history">
+          <section class="panel" aria-labelledby="h-history" data-home-panel="progress">
             <h2 id="h-history" class="panel__title">Lịch sử gần đây</h2>
             <ul id="history-list" class="history-list">
               <li class="muted small">Chưa có lịch sử làm bài.</li>
@@ -604,7 +616,7 @@
           <p id="result-sync-status" class="sync-status" role="status" aria-live="polite"></p>
         </section>
 
-        <!-- Hộp Chẩn Đoán Năng Lực AI Tức Thì (BKT + IRT + 6 Khuôn mẫu lỗi sai) -->
+        <!-- Hộp Chẩn Đoán Năng Lực AI Tức Thì (Hành vi làm bài & Nhóm lỗi thường gặp) -->
         <section id="result-ai-diagnosis" hidden></section>
 
         <div class="action-grid">
@@ -633,7 +645,7 @@
     </section>
 
     <!-- =========================================================
-         SCREEN 5: TRUNG TÂM AI ĐÁNH GIÁ NĂNG LỰC HỌC SINH (BKT + IRT)
+         SCREEN 5: TRUNG TÂM AI ĐÁNH GIÁ NĂNG LỰC HỌC SINH (Tiến trình & Hành vi tự học)
          ========================================================= -->
     <section id="screen-ai" class="screen" data-screen="ai" hidden>
       <header class="topbar">
@@ -647,31 +659,31 @@
       </header>
 
       <main class="container">
-        <!-- Chỉ số tổng quan mô hình BKT & IRT -->
+        <!-- Chỉ số tổng quan mô hình tiến trình học tập -->
         <section class="panel">
           <div class="panel__head">
-            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg><span>Mô Hình Dự Đoán Năng Lực (Bayesian Knowledge Tracing &amp; IRT)</span></h2>
+            <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg><span>Hồ Sơ Tiến Trình &amp; Hành Vi Tự Điều Chỉnh Học Tập</span></h2>
             <span class="badge badge--info">Tự động cập nhật sau mỗi bài làm</span>
           </div>
           <p class="muted small">
-            Hệ thống sử dụng thuật toán <strong>Truy vết Kiến thức Bayes (BKT)</strong> kết hợp <strong>Lý thuyết Ứng đáp Câu hỏi (IRT)</strong>: Bạn làm càng nhiều câu hỏi, hệ số nhiễu (đoán mò $P(G)$ và sơ suất $P(S)$) càng bị triệt tiêu và dự đoán điểm thi càng hội tụ chính xác.
+            Hệ thống phân tích <strong>mức độ vững kiến thức theo chuyên đề</strong>, <strong>nhịp độ phân bổ thời gian</strong> và <strong>khuôn mẫu lỗi bất cẩn</strong> qua từng bài làm. Bạn luyện tập càng đều đặn, gợi ý ôn bù càng sát đúng phần kiến thức đang hổng.
           </p>
 
           <div class="ai-metrics-grid">
             <div class="ai-metric-card">
-              <small class="muted">Dự đoán điểm THPT</small>
-              <strong id="ai-dash-predicted" class="ai-metric-card__val">5.5 / 10</strong>
+              <small class="muted">Điểm ước lượng hiện tại</small>
+              <strong id="ai-dash-predicted" class="ai-metric-card__val">Chưa có dữ liệu</strong>
             </div>
             <div class="ai-metric-card">
-              <small class="muted">Độ hội tụ dữ liệu AI</small>
-              <strong id="ai-dash-confidence" class="ai-metric-card__val">25%</strong>
+              <small class="muted">Độ tin cậy dữ liệu</small>
+              <strong id="ai-dash-confidence" class="ai-metric-card__val">0%</strong>
             </div>
             <div class="ai-metric-card">
-              <small class="muted">Chỉ số năng lực IRT (θ)</small>
-              <strong id="ai-dash-theta" class="ai-metric-card__val">0.0</strong>
+              <small class="muted">Mức độ vững kiến thức</small>
+              <strong id="ai-dash-theta" class="ai-metric-card__val">Chưa có dữ liệu</strong>
             </div>
             <div class="ai-metric-card">
-              <small class="muted">Dữ liệu đã huấn luyện</small>
+              <small class="muted">Số câu đã tích lũy</small>
               <strong id="ai-dash-total-q" class="ai-metric-card__val">0 câu</strong>
             </div>
           </div>
@@ -775,7 +787,7 @@
           <section class="panel">
             <div class="panel__head">
               <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-10"/></svg><span>Quản Lý Lớp Học &amp; Kiểm Duyệt Học Sinh</span></h2>
-              <span id="teacher-class-quota-badge" class="badge badge--info">0 / 5 lớp</span>
+              <span id="teacher-class-quota-badge" class="badge badge--info">0 / 20 lớp</span>
             </div>
 
             <form id="form-create-class" class="form">
@@ -786,11 +798,15 @@
                 <button type="submit" id="btn-create-class" class="btn btn--primary btn--sm">+ Tạo lớp</button>
               </div>
               <label class="checkbox small">
-                <input type="checkbox" id="teacher-class-approval" checked />
+                <input type="checkbox" id="teacher-class-approval" />
                 <span>Duyệt học sinh trước khi cho vào lớp</span>
               </label>
+              <details class="lms-roster-editor">
+                <summary class="small" style="cursor:pointer;font-weight:600">📋 Dán sẵn danh sách học sinh HS01.. (tùy chọn)</summary>
+                <textarea id="teacher-class-roster-input" rows="3" class="input" style="margin-top:6px" placeholder="Dán danh sách mỗi dòng 1 học sinh (VD: Nguyễn Văn A hoặc HS01 - Nguyễn Văn A)..."></textarea>
+              </details>
               <p id="teacher-class-limit-notice" class="form__error" hidden>
-                Bạn đã đạt giới hạn tối đa 5 lớp học. Hãy xóa bớt lớp cũ bên dưới để tạo lớp mới.
+                Bạn đã đạt giới hạn tối đa 20 lớp học. Hãy xóa bớt lớp cũ bên dưới để tạo lớp mới.
               </p>
             </form>
 
@@ -873,9 +889,39 @@
               <div id="blueprint-draft-preview" class="blueprint-draft-box" hidden></div>
 
               <label class="checkbox small">
-                <input type="checkbox" id="exam-require-approval" checked />
+                <input type="checkbox" id="exam-require-approval" />
                 <span>Chỉ học sinh đã được duyệt trong lớp mới được mở đề</span>
               </label>
+
+              <div class="azota-config-grid">
+                <div class="form__group" style="margin:0">
+                  <label class="form__label small" for="exam-score-visibility">Chế độ hiện điểm</label>
+                  <select id="exam-score-visibility" class="input">
+                    <option value="immediate" selected>Hiện điểm ngay sau khi nộp</option>
+                    <option value="after_release">Ẩn điểm cho đến khi GV công bố</option>
+                  </select>
+                </div>
+                <div class="form__group" style="margin:0">
+                  <label class="form__label small" for="exam-answer-visibility">Chế độ hiện đáp án</label>
+                  <select id="exam-answer-visibility" class="input">
+                    <option value="after_release" selected>Chỉ hiện đáp án khi GV công bố</option>
+                    <option value="immediate">Hiện đáp án ngay sau khi nộp</option>
+                    <option value="never">Không hiện đáp án</option>
+                  </select>
+                </div>
+                <label class="checkbox small">
+                  <input type="checkbox" id="exam-force-shuffle-q" checked />
+                  <span>Bắt buộc trộn câu trong từng phần I/II/III</span>
+                </label>
+                <label class="checkbox small">
+                  <input type="checkbox" id="exam-force-shuffle-opt" checked />
+                  <span>Bắt buộc trộn phương án A/B/C/D</span>
+                </label>
+                <label class="checkbox small">
+                  <input type="checkbox" id="exam-allow-retake" />
+                  <span>Cho phép học sinh làm lại nhiều lần</span>
+                </label>
+              </div>
 
               <button type="submit" id="btn-publish-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-15"/></svg> Phát Hành Đề Online &amp; Lấy Mã Đề 6 Số</button>
             </form>
@@ -970,6 +1016,36 @@
                 </p>
               </div>
 
+              <div class="azota-config-grid">
+                <div class="form__group" style="margin:0">
+                  <label class="form__label small" for="custom-exam-score-visibility">Chế độ hiện điểm</label>
+                  <select id="custom-exam-score-visibility" class="input">
+                    <option value="immediate" selected>Hiện điểm ngay sau khi nộp</option>
+                    <option value="after_release">Ẩn điểm cho đến khi GV công bố</option>
+                  </select>
+                </div>
+                <div class="form__group" style="margin:0">
+                  <label class="form__label small" for="custom-exam-answer-visibility">Chế độ hiện đáp án</label>
+                  <select id="custom-exam-answer-visibility" class="input">
+                    <option value="after_release" selected>Chỉ hiện đáp án khi GV công bố</option>
+                    <option value="immediate">Hiện đáp án ngay sau khi nộp</option>
+                    <option value="never">Không hiện đáp án</option>
+                  </select>
+                </div>
+                <label class="checkbox small">
+                  <input type="checkbox" id="custom-exam-force-shuffle-q" checked />
+                  <span>Bắt buộc trộn câu trong từng phần I/II/III</span>
+                </label>
+                <label class="checkbox small">
+                  <input type="checkbox" id="custom-exam-force-shuffle-opt" checked />
+                  <span>Bắt buộc trộn phương án A/B/C/D</span>
+                </label>
+                <label class="checkbox small">
+                  <input type="checkbox" id="custom-exam-allow-retake" />
+                  <span>Cho phép học sinh làm lại nhiều lần</span>
+                </label>
+              </div>
+
               <button type="button" id="btn-save-publish-custom-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-26"/></svg> Lưu Đề &amp; Phát Hành Mã Đề 6 Số</button>
             </div>
           </section>
@@ -980,7 +1056,7 @@
           <section class="panel">
             <div class="panel__head">
               <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg><span>Thống Kê Kết Quả &amp; Phân Tích Lớp Học</span></h2>
-              <button type="button" id="btn-export-khkt-csv" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Tải CSV</button>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><select id="csv-privacy-mode-select" class="input" style="width:auto;min-width:215px;padding:5px 10px;font-size:0.84rem" aria-label="Chế độ hiển thị tên học sinh khi xuất dữ liệu"><option value="anonymous" selected>🙈 Chế độ 1: Giấu tên (Ẩn danh KHKT)</option><option value="named">👤 Chế độ 2: Công bố tên (Sổ điểm GV)</option></select><button type="button" id="btn-export-khkt-csv" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Tải CSV</button></div>
             </div>
 
             <!-- Thanh chọn đề & lọc trực tiếp ngay trên web -->
@@ -1334,8 +1410,38 @@
       <h2 id="confirm-title" class="modal__title">Xác nhận</h2>
       <p id="confirm-message" class="modal__text"></p>
       <footer class="modal__footer">
-        <button type="submit" value="cancel" class="btn btn--ghost">Hủy</button>
+        <button type="submit" value="cancel" id="confirm-cancel" class="btn btn--ghost">Hủy</button>
         <button type="submit" value="ok" id="confirm-ok" class="btn btn--primary">Đồng ý</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="exam-entry-dialog" class="modal modal--sm" aria-labelledby="exam-entry-title">
+    <form class="modal__content" method="dialog">
+      <h2 id="exam-entry-title" class="modal__title">Xác nhận vào phòng thi</h2>
+      <p id="exam-entry-meta" class="modal__text small"></p>
+      <div id="exam-entry-roster-wrap" style="margin:10px 0" hidden>
+        <label for="exam-entry-roster-select" class="form__label small">Chọn tên của bạn trong danh sách lớp (HS01..):</label>
+        <select id="exam-entry-roster-select" class="input" style="width:100%"></select>
+      </div>
+      <footer class="modal__footer">
+        <button type="submit" value="cancel" class="btn btn--ghost">Để sau</button>
+        <button type="submit" value="ok" id="btn-exam-entry-start" class="btn btn--primary">🚀 Bắt đầu làm bài</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="qr-share-dialog" class="modal modal--sm" aria-labelledby="qr-share-title">
+    <form class="modal__content" method="dialog">
+      <h2 id="qr-share-title" class="modal__title">Mã QR Chia Sẻ</h2>
+      <p id="qr-share-subtitle" class="modal__text small"></p>
+      <div id="qr-share-svg-wrap" class="qr-share-box"></div>
+      <div class="form__group" style="margin-top:10px">
+        <input id="qr-share-link-input" type="text" class="input" readonly aria-label="Liên kết chia sẻ" />
+      </div>
+      <footer class="modal__footer">
+        <button type="button" id="btn-qr-copy-link" class="btn btn--primary">📋 Sao chép liên kết</button>
+        <button type="submit" value="cancel" class="btn btn--ghost">Đóng</button>
       </footer>
     </form>
   </dialog>
@@ -1378,8 +1484,9 @@
 
       <!-- Trả lời ngắn / điền khuyết -->
       <form class="question-card__short" hidden autocomplete="off">
-        <input type="text" class="input short-input" placeholder="Nhập câu trả lời..." enterkeyhint="done" />
+        <input type="text" inputmode="decimal" class="input short-input" placeholder="Nhập đáp án số (VD: -3,5 hoặc 1/2)..." enterkeyhint="done" />
         <button type="submit" class="btn btn--ghost btn--sm">Xác nhận</button>
+        <small class="muted xsmall short-input-hint" style="flex-basis:100%;margin-top:4px">Gợi ý: chỉ nhập số (dùng dấu phẩy/chấm hoặc phân số a/b), không cần ghi đơn vị.</small>
       </form>
 
       <p class="question-card__feedback" role="status" hidden></p>

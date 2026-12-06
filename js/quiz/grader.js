@@ -52,6 +52,91 @@ function parseMathNumeric(str) {
   return Number.NaN;
 }
 
+const VALID_UNIT_SUFFIX_RE = /^(?:[a-zA-Z°µμΩ%]+(?:\s*[./*^·-]\s*[a-zA-Z0-9°µμΩ-]+)*|\(?[a-zA-Z°µμΩ/0-9^*.-]+\)?)$/i;
+const MULTI_VALUE_WORD_RE = /\b(hoac|hoặc|hay|va|và|or|and)\b/i;
+
+/**
+ * Tách trị số từ chuỗi có tiền tố biến ("x = -3,5", "Đáp án: 25") hoặc kèm đơn vị ("25 cm", "12 m/s").
+ * Chặn chuỗi chứa nhiều số rời hoặc nhiều đáp án ("25 hoặc 30", "1 2", "2x + 3").
+ * @param {any} rawInput
+ * @returns {number}
+ */
+function extractNumericWithUnits(rawInput) {
+  if (rawInput === null || rawInput === undefined) return Number.NaN;
+  let s = String(rawInput)
+    .normalize('NFC')
+    .replace(/[\u2212\u2013\u2014]/g, '-')
+    .trim();
+  if (!s) return Number.NaN;
+
+  // Chặn chuỗi liệt kê nhiều đáp án
+  if (MULTI_VALUE_WORD_RE.test(s)) return Number.NaN;
+
+  // Chuẩn hóa số thập phân dấu phẩy ("-3,5" -> "-3.5", ",5" -> "0.5")
+  s = s
+    .replace(/(^|[+\-=≈~:\s]),(\d)/g, '$10.$2')
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/(\d),(\d)/g, '$1.$2');
+
+  // Cắt tiền tố diễn đạt hoặc tên biến ("Đáp án là:", "x =", "v_tb ≈")
+  s = s.replace(
+    /^\s*(?:(?:đáp\s*(?:án|số)|dap\s*(?:an|so)|kết\s*quả|ket\s*qua)\s*(?:là|la)?\s*[=:≈~]?\s*|[a-zA-ZΔαβγωφλμρ][a-zA-Z0-9_]*\s*[=:≈~]\s*)/i,
+    ''
+  ).trim();
+
+  if (!s) return Number.NaN;
+
+  const numDirect = parseMathNumeric(s);
+  if (Number.isFinite(numDirect)) return numDirect;
+
+  // Lấy đúng 1 số hoặc phân số ở đầu, phần còn lại chỉ được là đơn vị hợp lệ
+  const m = s.match(/^([+-]?\d+(?:\.\d+)?(?:\s*\/\s*[+-]?\d+(?:\.\d+)?)?)\s*(.*)$/);
+  if (!m) return Number.NaN;
+
+  const numVal = parseMathNumeric(m[1]);
+  if (!Number.isFinite(numVal)) return Number.NaN;
+
+  let rest = (m[2] || '').trim();
+  if (!rest) return numVal;
+
+  // Cho phép bọc ngoặc đơn quanh đơn vị hoặc dấu ngoặc ở cuối, bỏ dấu chấm kết câu
+  rest = rest.replace(/[.。]+$/, '').trim();
+  if (!rest) return numVal;
+
+  // Không cho phép biểu thức toán học hay số độc lập thứ hai ở phần đơn vị (chỉ cho phép số mũ nhỏ ở đơn vị như m/s2, cm^3, m2)
+  const strippedUnitExp = rest.replace(/(?:m|cm|mm|km|dm|s|h|g|kg)\s*\^?\s*[23]\b/gi, 'u');
+  if (/\d/.test(strippedUnitExp) || /[+\-*/=<>]/.test(rest.replace(/\//g, '').replace(/\^/g, ''))) {
+    // Kiểm tra lại trường hợp đơn vị có dấu gạch chéo hoặc mũ âm như m/s, km/h, m.s^-1
+    const cleanCompoundUnit = rest.replace(/\s+/g, '');
+    if (!/^[a-zA-Z°µμΩ%]+(?:[./*·-][a-zA-Z°µμΩ]+(?:\^?-?\d)?|\^?-?\d)*$/i.test(cleanCompoundUnit)) {
+      return Number.NaN;
+    }
+  }
+
+  // Kiểm tra danh sách đơn vị thông dụng hoặc khớp mẫu đơn vị chữ cái ngắn
+  const normalizedUnit = rest
+    .toLowerCase()
+    .replace(/\s+/g, '')
+    .replace(/giây/g, 's')
+    .replace(/phút/g, 'min')
+    .replace(/giờ/g, 'h')
+    .replace(/độ/g, 'deg')
+    .replace(/tấn/g, 'tan');
+
+  if (normalizedUnit.length > 16) return Number.NaN;
+  if (VALID_UNIT_SUFFIX_RE.test(normalizedUnit) || /^[a-z°µμω%]+(?:\/[a-z°µμω]+)?(?:\^?-?[23])?$/i.test(normalizedUnit)) {
+    return numVal;
+  }
+
+  return Number.NaN;
+}
+
+function countDecimalPlaces(rawStr) {
+  const s = String(rawStr || '').trim().replace(/(\d),(\d)/g, '$1.$2');
+  const m = s.match(/\d+\.(\d+)/);
+  return m ? m[1].length : 0;
+}
+
 /**
  * Bỏ dấu tiếng Việt để hỗ trợ so khớp từ khóa ngay cả khi người dùng gõ không dấu.
  * @param {string} str
@@ -99,19 +184,40 @@ export function isAnswered(userAnswer, question) {
  * @param {string} targetRaw
  * @returns {boolean}
  */
-function matchShortKeyword(userRaw, targetRaw, tolerance = 1e-6) {
+function matchShortKeyword(userRaw, targetRaw, tolerance) {
   const u = normalizeShortAnswer(userRaw);
   const t = normalizeShortAnswer(targetRaw);
   if (!u || !t) return false;
 
   if (u === t) return true;
 
-  // So sánh số học (hỗ trợ cả số thập phân và phân số tối giản a/b)
-  const uNum = parseMathNumeric(u);
-  const tNum = parseMathNumeric(t);
+  // So sánh số học (hỗ trợ số thập phân, phân số a/b, tiền tố "x =" và đơn vị đo lường "25 cm")
+  const uNumDirect = parseMathNumeric(u);
+  const uNum = Number.isFinite(uNumDirect) ? uNumDirect : extractNumericWithUnits(userRaw);
+  const tNumDirect = parseMathNumeric(t);
+  const tNum = Number.isFinite(tNumDirect) ? tNumDirect : extractNumericWithUnits(targetRaw);
+
   if (Number.isFinite(uNum) && Number.isFinite(tNum)) {
-    const tol = Number.isFinite(Number(tolerance)) ? Math.max(1e-9, Number(tolerance)) : 1e-6;
-    if (Math.abs(uNum - tNum) <= tol) return true;
+    const hasExplicitTol = tolerance !== undefined && tolerance !== null && Number.isFinite(Number(tolerance));
+    if (hasExplicitTol) {
+      const tol = Math.max(1e-9, Number(tolerance));
+      if (Math.abs(uNum - tNum) <= tol) return true;
+    } else {
+      const targetStr = String(targetRaw || '').trim();
+      const isTargetFraction = /\d\s*\/\s*\d/.test(targetStr);
+      const tDec = countDecimalPlaces(targetStr);
+      const uDec = countDecimalPlaces(String(userRaw || ''));
+
+      if (!isTargetFraction && Number.isInteger(tNum) && tDec === 0) {
+        // Số nguyên chuẩn: chỉ khớp chính xác (VD "25 cm" == "25", nhưng "25.4" != "25")
+        if (Math.abs(uNum - tNum) <= 1e-6) return true;
+      } else {
+        // Hỗ trợ dung sai làm tròn thập phân hợp lý (VD "0,33" khớp "1/3", "3.14" khớp "3.1416")
+        const decPlaces = isTargetFraction ? Math.max(2, uDec || 2) : Math.max(1, tDec);
+        const tol = Math.max(1e-6, 0.5 * Math.pow(10, -decPlaces) + 1e-7);
+        if (Math.abs(uNum - tNum) <= tol) return true;
+      }
+    }
   }
 
   // Khớp chính xác khi bỏ dấu tiếng Việt

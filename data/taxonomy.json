@@ -29,55 +29,166 @@
      "id": "HSDH",
      "name": "Hàm số & ứng dụng đạo hàm",
      "icon": "📈",
-     "desc": "Khảo sát hàm số, mô hình hàm số, ý nghĩa cơ học của đạo hàm"
+     "desc": "Khảo sát hàm số, mô hình hàm số, ý nghĩa cơ học của đạo hàm",
+     "grade": 12,
+     "domain": "Đại số & Giải tích",
+     "prereqId": "DAOHAM11",
+     "prereqName": "Đạo hàm, tiếp tuyến & tính đơn điệu cơ bản (Lớp 11)",
+     "keywords": ["đồng biến", "nghịch biến", "cực trị", "cực đại", "cực tiểu", "tiệm cận", "đồ thị hàm số", "giá trị lớn nhất", "giá trị nhỏ nhất", "khảo sát hàm số", "ứng dụng đạo hàm"]
     },
     {
      "id": "NHTP",
      "name": "Nguyên hàm – Tích phân",
      "icon": "∫",
-     "desc": "Tích phân, diện tích, thể tích, bài toán chuyển động"
+     "desc": "Tích phân, diện tích, thể tích, bài toán chuyển động",
+     "grade": 12,
+     "domain": "Đại số & Giải tích",
+     "prereqId": "DAOHAM11",
+     "prereqName": "Bảng đạo hàm, nguyên hàm cơ bản & vi phân (Lớp 11–12)",
+     "keywords": ["nguyên hàm", "tích phân", "\\int", "diện tích hình phẳng", "khối tròn xoay", "thể tích vật thể", "vận tốc", "gia tốc", "quãng đường"]
     },
     {
      "id": "DEM",
      "name": "Tổ hợp – Quy tắc đếm",
      "icon": "🔢",
-     "desc": "Quy tắc đếm, hoán vị, xếp chỗ, chia kẹo Euler"
+     "desc": "Quy tắc đếm, hoán vị, xếp chỗ, chia kẹo Euler",
+     "grade": 10,
+     "domain": "Thống kê & Xác suất",
+     "prereqId": "ALG10",
+     "prereqName": "Tập hợp & quy tắc đếm cơ bản (Lớp 10)",
+     "keywords": ["quy tắc đếm", "quy tắc cộng", "quy tắc nhân", "hoán vị", "chỉnh hợp", "tổ hợp", "xếp chỗ", "chia kẹo", "nhị thức newton"]
     },
     {
      "id": "XSCD",
      "name": "Xác suất cổ điển",
      "icon": "🎲",
-     "desc": "Xác suất trong bài toán đếm, quy tắc cộng – nhân"
+     "desc": "Xác suất trong bài toán đếm, quy tắc cộng – nhân",
+     "grade": 11,
+     "domain": "Thống kê & Xác suất",
+     "prereqId": "DEM",
+     "prereqName": "Quy tắc đếm, hoán vị, chỉnh hợp & tổ hợp (Lớp 10)",
+     "keywords": ["xác suất", "biến cố", "không gian mẫu", "xúc xắc", "rút ngẫu nhiên", "biến cố độc lập", "biến cố hợp", "biến cố giao"]
     },
     {
      "id": "XSDK",
      "name": "Xác suất có điều kiện & Bayes",
      "icon": "🔀",
-     "desc": "Xác suất có điều kiện, công thức Bayes, Bernoulli"
+     "desc": "Xác suất có điều kiện, công thức Bayes, Bernoulli",
+     "grade": 12,
+     "domain": "Thống kê & Xác suất",
+     "prereqId": "XSCD",
+     "prereqName": "Xác suất cổ điển, quy tắc cộng – nhân xác suất (Lớp 10–11)",
+     "keywords": ["xác suất có điều kiện", "bayes", "xác suất toàn phần", "sơ đồ cây", "bernoulli"]
     },
     {
      "id": "UDTH",
      "name": "Toán ứng dụng: QHTT, hệ BPT & đồ thị",
      "icon": "🧩",
-     "desc": "Quy hoạch tuyến tính, hệ bất phương trình, lý thuyết đồ thị"
+     "desc": "Quy hoạch tuyến tính, hệ bất phương trình, lý thuyết đồ thị",
+     "grade": 10,
+     "domain": "Đại số & Toán thực tế",
+     "prereqId": "ALG10",
+     "prereqName": "Biểu diễn miền nghiệm bất phương trình bậc nhất hai ẩn (Lớp 10)",
+     "keywords": ["quy hoạch tuyến tính", "miền nghiệm", "hệ bất phương trình", "bất phương trình bậc nhất hai ẩn", "đồ thị euler", "đường đi ngắn nhất"]
     },
     {
      "id": "DSTC",
      "name": "Dãy số – Cấp số – Tài chính",
      "icon": "💹",
-     "desc": "Dãy số, cấp số cộng/nhân, giới hạn, toán tài chính"
+     "desc": "Dãy số, cấp số cộng/nhân, giới hạn, toán tài chính",
+     "grade": 11,
+     "domain": "Đại số & Giải tích",
+     "prereqId": "ALG10",
+     "prereqName": "Biến đổi đại số & hàm số sơ cấp (Lớp 10)",
+     "keywords": ["dãy số", "cấp số cộng", "cấp số nhân", "công sai", "công bội", "giới hạn dãy số", "giới hạn hàm số", "hàm số liên tục", "lãi suất", "vay vốn", "tài chính"]
     },
     {
      "id": "HHTD",
      "name": "Hình học tọa độ (Oxy, Oxyz)",
      "icon": "🧭",
-     "desc": "Conic, vectơ, mặt cầu, mặt phẳng, đường thẳng trong Oxyz"
+     "desc": "Conic, vectơ, mặt cầu, mặt phẳng, đường thẳng trong Oxyz",
+     "grade": 12,
+     "domain": "Hình học & Đo lường",
+     "prereqId": "VECTO10",
+     "prereqName": "Hệ thức lượng, vectơ & tọa độ Oxy (Lớp 10)",
+     "keywords": ["oxyz", "mặt cầu", "mặt phẳng", "vectơ pháp tuyến", "vectơ chỉ phương", "đường thẳng trong không gian", "tọa độ điểm", "tích có hướng"]
     },
     {
      "id": "HHKG",
      "name": "Hình học không gian",
      "icon": "🧊",
-     "desc": "Góc, khoảng cách, thể tích khối đa diện – nón – trụ – cầu"
+     "desc": "Góc, khoảng cách, thể tích khối đa diện – nón – trụ – cầu",
+     "grade": 11,
+     "domain": "Hình học & Đo lường",
+     "prereqId": "VECTO10",
+     "prereqName": "Hệ thức lượng trong tam giác & quan hệ vuông góc cơ bản (Lớp 10–11)",
+     "keywords": ["góc nhị diện", "khoảng cách", "hai đường thẳng chéo nhau", "hình chóp", "lăng trụ", "khối đa diện", "khối nón", "khối trụ", "khối cầu", "vuông góc"]
+    },
+    {
+     "id": "ALG10",
+     "name": "Mệnh đề – Tập hợp – Hàm số bậc hai & BPT (Toán 10)",
+     "icon": "🧮",
+     "desc": "Mệnh đề, tập hợp, hàm số bậc hai, dấu tam thức bậc hai",
+     "grade": 10,
+     "domain": "Đại số & Toán thực tế",
+     "prereqId": "THCS_ALG",
+     "prereqName": "Hằng đẳng thức, căn thức & phương trình bậc hai (THCS)",
+     "keywords": ["mệnh đề", "tập hợp", "tam thức bậc hai", "parabol", "bất phương trình bậc hai", "hàm số bậc hai", "định lý vi-ét"]
+    },
+    {
+     "id": "VECTO10",
+     "name": "Hệ thức lượng – Vectơ & Tọa độ Oxy (Toán 10)",
+     "icon": "📐",
+     "desc": "Định lí sin/cosin, vectơ, tích vô hướng, đường thẳng, đường tròn & conic Oxy",
+     "grade": 10,
+     "domain": "Hình học & Đo lường",
+     "prereqId": "THCS_GEO",
+     "prereqName": "Hệ thức lượng tam giác vuông & Đường tròn (THCS)",
+     "keywords": ["tích vô hướng", "định lí cosin", "định lí sin", "oxy", "elip", "hypebol", "đường tròn trong mặt phẳng", "phương trình đường thẳng"]
+    },
+    {
+     "id": "LUONGGIAC11",
+     "name": "Hàm số lượng giác & Phương trình lượng giác (Toán 11)",
+     "icon": "🌀",
+     "desc": "Góc lượng giác, công thức lượng giác, hàm số & phương trình lượng giác",
+     "grade": 11,
+     "domain": "Đại số & Giải tích",
+     "prereqId": "VECTO10",
+     "prereqName": "Giá trị lượng giác góc từ 0° đến 180° (Lớp 10)",
+     "keywords": ["lượng giác", "chu kì tuần hoàn", "công thức cộng", "công thức nhân đôi", "sin", "cos", "tan", "cot", "phương trình lượng giác"]
+    },
+    {
+     "id": "MULOG11",
+     "name": "Hàm số mũ – Hàm số lôgarit & Phương trình (Toán 11)",
+     "icon": "📊",
+     "desc": "Lũy thừa, lôgarit, hàm số mũ – lôgarit, phương trình & bất phương trình",
+     "grade": 11,
+     "domain": "Đại số & Giải tích",
+     "prereqId": "ALG10",
+     "prereqName": "Phép tính lũy thừa & bất phương trình cơ bản (Lớp 10)",
+     "keywords": ["lôgarit", "logarit", "\\log", "\\ln", "hàm số mũ", "phương trình mũ", "bất phương trình logarit", "lũy thừa"]
+    },
+    {
+     "id": "DAOHAM11",
+     "name": "Đạo hàm & Tiếp tuyến cơ bản (Toán 11)",
+     "icon": "✏️",
+     "desc": "Định nghĩa đạo hàm, quy tắc tính đạo hàm, phương trình tiếp tuyến",
+     "grade": 11,
+     "domain": "Đại số & Giải tích",
+     "prereqId": "DSTC",
+     "prereqName": "Giới hạn hàm số & Hàm số liên tục (Lớp 11)",
+     "keywords": ["quy tắc tính đạo hàm", "đạo hàm cấp hai", "phương trình tiếp tuyến", "vi phân", "tiếp tuyến"]
+    },
+    {
+     "id": "TK1012",
+     "name": "Thống kê mẫu số liệu ghép nhóm (Toán 10–11–12)",
+     "icon": "📉",
+     "desc": "Số trung bình, trung vị, tứ phân vị, khoảng biến thiên, phương sai & độ lệch chuẩn",
+     "grade": 12,
+     "domain": "Thống kê & Xác suất",
+     "prereqId": "TK_BASE",
+     "prereqName": "Số trung bình, trung vị & tứ phân vị (Lớp 10–11)",
+     "keywords": ["mẫu số liệu ghép nhóm", "khoảng biến thiên", "khoảng tứ phân vị", "phương sai", "độ lệch chuẩn", "tứ phân vị", "trung vị"]
     }
    ]
   },
@@ -88,28 +199,103 @@
    "code": "VATLY",
    "topics": [
     {
+     "id": "COHOC10",
+     "name": "Động học, Động lực học & Năng lượng",
+     "icon": "🚀",
+     "desc": "Chuyển động thẳng biến đổi đều, ba định luật Newton, công – cơ năng, động lượng",
+     "grade": 10,
+     "domain": "Cơ học & Năng lượng (Lớp 10)",
+     "prereqId": "VL_THCS_CO",
+     "prereqName": "Chuyển động cơ học, vận tốc & biểu diễn lực (THCS)",
+     "keywords": ["gia tốc", "định luật newton", "lực ma sát", "động năng", "thế năng", "cơ năng", "động lượng", "va chạm", "chuyển động tròn", "momen lực"]
+    },
+    {
+     "id": "DAODONG",
+     "name": "Dao động cơ học",
+     "icon": "〰️",
+     "desc": "Dao động điều hòa, con lắc lò xo, con lắc đơn, tắt dần & cộng hưởng",
+     "grade": 11,
+     "domain": "Dao động & Sóng (Lớp 11)",
+     "prereqId": "COHOC10",
+     "prereqName": "Định luật II Newton, lực đàn hồi & hàm lượng giác (Lớp 10–11)",
+     "keywords": ["dao động", "điều hòa", "con lắc", "biên độ", "tần số góc", "chu kì dao động", "pha ban đầu", "cộng hưởng", "tắt dần", "li độ"]
+    },
+    {
+     "id": "SONG",
+     "name": "Sóng cơ & Sóng điện từ",
+     "icon": "📡",
+     "desc": "Sóng cơ, giao thoa sóng cơ & ánh sáng (khe Young), sóng dừng, sóng điện từ",
+     "grade": 11,
+     "domain": "Dao động & Sóng (Lớp 11)",
+     "prereqId": "DAODONG",
+     "prereqName": "Phương trình dao động điều hòa & độ lệch pha (Lớp 11)",
+     "keywords": ["bước sóng", "sóng cơ", "sóng dọc", "sóng ngang", "giao thoa", "khe young", "sóng dừng", "bụng sóng", "nút sóng", "sóng điện từ", "cường độ âm"]
+    },
+    {
+     "id": "DIEN",
+     "name": "Điện trường – Tụ điện & Dòng điện",
+     "icon": "🔋",
+     "desc": "Định luật Coulomb, cường độ điện trường, tụ điện, định luật Ohm & công suất điện",
+     "grade": 11,
+     "domain": "Điện trường & Dòng điện (Lớp 11)",
+     "prereqId": "COHOC10",
+     "prereqName": "Tổng hợp vectơ lực & công của lực thế (Lớp 10)",
+     "keywords": ["điện tích", "coulomb", "điện trường", "điện thế", "hiệu điện thế", "tụ điện", "điện dung", "cường độ dòng điện", "điện trở", "định luật ohm", "suất điện động", "nguồn điện"]
+    },
+    {
      "id": "NHIET",
      "name": "Vật lí nhiệt",
      "icon": "🌡️",
-     "desc": "Nhiệt độ, nội năng, nhiệt dung riêng, chuyển thể"
+     "desc": "Nhiệt độ, nội năng, nhiệt dung riêng, chuyển thể",
+     "grade": 12,
+     "domain": "Nhiệt học & Khí lí tưởng (Lớp 12)",
+     "prereqId": "COHOC10",
+     "prereqName": "Bảo toàn năng lượng & động năng phân tử (Lớp 10)",
+     "keywords": ["nhiệt lượng", "nội năng", "nhiệt dung riêng", "nóng chảy", "hóa hơi", "chuyển thể", "celsius", "kelvin", "nhiệt độ"]
     },
     {
      "id": "KHI",
      "name": "Khí lí tưởng",
      "icon": "🎈",
-     "desc": "Các định luật chất khí, phương trình trạng thái"
+     "desc": "Các định luật chất khí, phương trình trạng thái",
+     "grade": 12,
+     "domain": "Nhiệt học & Khí lí tưởng (Lớp 12)",
+     "prereqId": "NHIET",
+     "prereqName": "Thang nhiệt độ tuyệt đối Kelvin & mô hình động học phân tử (Lớp 12)",
+     "keywords": ["khí lí tưởng", "đẳng nhiệt", "đẳng áp", "đẳng tích", "áp suất", "mol khí", "xilanh", "pittông", "phương trình trạng thái", "boyle", "charles"]
     },
     {
      "id": "TUTRUONG",
      "name": "Từ trường & cảm ứng điện từ",
      "icon": "🧲",
-     "desc": "Từ trường, lực từ, cảm ứng điện từ, dòng điện xoay chiều"
+     "desc": "Từ trường, lực từ, cảm ứng điện từ, dòng điện xoay chiều",
+     "grade": 12,
+     "domain": "Từ trường & Hạt nhân (Lớp 12)",
+     "prereqId": "DIEN",
+     "prereqName": "Dòng điện không đổi, suất điện động & vectơ lực (Lớp 11)",
+     "keywords": ["từ trường", "cảm ứng từ", "từ thông", "lực từ", "cảm ứng điện từ", "xoay chiều", "cuộn dây", "nam châm", "tesla", "máy biến áp"]
     },
     {
      "id": "HATNHAN",
      "name": "Vật lí hạt nhân",
      "icon": "☢️",
-     "desc": "Cấu trúc hạt nhân, phóng xạ, phân hạch – nhiệt hạch"
+     "desc": "Cấu trúc hạt nhân, phóng xạ, phân hạch – nhiệt hạch",
+     "grade": 12,
+     "domain": "Từ trường & Hạt nhân (Lớp 12)",
+     "prereqId": "COHOC10",
+     "prereqName": "Định luật bảo toàn năng lượng, động lượng & cấu tạo nguyên tử (Lớp 10)",
+     "keywords": ["hạt nhân", "phóng xạ", "phân hạch", "nhiệt hạch", "chu kì bán rã", "proton", "neutron", "amu", "đồng vị", "năng lượng liên kết"]
+    },
+    {
+     "id": "THINGHIEM",
+     "name": "Thí nghiệm, Sai số & Đồ thị Vật lí",
+     "icon": "🔬",
+     "desc": "Sai số phép đo, xử lí số liệu thực hành, đọc đồ thị thực nghiệm",
+     "grade": 12,
+     "domain": "Thí nghiệm & Thực hành (10–11–12)",
+     "prereqId": "COHOC10",
+     "prereqName": "Quy tắc chữ số có nghĩa & sai số phép đo (Lớp 10)",
+     "keywords": ["sai số", "thí nghiệm", "dụng cụ đo", "ampe kế", "vôn kế", "đồng hồ hiện số", "cổng quang điện", "phép đo"]
     }
    ]
   },
@@ -123,43 +309,78 @@
      "id": "AI",
      "name": "Trí tuệ nhân tạo & Máy tính",
      "icon": "🤖",
-     "desc": "Khái niệm AI, ứng dụng, học máy, trợ lí ảo"
+     "desc": "Khái niệm AI, ứng dụng, học máy, trợ lí ảo",
+     "grade": 12,
+     "domain": "AI & Xã hội tri thức",
+     "prereqId": "TH_BASE",
+     "prereqName": "Thông tin, dữ liệu & thiết bị số cơ bản (Lớp 10)",
+     "keywords": ["trí tuệ nhân tạo", "ai", "học máy", "chatbot", "nhận dạng", "trợ lí ảo"]
     },
     {
      "id": "MANG",
      "name": "Mạng máy tính & Internet",
      "icon": "🌐",
-     "desc": "Thiết bị mạng, giao thức, địa chỉ IP, an toàn mạng"
+     "desc": "Thiết bị mạng, giao thức, địa chỉ IP, an toàn mạng",
+     "grade": 12,
+     "domain": "Mạng & An toàn số",
+     "prereqId": "TH_BASE",
+     "prereqName": "Khái niệm mạng cục bộ & Internet (Lớp 10)",
+     "keywords": ["mạng", "ip", "tcp", "router", "switch", "modem", "access point", "wifi", "giao thức", "tường lửa"]
     },
     {
      "id": "DAODUC",
      "name": "Đạo đức, pháp luật & văn hóa số",
      "icon": "⚖️",
-     "desc": "Ứng xử trên mạng, bản quyền, thông tin giả, an toàn"
+     "desc": "Ứng xử trên mạng, bản quyền, thông tin giả, an toàn",
+     "grade": 12,
+     "domain": "Mạng & An toàn số",
+     "prereqId": "TH_BASE",
+     "prereqName": "An toàn thông tin cá nhân trên môi trường số (Lớp 10)",
+     "keywords": ["bản quyền", "sở hữu trí tuệ", "văn hóa mạng", "ứng xử", "tin giả", "lừa đảo"]
     },
     {
      "id": "WEB",
      "name": "Thiết kế web: HTML & CSS",
      "icon": "🕸️",
-     "desc": "Thẻ HTML, biểu mẫu, bảng, định dạng CSS"
+     "desc": "Thẻ HTML, biểu mẫu, bảng, định dạng CSS",
+     "grade": 12,
+     "domain": "Phát triển phần mềm & Web",
+     "prereqId": "TH_BASE",
+     "prereqName": "Tư duy cấu trúc tài liệu & siêu văn bản",
+     "keywords": ["html", "css", "thẻ", "trang web", "biểu mẫu", "font-", "hyperlink", "selector"]
     },
     {
      "id": "CSDL",
      "name": "Cơ sở dữ liệu & SQL",
      "icon": "🗄️",
-     "desc": "Hệ quản trị CSDL, bảng, truy vấn SQL, thống kê dữ liệu"
+     "desc": "Hệ quản trị CSDL, bảng, truy vấn SQL, thống kê dữ liệu",
+     "grade": 11,
+     "domain": "Dữ liệu & Lập trình",
+     "prereqId": "TH_BASE",
+     "prereqName": "Tổ chức bảng dữ liệu & khóa tìm kiếm (Lớp 10–11)",
+     "keywords": ["sql", "select", "khóa chính", "khóa ngoài", "cơ sở dữ liệu", "csdl", "bảng dữ liệu"]
     },
     {
      "id": "LAPTRINH",
      "name": "Lập trình & Thuật toán",
      "icon": "🐍",
-     "desc": "Mã giả, Python/C++, thuật toán tìm kiếm – sắp xếp"
+     "desc": "Mã giả, Python/C++, thuật toán tìm kiếm – sắp xếp",
+     "grade": 10,
+     "domain": "Dữ liệu & Lập trình",
+     "prereqId": "TH_BASE",
+     "prereqName": "Cấu trúc rẽ nhánh, lặp & hàm cơ bản (Lớp 10)",
+     "keywords": ["python", "def ", "while ", "for ", "thuật toán", "mã giả", "độ phức tạp", "danh sách", "sắp xếp", "tìm kiếm"]
     },
     {
      "id": "HUONGNGHIEP",
      "name": "Hướng nghiệp & Ngành CNTT",
      "icon": "🧑‍💻",
-     "desc": "Nghề nghiệp, quy trình phần mềm, ngành đào tạo"
+     "desc": "Nghề nghiệp, quy trình phần mềm, ngành đào tạo",
+     "grade": 12,
+     "domain": "AI & Xã hội tri thức",
+     "prereqId": "TH_BASE",
+     "prereqName": "Ứng dụng CNTT trong thực tiễn",
+     "keywords": ["nghề", "kiểm thử", "quản trị mạng", "lập trình viên", "hướng nghiệp"]
     }
    ]
   },
@@ -173,19 +394,34 @@
      "id": "NGUPHAP",
      "name": "Ngữ pháp",
      "icon": "🧱",
-     "desc": "Thì, so sánh kép, cấu trúc câu"
+     "desc": "Thì, so sánh kép, cấu trúc câu",
+     "grade": 12,
+     "domain": "Ngôn ngữ & Đọc hiểu",
+     "prereqId": "TA_BASE",
+     "prereqName": "Các thì cơ bản & cấu trúc câu đơn/ghép (Lớp 10–11)",
+     "keywords": ["the more", "the higher", "since ", "recently", "yesterday", "while ", "relative", "passive"]
     },
     {
      "id": "TUVUNG",
      "name": "Từ vựng",
      "icon": "📖",
-     "desc": "Chọn từ phù hợp ngữ cảnh"
+     "desc": "Chọn từ phù hợp ngữ cảnh",
+     "grade": 12,
+     "domain": "Ngôn ngữ & Đọc hiểu",
+     "prereqId": "TA_BASE",
+     "prereqName": "Từ loại, kết hợp từ & cụm động từ cơ bản",
+     "keywords": ["collocation", "phrasal verb", "synonym", "antonym", "vocabulary"]
     },
     {
      "id": "DOCDIEN",
      "name": "Đọc điền từ",
      "icon": "📰",
-     "desc": "Điền từ vào đoạn văn"
+     "desc": "Điền từ vào đoạn văn",
+     "grade": 12,
+     "domain": "Ngôn ngữ & Đọc hiểu",
+     "prereqId": "NGUPHAP",
+     "prereqName": "Từ nối, mệnh đề quan hệ & từ vựng ngữ cảnh",
+     "keywords": ["read the following", "advertisement", "leaflet", "announcement", "notice", "passage"]
     }
    ]
   },
@@ -199,37 +435,67 @@
      "id": "ESTE",
      "name": "Ester – Lipid & Xà phòng",
      "icon": "🫧",
-     "desc": "Cấu tạo, danh pháp, phản ứng xà phòng hóa, chất béo"
+     "desc": "Cấu tạo, danh pháp, phản ứng xà phòng hóa, chất béo",
+     "grade": 12,
+     "domain": "Hóa học hữu cơ",
+     "prereqId": "HH_11_HC",
+     "prereqName": "Alcohol, Carboxylic acid & phản ứng ester hóa (Lớp 11)",
+     "keywords": ["ester", "este", "lipid", "chất béo", "xà phòng", "triolein", "tristearin", "thủy phân"]
     },
     {
      "id": "CACBO",
      "name": "Carbohydrate",
      "icon": "🍬",
-     "desc": "Glucose, fructose, saccharose, tinh bột, cellulose"
+     "desc": "Glucose, fructose, saccharose, tinh bột, cellulose",
+     "grade": 12,
+     "domain": "Hóa học hữu cơ",
+     "prereqId": "HH_11_HC",
+     "prereqName": "Nhóm chức aldehyde, alcohol đa chức & phản ứng tráng bạc (Lớp 11)",
+     "keywords": ["glucose", "fructose", "saccharose", "tinh bột", "cellulose", "carbohydrate", "tráng bạc"]
     },
     {
      "id": "AMINE",
      "name": "Amine – Amino acid – Peptide & Protein",
      "icon": "⚗️",
-     "desc": "Tính base của amine, tính lưỡng tính amino acid, phản ứng màu biuret"
+     "desc": "Tính base của amine, tính lưỡng tính amino acid, phản ứng màu biuret",
+     "grade": 12,
+     "domain": "Hóa học hữu cơ",
+     "prereqId": "HH_11_N",
+     "prereqName": "Tính base của ammonia & hợp chất hữu cơ chứa nitơ (Lớp 11)",
+     "keywords": ["amine", "amin", "amino acid", "glycine", "alanine", "peptide", "protein", "biuret", "aniline"]
     },
     {
      "id": "POLIME",
      "name": "Polymer & Vật liệu polymer",
      "icon": "🧵",
-     "desc": "Phản ứng trùng hợp, trùng ngưng, chất dẻo, tơ, cao su"
+     "desc": "Phản ứng trùng hợp, trùng ngưng, chất dẻo, tơ, cao su",
+     "grade": 12,
+     "domain": "Hóa học hữu cơ",
+     "prereqId": "HH_11_HC",
+     "prereqName": "Alkene, alkyne & phản ứng cộng mở vòng (Lớp 11)",
+     "keywords": ["polymer", "polime", "trùng hợp", "trùng ngưng", "cao su", "tơ nilon", "chất dẻo"]
     },
     {
      "id": "DIENHOA",
      "name": "Pin điện & Điện phân",
      "icon": "🔋",
-     "desc": "Thế điện cực chuẩn, suất điện động pin, định luật Faraday"
+     "desc": "Thế điện cực chuẩn, suất điện động pin, định luật Faraday",
+     "grade": 12,
+     "domain": "Hóa học vô cơ & Điện hóa",
+     "prereqId": "HH_10_OXH",
+     "prereqName": "Phản ứng oxi hóa – khử & dãy hoạt động hóa học (Lớp 10)",
+     "keywords": ["pin điện", "điện phân", "thế điện cực", "suất điện động", "faraday", "anode", "cathode"]
     },
     {
      "id": "KIMLOAI",
      "name": "Đại cương kim loại & Nguyên tố chuyển tiếp",
      "icon": "⚙️",
-     "desc": "Tính chất kim loại, ăn mòn điện hóa, điều chế, phức chất"
+     "desc": "Tính chất kim loại, ăn mòn điện hóa, điều chế, phức chất",
+     "grade": 12,
+     "domain": "Hóa học vô cơ & Điện hóa",
+     "prereqId": "DIENHOA",
+     "prereqName": "Liên kết kim loại, thế điện cực chuẩn & bảo toàn electron (Lớp 10–12)",
+     "keywords": ["kim loại", "ăn mòn", "phức chất", "chuyển tiếp", "sắt", "đồng", "nhôm"]
     }
    ]
   },
@@ -243,31 +509,56 @@
      "id": "DTPT",
      "name": "Di truyền phân tử",
      "icon": "🔬",
-     "desc": "ADN, nhân đôi, phiên mã, dịch mã, điều hòa biểu hiện gen & đột biến gen"
+     "desc": "ADN, nhân đôi, phiên mã, dịch mã, điều hòa biểu hiện gen & đột biến gen",
+     "grade": 12,
+     "domain": "Di truyền học",
+     "prereqId": "SH_10_TB",
+     "prereqName": "Cấu trúc axit nucleic & nguyên tắc bổ sung (Lớp 10)",
+     "keywords": ["adn", "dna", "arn", "rna", "phiên mã", "dịch mã", "codon", "đột biến gen", "operon", "ribosome"]
     },
     {
      "id": "DTNST",
      "name": "Di truyền NST & Quy luật di truyền",
      "icon": "🌱",
-     "desc": "Đột biến NST, quy luật Mendel, tương tác gen, liên kết & hoán vị gen"
+     "desc": "Đột biến NST, quy luật Mendel, tương tác gen, liên kết & hoán vị gen",
+     "grade": 12,
+     "domain": "Di truyền học",
+     "prereqId": "SH_10_PB",
+     "prereqName": "Nguyên phân, giảm phân & thụ tinh (Lớp 10)",
+     "keywords": ["nhiễm sắc thể", "nst", "mendel", "tương tác gen", "liên kết gen", "hoán vị gen", "đa bội", "lệch bội"]
     },
     {
      "id": "DTQT",
      "name": "Di truyền học quần thể & Người",
      "icon": "👨‍👩‍👧‍👦",
-     "desc": "Định luật Hardy–Weinberg, phả hệ, bệnh di truyền ở người"
+     "desc": "Định luật Hardy–Weinberg, phả hệ, bệnh di truyền ở người",
+     "grade": 12,
+     "domain": "Di truyền học",
+     "prereqId": "DTNST",
+     "prereqName": "Quy luật phân li, liên kết gen & xác suất lai (Lớp 12)",
+     "keywords": ["quần thể", "hardy", "weinberg", "phả hệ", "bệnh di truyền", "tần số alen"]
     },
     {
      "id": "TIENHOA",
      "name": "Tiến hóa & Phát sinh loài",
      "icon": "🦕",
-     "desc": "Bằng chứng tiến hóa, học thuyết Darwin, thuyết tiến hóa tổng hợp hiện đại"
+     "desc": "Bằng chứng tiến hóa, học thuyết Darwin, thuyết tiến hóa tổng hợp hiện đại",
+     "grade": 12,
+     "domain": "Tiến hóa & Sinh thái",
+     "prereqId": "DTQT",
+     "prereqName": "Biến dị di truyền & cấu trúc di truyền quần thể (Lớp 12)",
+     "keywords": ["tiến hóa", "darwin", "chọn lọc tự nhiên", "hình thành loài", "cách li", "hóa thạch"]
     },
     {
      "id": "SINHTHAI",
      "name": "Sinh thái học & Môi trường",
      "icon": "🌍",
-     "desc": "Quần thể, quần xã, hệ sinh thái, chuỗi thức ăn & sinh quyển"
+     "desc": "Quần thể, quần xã, hệ sinh thái, chuỗi thức ăn & sinh quyển",
+     "grade": 12,
+     "domain": "Tiến hóa & Sinh thái",
+     "prereqId": "SH_11_ST",
+     "prereqName": "Trao đổi chất, chuyển hóa năng lượng & cảm ứng sinh vật (Lớp 11)",
+     "keywords": ["sinh thái", "quần xã", "hệ sinh thái", "chuỗi thức ăn", "lưới thức ăn", "bậc dinh dưỡng", "sinh quyển"]
     }
    ]
   }

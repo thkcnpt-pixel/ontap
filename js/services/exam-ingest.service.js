@@ -28,7 +28,7 @@ import {
   serverTimestamp,
 } from '../core/firebase.js';
 import { getState } from '../core/state.js';
-import { getTaxonomySync, loadTopics } from './data.service.js';
+import { getTaxonomySync, loadTopics, inferTopicFromQuestion, getSubjectTopicsMeta } from './data.service.js';
 import { invokeGeminiSingleKeyWithRetry } from '../core/ai-config.js';
 
 const LOCAL_TEACHER_EXAMS_KEY = 'thkc_teacher_custom_exams_v1';
@@ -51,19 +51,29 @@ const AUTO_TAG_RULES = Object.freeze({
     { topicId: 'XSDK', skill: 'xs_bayes', rx: /xác suất có điều kiện|bayes|công thức xác suất toàn phần|bernoulli/i },
     { topicId: 'XSCD', skill: 'xs_trochoi_congnhan', rx: /xác suất|biến cố|xúc xắc|rút ngẫu nhiên/i },
     { topicId: 'DEM', skill: 'xs_dem_tuduy', rx: /quy tắc đếm|hoán vị|chỉnh hợp|tổ hợp|xếp chỗ|chia kẹo/i },
+    { topicId: 'TK1012', skill: null, rx: /mẫu số liệu ghép nhóm|khoảng biến thiên|khoảng tứ phân vị|phương sai|độ lệch chuẩn|tứ phân vị/i },
     { topicId: 'HHTD', skill: 'oxyz_pt', rx: /oxyz|mặt cầu\s*\([sS]\)|phương trình mặt phẳng|vectơ pháp tuyến|vectơ chỉ phương|tọa độ điểm/i },
-    { topicId: 'HHTD', skill: 'hkg_conic', rx: /elip|hypebol|parabol|\boxy\b/i },
+    { topicId: 'VECTO10', skill: 'hkg_conic', rx: /elip|hypebol|parabol|\boxy\b|tích vô hướng|định lí cosin|định lí sin/i },
     { topicId: 'HHKG', skill: 'hkg_goc_kc', rx: /góc nhị diện|khoảng cách từ.*đến mặt phẳng|hai đường thẳng chéo nhau/i },
     { topicId: 'HHKG', skill: 'hkg_thetich', rx: /hình chóp|lăng trụ|khối đa diện|khối nón|khối trụ|khối cầu/i },
     { topicId: 'UDTH', skill: 'tc_quyhoach_he', rx: /quy hoạch tuyến tính|miền nghiệm|hệ bất phương trình|đồ thị euler/i },
-    { topicId: 'DSTC', skill: 'tc_dothi_dayso', rx: /cấp số cộng|cấp số nhân|dãy số|lãi suất|vay vốn|tài chính/i },
+    { topicId: 'MULOG11', skill: 'hs_luonggiac_mu', rx: /lôgarit|logarit|\\log|\\ln|hàm số mũ|phương trình mũ|bất phương trình logarit/i },
+    { topicId: 'LUONGGIAC11', skill: 'hs_luonggiac_mu', rx: /lượng giác|chu kì tuần hoàn|công thức cộng|phương trình lượng giác/i },
+    { topicId: 'DAOHAM11', skill: 'hs_bac123', rx: /quy tắc tính đạo hàm|đạo hàm cấp hai|phương trình tiếp tuyến/i },
+    { topicId: 'DSTC', skill: 'tc_dothi_dayso', rx: /cấp số cộng|cấp số nhân|dãy số|lãi suất|vay vốn|tài chính|giới hạn dãy số/i },
+    { topicId: 'ALG10', skill: 'hs_bac123', rx: /mệnh đề|tập hợp|tam thức bậc hai|bất phương trình bậc hai/i },
     { topicId: 'HSDH', skill: 'hs_bac123', rx: /đạo hàm|đồng biến|nghịch biến|cực trị|tiệm cận|đồ thị hàm số/i },
   ],
   vatly: [
     { topicId: 'HATNHAN', skill: null, rx: /hạt nhân|phóng xạ|phân hạch|nhiệt hạch|chu kì bán rã|proton|neutron|amu/i },
-    { topicId: 'TUTRUONG', skill: null, rx: /từ trường|cảm ứng từ|từ thông|lực từ|xoay chiều|cuộn dây|nam châm|tesla/i },
-    { topicId: 'KHI', skill: null, rx: /khí lí tưởng|đẳng nhiệt|đẳng áp|đẳng tích|áp suất|mol khí|xilanh|pittông/i },
+    { topicId: 'TUTRUONG', skill: null, rx: /từ trường|cảm ứng từ|từ thông|lực từ|xoay chiều|cuộn dây|nam châm|tesla|máy biến áp/i },
+    { topicId: 'KHI', skill: null, rx: /khí lí tưởng|đẳng nhiệt|đẳng áp|đẳng tích|áp suất|mol khí|xilanh|pittông|boyle|charles/i },
     { topicId: 'NHIET', skill: null, rx: /nhiệt lượng|nội năng|nhiệt dung|nóng chảy|hóa hơi|celsius|kelvin/i },
+    { topicId: 'DAODONG', skill: null, rx: /dao động|điều hòa|con lắc|biên độ|tần số góc|chu kì dao động|pha ban đầu|cộng hưởng|li độ/i },
+    { topicId: 'SONG', skill: null, rx: /bước sóng|sóng cơ|sóng dọc|sóng ngang|giao thoa|khe young|sóng dừng|bụng sóng|nút sóng|sóng điện từ/i },
+    { topicId: 'DIEN', skill: null, rx: /điện tích|coulomb|điện trường|điện thế|hiệu điện thế|tụ điện|điện dung|cường độ dòng điện|điện trở|định luật ohm|suất điện động/i },
+    { topicId: 'THINGHIEM', skill: null, rx: /sai số|thí nghiệm|dụng cụ đo|ampe kế|vôn kế|đồng hồ hiện số|cổng quang điện/i },
+    { topicId: 'COHOC10', skill: null, rx: /gia tốc|định luật newton|lực ma sát|động năng|thế năng|cơ năng|động lượng|va chạm|momen lực/i },
   ],
   tinhoc: [
     { topicId: 'LAPTRINH', skill: null, rx: /python|def |while |for |thuật toán|mã giả|độ phức tạp|danh sách/i },
@@ -148,9 +158,14 @@ export function suggestQuestionTags(subjectId, qRaw) {
     }
   }
   if (!topicId) {
-    const tax = getTaxonomySync();
-    const firstTopic = tax?.subjects?.find((s) => s.id === subj)?.topics?.[0]?.id;
-    topicId = firstTopic || (subj === 'toan' ? 'HSDH' : subj === 'vatly' ? 'NHIET' : subj === 'tinhoc' ? 'AI' : 'NGUPHAP');
+    const inferred = inferTopicFromQuestion({ ...qRaw, subjectId: subj }, subj);
+    if (inferred?.topicId && inferred.topicId !== 'GENERAL') {
+      topicId = inferred.topicId;
+    } else {
+      const tax = getTaxonomySync();
+      const firstTopic = tax?.subjects?.find((s) => s.id === subj)?.topics?.[0]?.id;
+      topicId = firstTopic || (subj === 'toan' ? 'HSDH' : subj === 'vatly' ? 'NHIET' : subj === 'tinhoc' ? 'AI' : 'NGUPHAP');
+    }
   }
 
   let levelId = qRaw?.levelId;
@@ -178,12 +193,191 @@ export function buildTeacherShortCode(uid) {
 }
 
 /**
+ * Tách phần thân đề thi và phần BẢNG ĐÁP ÁN cuối trang Word (nếu có).
+ * @param {string} cleanedText
+ * @returns {{bodyText: string, answerTableText: string}}
+ */
+function splitBodyAndAnswerTable(cleanedText) {
+  const headerRx = /^\s*(?:[-–=*#\s]*)(?:bảng\s+đáp\s+án|đáp\s+án\s+(?:và\s+hướng\s+dẫn|tham\s+khảo|biểu\s+điểm|chấm|đề\b|chi\s+tiết)|hướng\s+dẫn\s+chấm)\b[^\n]*$/im;
+  const standaloneRx = /^\s*đáp\s*án\s*[:.]?\s*$/im;
+  const m = headerRx.exec(cleanedText) || standaloneRx.exec(cleanedText);
+  if (!m) return { bodyText: cleanedText, answerTableText: '' };
+
+  const bodyText = cleanedText.slice(0, m.index).trim();
+  const rest = cleanedText.slice(m.index).trim();
+  const detailCut = /\n\s*(?:lời\s+giải\s+chi\s+tiết|hướng\s+dẫn\s+giải\s+chi\s+tiết)\b[^\n]*$/im.exec(rest);
+  const answerTableText = detailCut ? rest.slice(0, detailCut.index).trim() : rest;
+  return { bodyText, answerTableText };
+}
+
+/**
+ * Phân tích bảng đáp án cuối trang Word thành tra cứu theo từng Phần & số thứ tự câu.
+ * Hỗ trợ: `1A 2B`, `1. A`, `Câu 1: Đ-S-Đ-S`, `1: 1/2`, `1: -3,5`, và bảng 2 hàng ngang (`1 2 3` / `A B C`).
+ * @param {string} answerSectionText
+ * @returns {{byPart: {1: Map<number, any>, 2: Map<number, any>, 3: Map<number, any>}, byNum: Map<number, any>}}
+ */
+export function parseAnswerTableSection(answerSectionText) {
+  const byPart = {
+    1: new Map(),
+    2: new Map(),
+    3: new Map(),
+  };
+  const byNum = new Map();
+  const raw = String(answerSectionText || '').replace(/\r\n/g, '\n').trim();
+  if (!raw) return { byPart, byNum };
+
+  const parseTfList = (valStr) => {
+    const tokens = valStr
+      .toLowerCase()
+      .replace(/[a-d]\s*[:.)-]\s*/g, ' ')
+      .split(/[\s,;|/\-]+/)
+      .filter(Boolean);
+    if (tokens.length < 2) return null;
+    const mapped = tokens.slice(0, 4).map((tok) => {
+      if (['đ', 'đúng', 'dung', 'd', 'true', 't', '1'].includes(tok)) return true;
+      if (['s', 'sai', 'false', 'f', '0'].includes(tok)) return false;
+      return null;
+    });
+    return mapped.some((x) => x !== null) ? mapped : null;
+  };
+
+  const setEntry = (partCtx, num, val) => {
+    if (!Number.isInteger(num) || num <= 0 || val === null || val === undefined) return;
+    if (partCtx === 1 || partCtx === 2 || partCtx === 3) {
+      byPart[partCtx].set(num, val);
+    }
+    if (!byNum.has(num)) byNum.set(num, val);
+  };
+
+  let partCtx = 0;
+  const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^(?:[-–=*#\s]*)(?:bảng\s+đáp\s+án|đáp\s+án|hướng\s+dẫn\s+chấm)\b/i.test(line) && !/\d/.test(line)) {
+      continue;
+    }
+    if (/^phần\s*(?:iii|3)\b/i.test(line)) { partCtx = 3; continue; }
+    if (/^phần\s*(?:ii|2)\b/i.test(line)) { partCtx = 2; continue; }
+    if (/^phần\s*(?:i|1)\b/i.test(line)) { partCtx = 1; continue; }
+
+    // 1) Dạng bảng Word 2 hàng ngang: hàng i là "1   2   3   4", hàng i+1 là "A   B   C   D" hoặc "1/2   -3,5"
+    const cleanNumRow = line.replace(/^câu\s*/i, '');
+    if (/^\d+(?:\s{2,}|\t+)(?:\d+(?:\s{2,}|\t+)*)+$/.test(cleanNumRow) && i + 1 < lines.length) {
+      const nums = cleanNumRow.split(/\s+/).map((x) => Number(x));
+      const nextLine = lines[i + 1].replace(/^đáp\s*án\s*[:.]?\s*/i, '').trim();
+      const vals = nextLine.split(/\s{2,}|\t+/).map((v) => v.trim()).filter(Boolean);
+      const valTokens = vals.length === nums.length ? vals : nextLine.split(/\s+/).filter(Boolean);
+      if (nums.length >= 2 && valTokens.length === nums.length) {
+        nums.forEach((n, idx) => {
+          const v = valTokens[idx];
+          if (/^[A-Da-d]$/.test(v)) {
+            setEntry(partCtx || 1, n, v.toUpperCase().charCodeAt(0) - 65);
+          } else {
+            const tf = parseTfList(v);
+            if (tf) setEntry(partCtx || 2, n, tf);
+            else setEntry(partCtx || 3, n, v);
+          }
+        });
+        i += 1;
+        continue;
+      }
+    }
+
+    // 2) Dạng Đúng/Sai từng câu trên dòng: "Câu 1: Đ-S-Đ-S" hoặc "1. a) Đ b) S c) Đ d) S"
+    const tfLineMatch = /^(?:câu\s*)?(\d+)\s*[.:)\-]?\s*((?:[a-d]\s*[:.)-]\s*)?(?:đúng|dung|đ|sai|s|true|false|t|f)(?:[\s,;|/\-]+(?:[a-d]\s*[:.)-]\s*)?(?:đúng|dung|đ|sai|s|true|false|t|f)){1,3})\s*$/i.exec(line);
+    if (tfLineMatch) {
+      const num = Number(tfLineMatch[1]);
+      const tf = parseTfList(tfLineMatch[2]);
+      if (tf) {
+        setEntry(partCtx || 2, num, tf);
+        continue;
+      }
+    }
+
+    // 3) Dạng nhiều cặp MCQ trên cùng 1 dòng: "1A 2B 3C" hoặc "1.A  2.B  3-C" hoặc "Câu 1: A  Câu 2: B"
+    const mcqPairs = [...line.matchAll(/(?:câu\s*)?(\d+)\s*[.:)\-]?\s*([A-D])(?=\s|$|[;,|])/gi)];
+    if (mcqPairs.length >= 2 || (mcqPairs.length === 1 && partCtx !== 3 && !/[0-9/.,-]/.test(line.slice((mcqPairs[0].index || 0) + mcqPairs[0][0].length)))) {
+      let matchedAllMcq = true;
+      if (mcqPairs.length === 1) {
+        const tail = line.slice((mcqPairs[0].index || 0) + mcqPairs[0][0].length).trim();
+        if (tail.length > 0) matchedAllMcq = false;
+      }
+      if (matchedAllMcq) {
+        mcqPairs.forEach((m) => {
+          setEntry(partCtx || 1, Number(m[1]), m[2].toUpperCase().charCodeAt(0) - 65);
+        });
+        continue;
+      }
+    }
+
+    // 4) Dạng Trả lời ngắn (giữ nguyên phân số 1/2, số âm -3,5): "Câu 1: 1/2" hoặc "1. -3,5"
+    const shortPairs = [...line.matchAll(/(?:câu\s*)?(\d+)\s*[:.)\-]\s*([+-]?\d+(?:[.,]\d+)?(?:\s*\/\s*[+-]?\d+(?:[.,]\d+)?)?|[^;\t|]+?)(?=\s{2,}(?:câu\s*)?\d+\s*[:.)\-]|$|[;|\t])/gi)];
+    if (shortPairs.length > 0) {
+      shortPairs.forEach((m) => {
+        const num = Number(m[1]);
+        const valStr = m[2].trim();
+        if (!valStr) return;
+        if (/^[A-Da-d]$/.test(valStr) && partCtx !== 3) {
+          setEntry(partCtx || 1, num, valStr.toUpperCase().charCodeAt(0) - 65);
+        } else {
+          const tf = parseTfList(valStr);
+          if (tf) setEntry(partCtx || 2, num, tf);
+          else setEntry(partCtx || 3, num, valStr);
+        }
+      });
+    }
+  }
+
+  return { byPart, byNum };
+}
+
+/**
+ * Chuẩn hóa chuỗi đáp án Phần III: giữ nguyên phân số `1/2`, không tách theo dấu `/`,
+ * đồng thời bổ sung dạng thập phân tương đương nếu hữu hạn (`0.5` / `0,5`).
+ * @param {string} rawAnsStr
+ * @returns {string[]}
+ */
+function buildShortAnswerVariants(rawAnsStr) {
+  const clean = String(rawAnsStr || '').trim();
+  if (!clean) return [];
+  const ansVariants = new Set(
+    clean
+      .split(/[;|]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  [...ansVariants].forEach((val) => {
+    if (val.includes(',')) ansVariants.add(val.replace(/(\d),(\d)/g, '$1.$2'));
+    if (val.includes('.')) ansVariants.add(val.replace(/(\d)\.(\d)/g, '$1,$2'));
+    const fracMatch = val.match(/^([+-]?\d+(?:[.,]\d+)?)\s*\/\s*([+-]?\d+(?:[.,]\d+)?)$/);
+    if (fracMatch) {
+      const num = Number(fracMatch[1].replace(',', '.'));
+      const den = Number(fracMatch[2].replace(',', '.'));
+      if (Number.isFinite(num) && Number.isFinite(den) && Math.abs(den) > 1e-12) {
+        const decVal = num / den;
+        if (Number.isFinite(decVal)) {
+          const rounded = Number(decVal.toFixed(6));
+          const decStr = String(rounded);
+          if (Math.abs(rounded - decVal) < 1e-9 && decStr.length <= 8) {
+            ansVariants.add(decStr);
+            if (decStr.includes('.')) ansVariants.add(decStr.replace('.', ','));
+          }
+        }
+      }
+    }
+  });
+  return [...ansVariants];
+}
+
+/**
  * Bộ phân tích văn bản đề thi từ Word / Google Docs (Offline Regex Parser — không tốn quota API):
  * Nhận diện chuẩn định dạng giáo viên Việt Nam thường soạn:
  * - Câu hỏi bắt đầu bằng `Câu 1:` / `Câu 1.` / `Question 1:`
  * - Đáp án MCQ: `A. ... B. ... C. ... D. ...` (đánh dấu đúng bằng `*A.` hoặc dòng `Đáp án: B`)
  * - Đúng/Sai 4 ý: `a) ... [Đúng/Sai]` hoặc dòng `Đáp án: Đ-S-Đ-S` / `a-Đ, b-S, c-Đ, d-S`
- * - Trả lời ngắn: dòng `Đáp án: 12,5` (khi không có A/B/C/D và a/b/c/d)
+ * - Trả lời ngắn: dòng `Đáp án: 12,5` hoặc `1/2` (khi không có A/B/C/D và a/b/c/d)
+ * - Hỗ trợ đọc `BẢNG ĐÁP ÁN` ở cuối trang Word và gắn cờ `missingAnswer` nếu thiếu đáp án.
  * - Lời giải: dòng bắt đầu bằng `Lời giải:` hoặc `Giải thích:` hoặc `HD:`
  * @param {string} rawText
  * @param {string} [subjectId='toan']
@@ -193,28 +387,45 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
   const cleaned = String(rawText || '').replace(/\r\n/g, '\n').trim();
   if (!cleaned) return [];
 
+  const { bodyText, answerTableText } = splitBodyAndAnswerTable(cleaned);
+  const answerTable = parseAnswerTableSection(answerTableText);
+
   // Tách các khối theo dòng bắt đầu bằng "Câu <số>" hoặc "Question <số>"
-  const lines = cleaned.split('\n');
+  const lines = bodyText.split('\n');
   const blocks = [];
   let current = [];
   let currentPartHint = null;
+  let currentQNum = null;
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (/^phần\s*(i|1)\b/i.test(trimmed)) { currentPartHint = 1; continue; }
-    if (/^phần\s*(ii|2)\b/i.test(trimmed)) { currentPartHint = 2; continue; }
     if (/^phần\s*(iii|3)\b/i.test(trimmed)) { currentPartHint = 3; continue; }
+    if (/^phần\s*(ii|2)\b/i.test(trimmed)) { currentPartHint = 2; continue; }
+    if (/^phần\s*(i|1)\b/i.test(trimmed)) { currentPartHint = 1; continue; }
 
-    if (/^(?:câu|question)\s*\d+\s*[.:)\-]/i.test(trimmed)) {
-      if (current.length) blocks.push({ lines: current, partHint: currentPartHint });
-      current = [trimmed.replace(/^(?:câu|question)\s*\d+\s*[.:)\-]\s*/i, '')];
+    const qStart = /^(?:câu|question)\s*(\d+)\s*[.:)\-]\s*/i.exec(trimmed);
+    if (qStart) {
+      if (current.length) blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
+      currentQNum = Number(qStart[1]);
+      current = [trimmed.slice(qStart[0].length)];
     } else if (current.length) {
       current.push(line);
     }
   }
-  if (current.length) blocks.push({ lines: current, partHint: currentPartHint });
+  if (current.length) blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
 
   const parsedQuestions = [];
+  const partCounters = { 1: 0, 2: 0, 3: 0 };
+
+  const lookupTableAnswer = (partNum, qNum, partSeq) => {
+    const partMap = answerTable.byPart[partNum];
+    if (partMap) {
+      if (qNum && partMap.has(qNum)) return partMap.get(qNum);
+      if (partSeq && partMap.has(partSeq)) return partMap.get(partSeq);
+    }
+    if (qNum && answerTable.byNum.has(qNum)) return answerTable.byNum.get(qNum);
+    return undefined;
+  };
 
   blocks.forEach((blk) => {
     const blockText = blk.lines.join('\n').trim();
@@ -229,7 +440,7 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
       mainBody = blockText.slice(0, explMatch.index).trim();
     }
 
-    // Tách dòng Đáp án tường minh (nếu có): "Đáp án: B" | "Đáp án: Đ S Đ S" | "Đáp án: 1,5"
+    // Tách dòng Đáp án tường minh (nếu có): "Đáp án: B" | "Đáp án: Đ S Đ S" | "Đáp án: 1/2"
     let explicitAnsRaw = '';
     const ansLineMatch = /\n\s*(?:đáp án|đ\/a|answer|key)\s*[:=]\s*([^\n]+)$/i.exec(mainBody);
     if (ansLineMatch) {
@@ -241,12 +452,16 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
     const tfRegex = /(?:^|\n)\s*(\*?)([a-d])\s*\)\s*([\s\S]*?)(?=(?:\n\s*\*?[a-d]\s*\)\s)|$)/g;
     const tfMatches = [...mainBody.matchAll(tfRegex)];
     if (tfMatches.length >= 2 && (blk.partHint === 2 || tfMatches.length >= 4 || !/(?:^|\n)\s*\*?[A-D]\s*[.)]/.test(mainBody))) {
+      partCounters[2] += 1;
       const firstIdx = tfMatches[0].index ?? 0;
       const stem = sanitizeQuestionText(mainBody.slice(0, firstIdx));
       const ansTokens = explicitAnsRaw
         ? explicitAnsRaw.toLowerCase().split(/[\s,;|\-/]+/).filter(Boolean)
         : [];
+      const tableAns = lookupTableAnswer(2, blk.qNum, partCounters[2]);
+      const tableTfArr = Array.isArray(tableAns) ? tableAns : null;
 
+      let hasMissingStmtAns = false;
       const statements = tfMatches.slice(0, 4).map((m, idx) => {
         const starred = m[1] === '*';
         const sId = m[2].toLowerCase();
@@ -263,8 +478,10 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
           const tok = ansTokens[idx].replace(/^[a-d][:=.-]?/, '');
           if (['đ', 'đúng', 'dung', 'd', 'true', 't', '1'].includes(tok)) sAns = true;
           else if (['s', 'sai', 'false', 'f', '0'].includes(tok)) sAns = false;
+        } else if (tableTfArr && typeof tableTfArr[idx] === 'boolean') {
+          sAns = tableTfArr[idx];
         }
-        if (sAns === null) sAns = false;
+        if (sAns === null) hasMissingStmtAns = true;
 
         return {
           id: sId,
@@ -280,6 +497,12 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
         statements,
         answer: statements.map((s) => s.answer),
         explanation,
+        ...(hasMissingStmtAns
+          ? {
+              missingAnswer: true,
+              answerWarning: 'Chưa nhận diện đủ đáp án Đúng/Sai cho cả 4 ý (cần bổ sung trước khi lưu).',
+            }
+          : {}),
       };
       parsedQuestions.push({ ...qObj, ...suggestQuestionTags(subjectId, qObj) });
       return;
@@ -289,9 +512,10 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
     const mcqRegex = /(?:^|\n|\s{2,})(\*?)([A-D])\s*[.)]\s*([\s\S]*?)(?=(?:\n\s*\*?[A-D]\s*[.)]\s|\s{2,}\*?[A-D]\s*[.)]\s)|$)/g;
     const mcqMatches = [...mainBody.matchAll(mcqRegex)];
     if (mcqMatches.length >= 2) {
+      partCounters[1] += 1;
       const firstIdx = mcqMatches[0].index ?? 0;
       const stem = sanitizeQuestionText(mainBody.slice(0, firstIdx));
-      let correctIdx = 0;
+      let correctIdx = null;
       if (/^[A-Da-d]$/.test(explicitAnsRaw)) {
         correctIdx = explicitAnsRaw.toUpperCase().charCodeAt(0) - 65;
       }
@@ -303,14 +527,27 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
         return { text: optText, shuffle: !lockOrder };
       });
 
-      if (correctIdx < 0 || correctIdx >= options.length) correctIdx = 0;
+      if (correctIdx === null) {
+        const tableAns = lookupTableAnswer(1, blk.qNum, partCounters[1]);
+        if (Number.isInteger(tableAns) && tableAns >= 0 && tableAns < options.length) {
+          correctIdx = tableAns;
+        }
+      }
+
+      const isValidIdx = Number.isInteger(correctIdx) && correctIdx >= 0 && correctIdx < options.length;
       const qObj = {
         part: 1,
         type: 'mcq',
         question: stem,
         options,
-        answer: correctIdx,
+        answer: isValidIdx ? correctIdx : null,
         explanation,
+        ...(!isValidIdx
+          ? {
+              missingAnswer: true,
+              answerWarning: 'Chưa nhận diện được đáp án đúng (A/B/C/D) — vui lòng chọn lại trước khi lưu.',
+            }
+          : {}),
       };
       if (qObj.question) {
         parsedQuestions.push({ ...qObj, ...suggestQuestionTags(subjectId, qObj) });
@@ -318,26 +555,31 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
       return;
     }
 
-    // Mặc định Phần III: Trả lời ngắn
-    const rawAnsStr = explicitAnsRaw || '0';
-    const ansVariants = new Set(
-      rawAnsStr
-        .split(/[;|/]+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    );
-    [...ansVariants].forEach((val) => {
-      if (val.includes(',')) ansVariants.add(val.replace(',', '.'));
-      if (val.includes('.')) ansVariants.add(val.replace('.', ','));
-    });
+    // Mặc định Phần III: Trả lời ngắn (giữ nguyên phân số a/b, không gán mặc định '0')
+    partCounters[3] += 1;
+    let rawAnsStr = explicitAnsRaw;
+    if (!rawAnsStr) {
+      const tableAns = lookupTableAnswer(3, blk.qNum, partCounters[3]);
+      if (typeof tableAns === 'string' || typeof tableAns === 'number') {
+        rawAnsStr = String(tableAns).trim();
+      }
+    }
+    const ansList = buildShortAnswerVariants(rawAnsStr);
+    const hasMissingShort = ansList.length === 0;
 
     const qObj = {
       part: 3,
       type: 'short',
       question: sanitizeQuestionText(mainBody),
       options: [],
-      answer: [...ansVariants],
+      answer: ansList,
       explanation,
+      ...(hasMissingShort
+        ? {
+            missingAnswer: true,
+            answerWarning: 'Chưa nhận diện được đáp án Trả lời ngắn — vui lòng nhập đáp án trước khi lưu.',
+          }
+        : {}),
     };
     if (qObj.question) {
       parsedQuestions.push({ ...qObj, ...suggestQuestionTags(subjectId, qObj) });
@@ -357,7 +599,13 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
 export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { classify = true } = {}) {
   let topicLine = '';
   if (classify) {
-    const topics = await loadTopics(subjectId);
+    let topics = [];
+    try {
+      topics = await loadTopics(subjectId, { includeEmpty: true });
+    } catch {
+      topics = getSubjectTopicsMeta(subjectId);
+    }
+    if (!topics.length) topics = getSubjectTopicsMeta(subjectId);
     const topicGuide = topics.map((t) => `${t.id}: ${t.name}`).join('; ');
     topicLine = `Danh sách mã chuyên đề hợp lệ (topicId): ${topicGuide || 'CHUNG'}.`;
   }
@@ -544,8 +792,14 @@ export async function saveTeacherCustomExam({
   subjectId = 'toan',
   durationMin = 45,
   classId = null,
-  requireApproval = true,
+  requireApproval = false,
   allowSelectiveHarvest = true,
+  analyticsTier = 'deep',
+  scoreVisibility = 'immediate',
+  answerVisibility = 'after_release',
+  forceShuffleQuestions = true,
+  forceShuffleOptions = true,
+  allowRetake = false,
   questions = [],
 }) {
   const user = getState('user') || auth.currentUser;
@@ -556,20 +810,46 @@ export async function saveTeacherCustomExam({
     throw new Error('Đề thi cần có ít nhất 1 câu hỏi hợp lệ.');
   }
 
+  // Kiểm tra bắt buộc không cho lưu đề nếu còn câu thiếu đáp án
+  const missingNums = [];
+  questions.forEach((q, idx) => {
+    if (q?.missingAnswer) {
+      missingNums.push(idx + 1);
+      return;
+    }
+    if (q?.type === 'mcq') {
+      const len = Array.isArray(q.options) ? q.options.length : 0;
+      if (!Number.isInteger(q.answer) || q.answer < 0 || q.answer >= len) {
+        missingNums.push(idx + 1);
+      }
+    } else if (q?.type === 'truefalse') {
+      const stmts = Array.isArray(q.statements) ? q.statements : [];
+      if (!stmts.length || stmts.some((s) => typeof s?.answer !== 'boolean')) {
+        missingNums.push(idx + 1);
+      }
+    } else if (q?.type === 'short') {
+      const ansArr = Array.isArray(q.answer) ? q.answer : (q.answer !== undefined && q.answer !== null ? [q.answer] : []);
+      if (ansArr.map((a) => String(a).trim()).filter(Boolean).length === 0) {
+        missingNums.push(idx + 1);
+      }
+    }
+  });
+  if (missingNums.length > 0) {
+    throw new Error(`⚠️ Phát hiện câu hỏi chưa có đáp án (Câu ${missingNums.join(', ')}). Vui lòng kiểm tra và bổ sung đáp án trước khi lưu!`);
+  }
+
   const teacherPrefix = buildTeacherShortCode(user.uid);
   const subjCode = SUBJECT_CODES[subjectId] || subjectId.toUpperCase();
   const baseTimeSeq = Date.now() % 900000;
 
   const preparedQuestions = questions.map((q, idx) => {
     const seq = String(baseTimeSeq + idx + 1).padStart(6, '0');
-    const tags = allowSelectiveHarvest
-      ? suggestQuestionTags(subjectId, q)
-      : { topicId: 'CUSTOM', levelId: 'CUSTOM', skill: null };
-    const qId = q.id && /^T[A-Z0-9]+-[A-Z]+-[A-Z]+-[A-Z]+-\d+$/.test(q.id)
+    const tags = suggestQuestionTags(subjectId, q);
+    const qId = q.id && /^T[A-Z0-9]+-[A-Z]+-[A-Z0-9]+-[A-Z]+-\d+$/.test(q.id)
       ? q.id
       : `${teacherPrefix}-${subjCode}-${tags.topicId}-${tags.levelId}-${seq}`;
 
-    return {
+    const cleanQ = {
       ...q,
       id: qId,
       key: qId,
@@ -582,12 +862,21 @@ export async function saveTeacherCustomExam({
       contributorUid: user.uid,
       contributorName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     };
+    delete cleanQ.missingAnswer;
+    delete cleanQ.answerWarning;
+    return cleanQ;
   });
 
   const code = await pickUniqueTeacherExamCode();
   const examId = `texam_${code}_${Date.now().toString(36)}`;
   const now = Date.now();
-  const analyticsTier = allowSelectiveHarvest ? 'deep' : 'basic';
+  const effectiveAnalyticsTier = analyticsTier || 'deep';
+
+  const safeScoreVis = scoreVisibility === 'after_release' ? 'after_release' : 'immediate';
+  const safeAnswerVis = ['immediate', 'after_release', 'never'].includes(answerVisibility)
+    ? answerVisibility
+    : 'after_release';
+  const initialReleased = safeScoreVis === 'immediate' && safeAnswerVis === 'immediate';
 
   const teacherExamDoc = {
     id: examId,
@@ -599,25 +888,26 @@ export async function saveTeacherCustomExam({
     classId: classId || null,
     requireApproval: Boolean(requireApproval),
     allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
-    analyticsTier,
+    analyticsTier: effectiveAnalyticsTier,
     teacherId: user.uid,
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     questionCount: preparedQuestions.length,
     questionKeys: preparedQuestions.map((q) => q.id),
-    questions: preparedQuestions, // Bản đầy đủ lưu local cho giáo viên
+    questions: preparedQuestions, // Bản đầy đủ lưu local sau khi đồng bộ đám mây thành công
     status: 'open',
     createdAt: now,
   };
 
-  // Nén ảnh thích ứng nếu tổng kích thước document vượt ngưỡng 800 KB (tránh chạm trần 1 MiB của Firestore)
-  const estimateBytes = (obj) => new Blob([JSON.stringify(obj)]).size;
-  if (estimateBytes(teacherExamDoc) > 800_000) {
+  // Nén ảnh thích ứng 2 nấc nếu tổng kích thước document vượt ngưỡng 800 KB (tránh chạm trần 1 MiB của Firestore)
+  const encoder = new TextEncoder();
+  const estimateBytes = (obj) => encoder.encode(JSON.stringify(obj)).length;
+  const compressAllImages = async (maxDim, quality) => {
     const recompress = async (dataUrl) => {
       if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return dataUrl;
       try {
         const res = await fetch(dataUrl);
         const blob = await res.blob();
-        return await compressImageFileToDataUrl(blob, { maxDim: 720, quality: 0.62 });
+        return await compressImageFileToDataUrl(blob, { maxDim, quality });
       } catch {
         return dataUrl;
       }
@@ -632,12 +922,13 @@ export async function saveTeacherCustomExam({
         }
       }
     }
+  };
+  if (estimateBytes(teacherExamDoc) > 800_000) {
+    await compressAllImages(720, 0.62);
   }
-
-  // Lưu cache cục bộ trước để dùng ngay cả khi rớt mạng
-  const localList = readLocalTeacherExams();
-  localList.unshift(teacherExamDoc);
-  writeLocalTeacherExams(localList);
+  if (estimateBytes(teacherExamDoc) > 920_000) {
+    await compressAllImages(540, 0.48);
+  }
 
   const publicQuestions = stripQuestionAnswers(teacherExamDoc.questions);
   const publicTeacherExamDoc = {
@@ -652,61 +943,78 @@ export async function saveTeacherCustomExam({
     createdAt: now,
   };
 
-  let cloudPublished = false;
-  let cloudError = '';
-  if (typeof navigator === 'undefined' || navigator.onLine) {
-    const payloadSize = estimateBytes(publicTeacherExamDoc);
-    if (payloadSize > 980_000) {
-      cloudError = `Đề thi có dung lượng quá lớn (${Math.round(payloadSize / 1024)} KB > 980 KB giới hạn Firestore). Vui lòng giảm bớt số lượng ảnh hoặc tách làm 2 đề.`;
-    } else {
-      try {
-        const batch = writeBatch(db);
-        batch.set(doc(db, COLLECTIONS.TEACHER_EXAMS, examId), {
-          ...publicTeacherExamDoc,
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, examId), {
-          ...answerKeyDoc,
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, COLLECTIONS.ASSIGNMENTS, examId), {
-          id: examId,
-          code,
-          isCustomTeacherExam: true,
-          customExamRef: examId,
-          allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
-          analyticsTier,
-          title: cleanTitle,
-          subjectId,
-          classId: classId || null,
-          teacherId: user.uid,
-          teacherName: teacherExamDoc.teacherName,
-          durationMin: teacherExamDoc.durationMin,
-          questionKeys: teacherExamDoc.questionKeys,
-          questionCount: preparedQuestions.length,
-          requireApproval: Boolean(requireApproval),
-          status: 'open',
-          createdAt: now,
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(doc(db, COLLECTIONS.EXAM_CODES, code), {
-          code,
-          examId,
-          teacherId: user.uid,
-          createdAt: now,
-        });
-        await batch.commit();
-        cloudPublished = true;
-      } catch (err) {
-        cloudError = err?.message || 'Lỗi đồng bộ Firestore';
-        console.warn('[exam-ingest] Không ghi được teacher_exams lên Firestore (đã lưu cục bộ):', err);
-      }
-    }
-  } else {
-    cloudError = 'Thiết bị đang ngoại tuyến (offline).';
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Thiết bị đang ngoại tuyến (offline). Không thể cấp mã đề Online — vui lòng kết nối mạng và thử lại.');
   }
 
-  return { teacherExamDoc, preparedQuestions, cloudPublished, cloudError };
+  const payloadSize = estimateBytes(publicTeacherExamDoc);
+  if (payloadSize > 980_000) {
+    throw new Error(`Đề thi có dung lượng quá lớn (${Math.round(payloadSize / 1024)} KB > 980 KB giới hạn Firestore). Vui lòng giảm bớt số lượng ảnh hoặc tách làm 2 đề.`);
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, COLLECTIONS.TEACHER_EXAMS, examId), {
+      ...publicTeacherExamDoc,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, examId), {
+      ...answerKeyDoc,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, COLLECTIONS.ASSIGNMENTS, examId), {
+      id: examId,
+      code,
+      isCustomTeacherExam: true,
+      customExamRef: examId,
+      allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
+      analyticsTier: effectiveAnalyticsTier,
+      title: cleanTitle,
+      subjectId,
+      classId: classId || null,
+      teacherId: user.uid,
+      teacherName: teacherExamDoc.teacherName,
+      durationMin: teacherExamDoc.durationMin,
+      questionKeys: teacherExamDoc.questionKeys,
+      questionCount: preparedQuestions.length,
+      requireApproval: Boolean(requireApproval),
+      allowRetake: Boolean(allowRetake),
+      scoreVisibility: safeScoreVis,
+      answerVisibility: safeAnswerVis,
+      resultsReleased: initialReleased,
+      forceShuffleQuestions: Boolean(forceShuffleQuestions),
+      forceShuffleOptions: Boolean(forceShuffleOptions),
+      status: 'open',
+      createdAt: now,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, COLLECTIONS.EXAM_CODES, code), {
+      code,
+      examId,
+      teacherId: user.uid,
+      createdAt: now,
+    });
+    await batch.commit();
+  } catch (err) {
+    console.warn('[exam-ingest] Không ghi được teacher_exams lên Firestore:', err);
+    throw new Error(`Không thể phát hành đề lên đám mây (${err?.message || 'Lỗi Firestore'}). Chưa cấp mã đề Online để tránh tạo mã ảo.`);
+  }
+
+  Object.assign(teacherExamDoc, {
+    allowRetake: Boolean(allowRetake),
+    scoreVisibility: safeScoreVis,
+    answerVisibility: safeAnswerVis,
+    resultsReleased: initialReleased,
+    forceShuffleQuestions: Boolean(forceShuffleQuestions),
+    forceShuffleOptions: Boolean(forceShuffleOptions),
+  });
+
+  // Chỉ lưu cache cục bộ sau khi đã phát hành thành công lên Firestore
+  const localList = readLocalTeacherExams();
+  localList.unshift(teacherExamDoc);
+  writeLocalTeacherExams(localList);
+
+  return { teacherExamDoc, preparedQuestions, cloudPublished: true, cloudError: '' };
 }
 
 /**
@@ -821,11 +1129,24 @@ QUY TẮC BẮT BUỘC:
 export function compressImageFileToDataUrl(file, { maxDim = 960, quality = 0.78 } = {}) {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('Không tìm thấy tệp ảnh.'));
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('Xử lý nén ảnh quá thời gian chờ.'));
+    }, 8000);
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
+    };
+
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Không đọc được tệp ảnh.'));
+    reader.onerror = () => done(reject, new Error('Không đọc được tệp ảnh.'));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error('Định dạng ảnh không hợp lệ.'));
+      img.onerror = () => done(reject, new Error('Định dạng ảnh không hợp lệ.'));
       img.onload = () => {
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
@@ -837,7 +1158,7 @@ export function compressImageFileToDataUrl(file, { maxDim = 960, quality = 0.78 
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Trình duyệt không hỗ trợ xử lý ảnh Canvas.'));
+        if (!ctx) return done(reject, new Error('Trình duyệt không hỗ trợ xử lý ảnh Canvas.'));
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
@@ -851,7 +1172,9 @@ export function compressImageFileToDataUrl(file, { maxDim = 960, quality = 0.78 
         if (!out || !out.startsWith('data:image/webp')) {
           out = canvas.toDataURL('image/jpeg', quality);
         }
-        resolve(out);
+        canvas.width = 0;
+        canvas.height = 0;
+        done(resolve, out);
       };
       img.src = String(reader.result || '');
     };

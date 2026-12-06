@@ -19,6 +19,7 @@ import {
   ERROR_ARCHETYPES,
   SUBJECT_SKILL_AXES,
   hydrateAiModel,
+  getSubjectAiProfile,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
 import { startQuiz } from '../quiz/controller.js';
@@ -71,17 +72,17 @@ export function initStudentAiOnce({ toast } = {}) {
     saveGeminiKey(keyInput?.value || '');
     toastFn(
       proxyInput?.value?.trim() || keyInput?.value?.trim()
-        ? '✓ Đã lưu cấu hình Lõi AI Suy luận (Gemini 3.5 Flash-Lite + Mạng Nơ-ron MLP).'
-        : 'Đã xóa cấu hình LLM ngoài (Chạy bằng Mạng Nơ-ron MLP + Symbolic Reasoner nội bộ).',
+        ? '✓ Đã lưu cấu hình Trợ lý phân tích học tập.'
+        : 'Đã xóa cấu hình khóa ngoài (Chạy bằng bộ phân tích hành vi học tập nội bộ).',
       'success'
     );
   });
 }
 
 async function triggerAdaptiveRemedialQuiz(subjectId = 'toan') {
-  toastFn('🧠 AI đang tính toán xác suất BKT và rút trích bộ câu hỏi lấp lỗ hổng...', 'info');
+  toastFn('🧠 Đang phân tích lỗ hổng kiến thức và rút trích bài ôn bù ngắn 6–8 câu...', 'info');
   try {
-    const remedial = await generateAdaptiveRemedialQuiz(subjectId, 12);
+    const remedial = await generateAdaptiveRemedialQuiz(subjectId, 7);
     if (!remedial?.questions?.length) {
       toastFn('Chưa có câu hỏi nào trong môn này.', 'warning');
       return;
@@ -132,14 +133,18 @@ export function renderStudentAiDashboard() {
     btn.classList.toggle('is-active', /** @type {HTMLElement} */ (btn).dataset.aiRadarSubj === selectedRadarSubject);
   });
 
+  const subjProfile = getSubjectAiProfile(model, selectedRadarSubject, { createIfMissing: false });
+  const hasSubjectData = (Number(subjProfile.totalQuestionsAnswered) || 0) > 0;
+
   const setTxt = (id, val) => {
     const el = document.getElementById(id);
     if (el) el.textContent = String(val);
   };
-  setTxt('ai-dash-predicted', `${model.predictedScore10 || 5.5} / 10`);
-  setTxt('ai-dash-confidence', `${Math.round((model.confidence || 0.25) * 100)}%`);
-  setTxt('ai-dash-theta', model.theta >= 0 ? `+${model.theta}` : String(model.theta || 0));
-  setTxt('ai-dash-total-q', `${model.totalQuestionsAnswered || 0} câu (${model.totalQuizzes || 0} đề)`);
+  setTxt('ai-dash-predicted', hasSubjectData ? `${subjProfile.predictedScore10 || 5.5} / 10` : 'Chưa có dữ liệu');
+  setTxt('ai-dash-confidence', hasSubjectData ? `${Math.round((subjProfile.confidence || 0.25) * 100)}%` : 'Chưa có dữ liệu');
+  const masteryPctOverall = Math.round((1 / (1 + Math.exp(-0.95 * (Number(subjProfile.theta) || 0)))) * 100);
+  setTxt('ai-dash-theta', hasSubjectData ? `${masteryPctOverall}%` : 'Chưa có dữ liệu');
+  setTxt('ai-dash-total-q', `${subjProfile.totalQuestionsAnswered || 0} câu (${subjProfile.totalQuizzes || 0} đề)`);
 
   const proxyInput = /** @type {HTMLInputElement} */ (document.getElementById('input-ai-proxy-url'));
   if (proxyInput) proxyInput.value = getSavedAiProxyUrl();
@@ -150,8 +155,8 @@ export function renderStudentAiDashboard() {
 
   const axes = SUBJECT_SKILL_AXES[selectedRadarSubject] || SUBJECT_SKILL_AXES.toan;
   const axesData = axes.map((ax) => {
-    const st = model.skills?.[`${selectedRadarSubject}:${ax.id}`];
-    const pKnow = st && Number.isFinite(Number(st.mastery)) ? Number(st.mastery) : BKT_PRIORS.TH.pInit;
+    const st = subjProfile.skills?.[`${selectedRadarSubject}:${ax.id}`];
+    const pKnow = st && (Number(st.attempts) || 0) > 0 && Number.isFinite(Number(st.mastery)) ? Number(st.mastery) : 0;
     return {
       ...ax,
       percent: Math.round(pKnow * 100),
@@ -173,19 +178,20 @@ export function renderStudentAiDashboard() {
   if (cogWrap) {
     cogWrap.innerHTML = cogLevels
       .map((lv) => {
-        const st = model.cognitiveLevels?.[lv.id] || { mastery: BKT_PRIORS[lv.id].pInit, attempts: 0, correct: 0 };
-        const mastery = Number.isFinite(Number(st.mastery)) ? Number(st.mastery) : BKT_PRIORS[lv.id].pInit;
-        const pct = Math.round(mastery * 100);
-        const barColor = st.attempts === 0
+        const st = subjProfile.cognitiveLevels?.[lv.id] || { mastery: BKT_PRIORS[lv.id].pInit, attempts: 0, correct: 0 };
+        const hasLvData = (Number(st.attempts) || 0) > 0;
+        const mastery = hasLvData && Number.isFinite(Number(st.mastery)) ? Number(st.mastery) : 0;
+        const pct = hasLvData ? Math.round(mastery * 100) : 0;
+        const barColor = !hasLvData
           ? 'var(--c-border-strong)'
           : pct >= 75
             ? 'var(--c-success)'
             : pct >= 50
               ? 'var(--c-primary)'
               : 'var(--c-danger)';
-        const statText = st.attempts > 0
+        const statText = hasLvData
           ? `${pct}% · ${st.correct}/${st.attempts} đúng`
-          : `${pct}% (Khởi tạo)`;
+          : 'Chưa có dữ liệu';
         return `
           <div class="ai-bar-row">
             <div class="ai-bar-row__head">
@@ -209,13 +215,13 @@ export function renderStudentAiDashboard() {
   ];
   const stmtWrap = document.getElementById('ai-statement-funnel');
   if (stmtWrap) {
-    const breakdown = model.statementBreakdown || {};
+    const breakdown = subjProfile.statementBreakdown || {};
     stmtWrap.innerHTML = stmtMeta
       .map((m) => {
         const st = breakdown[m.id] || { attempts: 0, correct: 0 };
         const att = Number(st.attempts) || 0;
         const cor = Number(st.correct) || 0;
-        const rateText = att > 0 ? `${Math.round((cor / att) * 100)}%` : '--';
+        const rateText = att > 0 ? `${Math.round((cor / att) * 100)}%` : 'Chưa có dữ liệu';
         return `
           <div class="ai-stmt-card">
             <span class="ai-stmt-card__id">Ý ${m.id} (${m.tag})</span>
@@ -229,7 +235,7 @@ export function renderStudentAiDashboard() {
 
   const archWrap = document.getElementById('ai-archetypes-grid');
   if (archWrap) {
-    const counts = model.archetypeCounts || {};
+    const counts = subjProfile.archetypeCounts || {};
     const sorted = Object.values(ERROR_ARCHETYPES)
       .map((a) => ({ ...a, count: Number(counts[a.id]) || 0 }))
       .sort((a, b) => b.count - a.count);
@@ -319,12 +325,9 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
     reasoningBox.innerHTML = '<div class="ai-result-card"><p class="small">⏳ Trợ lý AI đang phân tích sâu tiến trình học tập và lỗ hổng kiến thức của bạn...</p></div>';
   }
 
-  const { runDeepCognitiveEvaluation, buildEvaluatedKnowledgeTree } = await import('../services/knowledge-graph.service.js');
-  const evalOut = await runDeepCognitiveEvaluation(model, { forceLlm });
-  const { longProfile, sessionDiff, report, engineSource, hasCachedLlm } = evalOut;
-  const tree = selectedRadarSubject === 'toan'
-    ? evalOut.tree
-    : buildEvaluatedKnowledgeTree(model, selectedRadarSubject);
+  const { runDeepCognitiveEvaluation } = await import('../services/knowledge-graph.service.js');
+  const evalOut = await runDeepCognitiveEvaluation(model, { forceLlm, subjectId: selectedRadarSubject });
+  const { tree, longProfile, sessionDiff, report, engineSource, hasCachedLlm } = evalOut;
 
   const axes = longProfile?.axesEma || {
     accuracy: 0.60,
@@ -335,22 +338,24 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
   };
   const deltas = sessionDiff?.current_test_diff?.fiveAxesDelta || {};
   const isFirst = (longProfile?.testsCompleted || 0) <= 1;
+  const hasLongData = (longProfile?.testsCompleted || 0) > 0;
 
   const axesMeta = [
-    { key: 'accuracy', label: '🎯 Thực lực IRT', val: Math.round((axes.accuracy || 0.6) * 100), delta: deltas.accuracy || '+0%' },
-    { key: 'carefulness', label: '🛡️ Độ cẩn thận', val: Math.round((axes.carefulness || 0.75) * 100), delta: deltas.carefulness || '+0%' },
-    { key: 'consistency', label: '⚖️ Độ nhất quán', val: Math.round((axes.consistency || 0.75) * 100), delta: deltas.consistency || '+0%' },
-    { key: 'pacing', label: '⏱️ Tốc độ (Trần 300s)', val: Math.round((axes.pacing || 0.75) * 100), delta: deltas.pacing || '+0%' },
-    { key: 'resilience', label: '🔥 Vượt câu khó', val: Math.round((axes.resilience || 0.45) * 100), delta: deltas.resilience || '+0%' },
+    { key: 'accuracy', label: '🎯 Mức độ vững kiến thức', val: Math.round((axes.accuracy || 0.6) * 100), delta: deltas.accuracy || '+0%' },
+    { key: 'carefulness', label: '🛡️ Độ cẩn thận câu cơ bản', val: Math.round((axes.carefulness || 0.75) * 100), delta: deltas.carefulness || '+0%' },
+    { key: 'consistency', label: '⚖️ Sự ổn định tư duy', val: Math.round((axes.consistency || 0.75) * 100), delta: deltas.consistency || '+0%' },
+    { key: 'pacing', label: '⏱️ Nhịp độ phân bổ thời gian', val: Math.round((axes.pacing || 0.75) * 100), delta: deltas.pacing || '+0%' },
+    { key: 'resilience', label: '🔥 Khả năng giải câu vận dụng', val: Math.round((axes.resilience || 0.45) * 100), delta: deltas.resilience || '+0%' },
   ];
 
   const axesHtml = axesMeta
     .map((ax) => {
-      const deltaBadge = isFirst ? '<small class="muted">Baseline</small>' : `<small class="muted">(${escapeHtml(ax.delta)})</small>`;
+      const valText = hasLongData ? `${ax.val}%` : 'Chưa có dữ liệu';
+      const deltaBadge = !hasLongData ? '' : (isFirst ? '<small class="muted">Mức nền ban đầu</small>' : `<small class="muted">(${escapeHtml(ax.delta)})</small>`);
       return `
         <div class="ai-mini-stat" style="flex:1;min-width:110px">
           <small>${ax.label}</small>
-          <strong>${ax.val}% ${deltaBadge}</strong>
+          <strong>${valText} ${deltaBadge}</strong>
         </div>
       `;
     })
@@ -368,10 +373,10 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
       const isEscalated = s.status === 'ESCALATED';
       const color = isResolved ? '#9ece6a' : isEscalated ? '#f7768e' : '#e0af68';
       const tag = isResolved
-        ? '✅ Đã sửa lỗi ẩu'
+        ? '✅ Đã khắc phục lỗi bất cẩn'
         : isEscalated
-          ? `🚨 Lỗi ẩu tái diễn (${s.count} đề)`
-          : '⚠️ Biết làm nhưng ẩu (CARELESS_SLIP)';
+          ? `🚨 Lỗi bất cẩn tái diễn (${s.count} đề)`
+          : '⚠️ Lỗi bất cẩn câu cơ bản';
       items.push(`<span class="ai-archetype-chip" style="--arch-color:${color}">${tag}: <strong>${escapeHtml(s.topicName)}</strong></span>`);
     });
     guessesList.forEach((g) => {
@@ -379,20 +384,20 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
       const isExposed = g.status === 'EXPOSED_GAP';
       const color = isVerified ? '#9ece6a' : isExposed ? '#f7768e' : '#bb9af7';
       const tag = isVerified
-        ? '✓ Đã kiểm chứng thực lực'
+        ? '✓ Đã kiểm chứng năng lực thực'
         : isExposed
-          ? '🧱 Đã lộ lỗ hổng sau khoanh lụi'
-          : '🎲 Nghi vấn khoanh lụi (Cần kiểm chứng Phần III)';
+          ? '🧱 Cần củng cố lại kiến thức nền'
+          : '🔍 Câu đúng cần kiểm chứng lại';
       items.push(`<span class="ai-archetype-chip" style="--arch-color:${color}">${tag}: <strong>${escapeHtml(g.topicName)}</strong></span>`);
     });
     prereqsList.forEach((p) => {
       const isResolved = p.status === 'RESOLVED';
       const color = isResolved ? '#9ece6a' : '#7dcfff';
-      const tag = isResolved ? '✅ Đã bù gốc 10–11' : `🔗 Hổng tiên quyết (${p.count} đề)`;
+      const tag = isResolved ? '✅ Đã bù lỗ hổng nền tảng' : `🔗 Lỗ hổng kiến thức nền tảng (${p.count} đề)`;
       items.push(`<span class="ai-archetype-chip" style="--arch-color:${color}">${tag}: <strong>${escapeHtml(p.prereqName)}</strong> → ${escapeHtml(p.topicName)}</span>`);
     });
     if (items.length === 0) {
-      return '<p class="small muted" style="margin:6px 0 0">Chưa có mục cảnh báo nào trong Sổ theo dõi nhận thức. Hãy làm các bài kiểm tra để hệ thống theo dõi xuyên suốt.</p>';
+      return '<p class="small muted" style="margin:6px 0 0">Chưa có ghi nhận nào trong Sổ theo dõi hành vi học tập. Hãy hoàn thành 1 bài kiểm tra để bắt đầu theo dõi.</p>';
     }
     return `<div class="ai-tag-list" style="margin-top:8px">${items.join('')}</div>`;
   };
@@ -401,30 +406,29 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
     <div class="ai-result-card">
       <div class="ai-result-card__head">
         <span class="badge badge--info">🧠 ${escapeHtml(engineSource)}</span>
-        <span class="small muted">Đã theo dõi xuyên suốt: <strong>${longProfile?.testsCompleted || 0} đề</strong> · Điểm TB tích lũy: <strong>${longProfile?.avgScore10 || 0}đ</strong></span>
+        <span class="small muted">Đã theo dõi xuyên suốt: <strong>${longProfile?.testsCompleted || 0} đề</strong> · Điểm TB tích lũy: <strong>${hasLongData ? `${longProfile?.avgScore10 || 0}đ` : 'Chưa có dữ liệu'}</strong></span>
       </div>
       <div class="ai-hero-stats" style="margin:12px 0;padding-bottom:10px;border-bottom:1px dashed var(--c-border)">
         ${axesHtml}
       </div>
-      <h3 class="ai-result-card__title">1️⃣ Tiến trình &amp; Phẩm chất ĐGNL: ${escapeHtml(report.cognitivePersona)}</h3>
-      <p class="ai-result-card__desc"><strong>2️⃣ Đối chiếu Sổ theo dõi (Watchlist):</strong> ${escapeHtml(report.contrastiveReasoning)}</p>
-      <p class="ai-result-card__desc"><strong>3️⃣ Truy vết Kiến thức Tiên quyết (Lớp 10–11 → 12):</strong> ${escapeHtml(report.bottleneckOperation)}</p>
-      <p class="ai-result-card__desc"><strong>4️⃣ Mục tiêu Cụ thể cho Đề tiếp theo:</strong> ${escapeHtml(report.actionPlan)}</p>
+      <h3 class="ai-result-card__title">1️⃣ Tiến trình &amp; Thói quen làm bài: ${escapeHtml(report.cognitivePersona)}</h3>
+      <p class="ai-result-card__desc"><strong>2️⃣ Đối chiếu Sổ theo dõi hành vi:</strong> ${escapeHtml(report.contrastiveReasoning)}</p>
+      <p class="ai-result-card__desc"><strong>3️⃣ Truy vết Kiến thức Nền tảng (Lớp 10–11 → 12):</strong> ${escapeHtml(report.bottleneckOperation)}</p>
+      <p class="ai-result-card__desc"><strong>4️⃣ Mục tiêu Ôn tập Cụ thể:</strong> ${escapeHtml(report.actionPlan)}</p>
       <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--c-border)">
-        <strong class="small">📓 Sổ Theo Dõi Nhận Thức Xuyên Suốt Các Đề (Cognitive Watchlist):</strong>
+        <strong class="small">📓 Sổ Theo Dõi Hành Vi Học Tập Xuyên Suốt Các Đề:</strong>
         ${renderWatchItems()}
       </div>
-      ${!hasCachedLlm ? '<p class="small muted" style="margin-top:8px">💡 <em>Bấm nút <strong>"Chạy Phân Tích AI"</strong> ở góc trên để nhận bản tư vấn chuyên sâu từ Gia sư AI cho bài làm mới nhất.</em></p>' : ''}
+      ${!hasCachedLlm ? '<p class="small muted" style="margin-top:8px">💡 <em>Bấm nút <strong>"Chạy Phân Tích AI"</strong> ở góc trên để nhận lời khuyên sư phạm chi tiết cho bài làm mới nhất.</em></p>' : ''}
     </div>
   `;
 
   const badgeForStatus = (st, pct, theta, retention) => {
-    if (st === 'untested' || pct === null) return '<span class="status-badge status-badge--none">Chưa khảo sát</span>';
-    const thetaStr = theta >= 0 ? `+${theta}` : String(theta);
-    const decayNote = retention < 0.92 ? ` · Nhớ ${Math.round(retention * 100)}%` : '';
-    if (st === 'strong') return `<span class="status-badge status-badge--good">${pct}% (θ=${thetaStr}${decayNote}) · Vững</span>`;
-    if (st === 'mid') return `<span class="status-badge status-badge--mid">${pct}% (θ=${thetaStr}${decayNote}) · Khá</span>`;
-    return `<span class="status-badge status-badge--low">${pct}% (θ=${thetaStr}${decayNote}) · Yếu</span>`;
+    if (st === 'untested' || pct === null) return '<span class="status-badge status-badge--none">Chưa có dữ liệu</span>';
+    const decayNote = retention < 0.92 ? ` · Độ ghi nhớ ${Math.round(retention * 100)}%` : '';
+    if (st === 'strong') return `<span class="status-badge status-badge--good">${pct}%${decayNote} · Vững</span>`;
+    if (st === 'mid') return `<span class="status-badge status-badge--mid">${pct}%${decayNote} · Khá</span>`;
+    return `<span class="status-badge status-badge--low">${pct}%${decayNote} · Cần củng cố</span>`;
   };
 
   treeWrap.innerHTML = tree

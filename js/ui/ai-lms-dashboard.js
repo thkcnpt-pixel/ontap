@@ -42,6 +42,113 @@ let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận th
 let studentAiPromise = null;
 let teacherLmsPromise = null;
 
+/**
+ * Hiển thị Thẻ xác nhận thông tin đề & chọn tên `HS01..HS30` từ `rosterMap` trước khi vào thi.
+ * @param {Object} exam
+ * @param {Array<Object>} questions
+ */
+async function openExamEntryConfirmation(exam, questions) {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('exam-entry-dialog'));
+  const titleEl = document.getElementById('exam-entry-title');
+  const metaEl = document.getElementById('exam-entry-meta');
+  const rosterWrap = document.getElementById('exam-entry-roster-wrap');
+  const rosterSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('exam-entry-roster-select'));
+
+  let chosenStudentCode = '';
+  let rosterEntries = [];
+  let classDoc = null;
+
+  if (exam.classId) {
+    try {
+      const { fetchClassByIdForStudent } = await ensureClassroomService();
+      classDoc = await fetchClassByIdForStudent(exam.classId);
+      const rosterMap = classDoc?.rosterMap && typeof classDoc.rosterMap === 'object' ? classDoc.rosterMap : {};
+      rosterEntries = Object.entries(rosterMap).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
+    } catch { /* ignore */ }
+  }
+
+  const uid = getState('user')?.uid || '';
+  const existingCode = classDoc?.membersMap?.[uid]?.studentCode || '';
+
+  if (dialog && typeof dialog.showModal === 'function') {
+    if (dialog.open) {
+      dialog.returnValue = 'cancel';
+      dialog.close();
+    }
+    if (titleEl) titleEl.textContent = exam.title || 'Xác nhận vào phòng thi';
+    if (metaEl) {
+      const notes = [
+        `⏱️ Thời gian: ${exam.durationMin || 45} phút`,
+        `📝 Số câu: ${questions.length} câu`,
+        exam.allowRetake === false ? '🔒 Chỉ được làm 1 lần' : '🔄 Cho phép làm lại',
+      ];
+      if (exam.scoreVisibility === 'after_release' && !exam.resultsReleased) {
+        notes.push('🙈 Điểm & đáp án sẽ công bố sau khi kết thúc');
+      }
+      metaEl.textContent = notes.join(' · ');
+    }
+
+    if (rosterWrap && rosterSel) {
+      if (rosterEntries.length > 0) {
+        rosterSel.innerHTML = '<option value="">-- Chọn tên của bạn --</option>';
+        rosterEntries.forEach(([code, fullName]) => {
+          const opt = document.createElement('option');
+          opt.value = code;
+          opt.textContent = `${code} — ${fullName}`;
+          if (existingCode && existingCode === code) opt.selected = true;
+          rosterSel.appendChild(opt);
+        });
+        rosterWrap.hidden = false;
+      } else {
+        rosterWrap.hidden = true;
+        rosterSel.innerHTML = '';
+      }
+    }
+
+    const confirmed = await new Promise((resolve) => {
+      const onClose = () => {
+        dialog.removeEventListener('close', onClose);
+        resolve(dialog.returnValue === 'ok');
+      };
+      dialog.addEventListener('close', onClose);
+      dialog.showModal();
+    });
+    if (!confirmed) return;
+
+    if (rosterEntries.length > 0 && rosterSel) {
+      chosenStudentCode = rosterSel.value.trim().toUpperCase();
+      if (!chosenStudentCode) {
+        toastFn('Vui lòng chọn tên của bạn trong danh sách lớp trước khi bắt đầu.', 'warning');
+        return;
+      }
+      try {
+        const { claimClassRosterStudent } = await ensureClassroomService();
+        await claimClassRosterStudent(exam.classId, {
+          studentCode: chosenStudentCode,
+          studentName: classDoc?.rosterMap?.[chosenStudentCode] || '',
+        });
+      } catch { /* ignore */ }
+    }
+  }
+
+  toastFn(`🚀 Bắt đầu đề thi: ${exam.title} (${exam.durationMin} phút)`, 'success');
+  await startQuiz({
+    subjectId: exam.subjectId,
+    subjectName: `📋 ${exam.title}`,
+    assignmentId: exam.id,
+    analyticsTier: exam.analyticsTier || 'deep',
+    customDurationMin: exam.durationMin,
+    scoreVisibility: exam.scoreVisibility || 'immediate',
+    answerVisibility: exam.answerVisibility || 'immediate',
+    resultsReleased: Boolean(exam.resultsReleased),
+    forceShuffleQuestions: Boolean(exam.forceShuffleQuestions),
+    forceShuffleOptions: Boolean(exam.forceShuffleOptions),
+    allowRetake: exam.allowRetake !== false,
+    studentCode: chosenStudentCode || existingCode || '',
+    questions,
+  });
+}
+
 function ensureTeacherCssLoaded() {
   if (document.querySelector('link[data-teacher-css="1"]')) return;
   const link = document.createElement('link');
@@ -212,15 +319,7 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
         toastFn('Không tải được câu hỏi của đề thi này.', 'error');
         return;
       }
-      toastFn(`🚀 Bắt đầu đề thi: ${exam.title} (${exam.durationMin} phút)`, 'success');
-      await startQuiz({
-        subjectId: exam.subjectId,
-        subjectName: `📋 ${exam.title}`,
-        assignmentId: exam.id,
-        analyticsTier: exam.analyticsTier || (exam.isCustomTeacherExam && exam.allowSelectiveHarvest === false ? 'basic' : 'deep'),
-        customDurationMin: exam.durationMin,
-        questions,
-      });
+      await openExamEntryConfirmation(exam, questions);
     } catch (err) {
       toastFn(err.message || 'Không tìm thấy mã đề thi.', 'error');
     } finally {
@@ -296,20 +395,21 @@ export function refreshHomeAiSummaryBar() {
   const confEl = document.getElementById('home-ai-confidence');
   const countEl = document.getElementById('home-ai-total-q');
   const gapEl = document.getElementById('home-ai-primary-gap');
+  const hasData = (Number(model.totalQuestionsAnswered) || 0) > 0;
 
-  if (predEl) predEl.textContent = `${model.predictedScore10 || 5.5} đ`;
-  if (confEl) confEl.textContent = `${Math.round((model.confidence || 0.25) * 100)}%`;
+  if (predEl) predEl.textContent = hasData ? `${model.predictedScore10 || 5.5} đ` : 'Chưa có dữ liệu';
+  if (confEl) confEl.textContent = hasData ? `${Math.round((model.confidence || 0.25) * 100)}%` : 'Chưa có dữ liệu';
   if (countEl) countEl.textContent = `${model.totalQuestionsAnswered || 0} câu`;
 
   if (gapEl) {
     const entries = Object.entries(model.archetypeCounts || {}).filter(([, c]) => c > 0);
-    if (entries.length === 0) {
-      gapEl.textContent = 'Hãy làm 1 bài kiểm tra để AI bắt đầu huấn luyện hồ sơ năng lực của bạn.';
+    if (!hasData || entries.length === 0) {
+      gapEl.textContent = 'Làm 1 bài kiểm tra để hệ thống bắt đầu ghi nhận hành vi học tập và gợi ý bài ôn bù.';
     } else {
       entries.sort((a, b) => b[1] - a[1]);
       const topId = entries[0][0];
       const arch = ERROR_ARCHETYPES[topId] || ERROR_ARCHETYPES.CONCEPT_GAP;
-      gapEl.textContent = `${arch.icon} Khuôn mẫu cần lưu ý: ${arch.name} (${entries[0][1]} lần)`;
+      gapEl.textContent = `${arch.icon} Hành vi cần lưu ý: ${arch.name} (${entries[0][1]} lần)`;
     }
   }
 }
@@ -328,7 +428,12 @@ export async function refreshStudentClassroomWidget() {
   const examsWrap = document.getElementById('student-assigned-exams-list');
   if (!classesWrap || !examsWrap) return;
 
-  const { fetchStudentClasses, fetchApprovedClassAssignmentsForStudent, loadQuestionsForAssignment } = await ensureClassroomService();
+  const {
+    fetchStudentClasses,
+    fetchApprovedClassAssignmentsForStudent,
+    loadQuestionsForAssignment,
+    hasStudentSubmittedAssignment,
+  } = await ensureClassroomService();
   const myClasses = await fetchStudentClasses();
   if (myClasses.length === 0) {
     classesWrap.innerHTML = '<span class="muted small">Bạn chưa tham gia lớp học nào. Nhập Mã Lớp 6 ký tự ở trên để gửi yêu cầu duyệt.</span>';
@@ -356,7 +461,12 @@ export async function refreshStudentClassroomWidget() {
     examsWrap.innerHTML = '<p class="muted small">Chưa có đề thi nào được giao cho lớp đã duyệt của bạn (hoặc bạn có thể nhập trực tiếp Mã Đề 6 số).</p>';
   } else {
     examsWrap.innerHTML = '';
-    assignedExams.forEach((ex) => {
+    const subChecks = await Promise.all(
+      assignedExams.map((ex) => hasStudentSubmittedAssignment(ex.id).catch(() => ({ submitted: false })))
+    );
+    assignedExams.forEach((ex, idx) => {
+      const alreadySubmitted = Boolean(subChecks[idx]?.submitted);
+      const lockedByNoRetake = ex.allowRetake === false && alreadySubmitted;
       const row = document.createElement('div');
       row.className = 'lms-exam-item';
       row.innerHTML = `
@@ -364,22 +474,18 @@ export async function refreshStudentClassroomWidget() {
           <strong>📋 ${escapeHtml(ex.title)}</strong>
           <small class="muted">Mã đề: <code>${escapeHtml(ex.code)}</code> · ${ex.questionCount || 0} câu · ${ex.durationMin || 45} phút</small>
         </div>
-        <button type="button" class="btn btn--primary btn--sm">Làm đề ngay ›</button>
+        <button type="button" class="btn ${lockedByNoRetake ? 'btn--ghost' : 'btn--primary'} btn--sm" ${lockedByNoRetake ? 'disabled' : ''}>
+          ${lockedByNoRetake ? '✓ Đã nộp bài' : 'Làm đề ngay ›'}
+        </button>
       `;
       row.querySelector('button')?.addEventListener('click', async () => {
-        const questions = await loadQuestionsForAssignment(ex);
+        if (lockedByNoRetake) return;
+        const questions = await loadQuestionsForAssignment(ex, { stripAnswersForExam: true });
         if (!questions.length) {
           toastFn('Không tải được câu hỏi của đề này.', 'error');
           return;
         }
-        await startQuiz({
-          subjectId: ex.subjectId,
-          subjectName: `📋 ${ex.title}`,
-          assignmentId: ex.id,
-          analyticsTier: ex.analyticsTier || (ex.isCustomTeacherExam && ex.allowSelectiveHarvest === false ? 'basic' : 'deep'),
-          customDurationMin: ex.durationMin,
-          questions,
-        });
+        await openExamEntryConfirmation(ex, questions);
       });
       examsWrap.appendChild(row);
     });

@@ -313,6 +313,140 @@ export function getTaxonomySync() {
   return taxonomy;
 }
 
+const FALLBACK_SUBJECT_TOPICS = Object.freeze({
+  toan: [
+    { id: 'HSDH', name: 'Hàm số & ứng dụng đạo hàm', icon: '📈', desc: '', grade: 12, domain: 'Đại số & Giải tích', prereqId: 'DAOHAM11', prereqName: 'Đạo hàm, tiếp tuyến & tính đơn điệu cơ bản (Lớp 11)', keywords: ['đồng biến', 'nghịch biến', 'cực trị', 'tiệm cận', 'đồ thị hàm số'] },
+    { id: 'NHTP', name: 'Nguyên hàm – Tích phân', icon: '∫', desc: '', grade: 12, domain: 'Đại số & Giải tích', prereqId: 'DAOHAM11', prereqName: 'Bảng đạo hàm, nguyên hàm cơ bản & vi phân (Lớp 11–12)', keywords: ['nguyên hàm', 'tích phân', '\\int', 'diện tích hình phẳng', 'khối tròn xoay'] },
+    { id: 'DEM', name: 'Tổ hợp – Quy tắc đếm', icon: '🔢', desc: '', grade: 10, domain: 'Thống kê & Xác suất', prereqId: 'ALG10', prereqName: 'Tập hợp & quy tắc đếm cơ bản (Lớp 10)', keywords: ['quy tắc đếm', 'hoán vị', 'chỉnh hợp', 'tổ hợp', 'chia kẹo'] },
+    { id: 'XSCD', name: 'Xác suất cổ điển', icon: '🎲', desc: '', grade: 11, domain: 'Thống kê & Xác suất', prereqId: 'DEM', prereqName: 'Quy tắc đếm, hoán vị, chỉnh hợp & tổ hợp (Lớp 10)', keywords: ['xác suất', 'biến cố', 'xúc xắc', 'rút ngẫu nhiên'] },
+    { id: 'XSDK', name: 'Xác suất có điều kiện & Bayes', icon: '🔀', desc: '', grade: 12, domain: 'Thống kê & Xác suất', prereqId: 'XSCD', prereqName: 'Xác suất cổ điển, quy tắc cộng – nhân xác suất (Lớp 10–11)', keywords: ['xác suất có điều kiện', 'bayes', 'bernoulli'] },
+    { id: 'UDTH', name: 'Toán ứng dụng: QHTT, hệ BPT & đồ thị', icon: '🧩', desc: '', grade: 10, domain: 'Đại số & Toán thực tế', prereqId: 'ALG10', prereqName: 'Biểu diễn miền nghiệm bất phương trình bậc nhất hai ẩn (Lớp 10)', keywords: ['quy hoạch tuyến tính', 'miền nghiệm', 'hệ bất phương trình', 'đồ thị euler'] },
+    { id: 'DSTC', name: 'Dãy số – Cấp số – Tài chính', icon: '💹', desc: '', grade: 11, domain: 'Đại số & Giải tích', prereqId: 'ALG10', prereqName: 'Biến đổi đại số & hàm số sơ cấp (Lớp 10)', keywords: ['dãy số', 'cấp số cộng', 'cấp số nhân', 'giới hạn', 'lãi suất'] },
+    { id: 'HHTD', name: 'Hình học tọa độ (Oxy, Oxyz)', icon: '🧭', desc: '', grade: 12, domain: 'Hình học & Đo lường', prereqId: 'VECTO10', prereqName: 'Hệ thức lượng, vectơ & tọa độ Oxy (Lớp 10)', keywords: ['oxyz', 'mặt cầu', 'mặt phẳng', 'vectơ pháp tuyến', 'vectơ chỉ phương'] },
+    { id: 'HHKG', name: 'Hình học không gian', icon: '🧊', desc: '', grade: 11, domain: 'Hình học & Đo lường', prereqId: 'VECTO10', prereqName: 'Hệ thức lượng trong tam giác & quan hệ vuông góc cơ bản (Lớp 10–11)', keywords: ['góc nhị diện', 'khoảng cách', 'hình chóp', 'lăng trụ', 'khối đa diện'] },
+    { id: 'ALG10', name: 'Mệnh đề – Tập hợp – Hàm số bậc hai & BPT (Toán 10)', icon: '🧮', desc: '', grade: 10, domain: 'Đại số & Toán thực tế', prereqId: 'THCS_ALG', prereqName: 'Hằng đẳng thức, căn thức & phương trình bậc hai (THCS)', keywords: ['mệnh đề', 'tập hợp', 'tam thức bậc hai', 'parabol', 'bất phương trình bậc hai'] },
+    { id: 'VECTO10', name: 'Hệ thức lượng – Vectơ & Tọa độ Oxy (Toán 10)', icon: '📐', desc: '', grade: 10, domain: 'Hình học & Đo lường', prereqId: 'THCS_GEO', prereqName: 'Hệ thức lượng tam giác vuông & Đường tròn (THCS)', keywords: ['tích vô hướng', 'định lí cosin', 'định lí sin', 'oxy', 'elip', 'hypebol'] },
+    { id: 'LUONGGIAC11', name: 'Hàm số lượng giác & Phương trình lượng giác (Toán 11)', icon: '🌀', desc: '', grade: 11, domain: 'Đại số & Giải tích', prereqId: 'VECTO10', prereqName: 'Giá trị lượng giác góc từ 0° đến 180° (Lớp 10)', keywords: ['lượng giác', 'chu kì tuần hoàn', 'sin', 'cos', 'tan', 'cot'] },
+    { id: 'MULOG11', name: 'Hàm số mũ – Hàm số lôgarit & Phương trình (Toán 11)', icon: '📊', desc: '', grade: 11, domain: 'Đại số & Giải tích', prereqId: 'ALG10', prereqName: 'Phép tính lũy thừa & bất phương trình cơ bản (Lớp 10)', keywords: ['lôgarit', 'logarit', '\\log', '\\ln', 'hàm số mũ', 'phương trình mũ'] },
+    { id: 'DAOHAM11', name: 'Đạo hàm & Tiếp tuyến cơ bản (Toán 11)', icon: '✏️', desc: '', grade: 11, domain: 'Đại số & Giải tích', prereqId: 'DSTC', prereqName: 'Giới hạn hàm số & Hàm số liên tục (Lớp 11)', keywords: ['quy tắc tính đạo hàm', 'đạo hàm cấp hai', 'phương trình tiếp tuyến'] },
+    { id: 'TK1012', name: 'Thống kê mẫu số liệu ghép nhóm (Toán 10–11–12)', icon: '📉', desc: '', grade: 12, domain: 'Thống kê & Xác suất', prereqId: 'TK_BASE', prereqName: 'Số trung bình, trung vị & tứ phân vị (Lớp 10–11)', keywords: ['mẫu số liệu ghép nhóm', 'khoảng biến thiên', 'khoảng tứ phân vị', 'phương sai', 'độ lệch chuẩn'] },
+  ],
+  vatly: [
+    { id: 'COHOC10', name: 'Động học, Động lực học & Năng lượng', icon: '🚀', desc: '', grade: 10, domain: 'Cơ học & Năng lượng (Lớp 10)', prereqId: 'VL_THCS_CO', prereqName: 'Chuyển động cơ học, vận tốc & biểu diễn lực (THCS)', keywords: ['gia tốc', 'định luật newton', 'lực ma sát', 'động năng', 'thế năng', 'cơ năng', 'động lượng', 'va chạm', 'momen lực'] },
+    { id: 'DAODONG', name: 'Dao động cơ học', icon: '〰️', desc: '', grade: 11, domain: 'Dao động & Sóng (Lớp 11)', prereqId: 'COHOC10', prereqName: 'Định luật II Newton, lực đàn hồi & hàm lượng giác (Lớp 10–11)', keywords: ['dao động', 'điều hòa', 'con lắc', 'biên độ', 'tần số góc', 'chu kì dao động', 'pha ban đầu', 'cộng hưởng', 'tắt dần', 'li độ'] },
+    { id: 'SONG', name: 'Sóng cơ & Sóng điện từ', icon: '📡', desc: '', grade: 11, domain: 'Dao động & Sóng (Lớp 11)', prereqId: 'DAODONG', prereqName: 'Phương trình dao động điều hòa & độ lệch pha (Lớp 11)', keywords: ['bước sóng', 'sóng cơ', 'sóng dọc', 'sóng ngang', 'giao thoa', 'khe young', 'sóng dừng', 'bụng sóng', 'nút sóng', 'sóng điện từ'] },
+    { id: 'DIEN', name: 'Điện trường – Tụ điện & Dòng điện', icon: '🔋', desc: '', grade: 11, domain: 'Điện trường & Dòng điện (Lớp 11)', prereqId: 'COHOC10', prereqName: 'Tổng hợp vectơ lực & công của lực thế (Lớp 10)', keywords: ['điện tích', 'coulomb', 'điện trường', 'điện thế', 'hiệu điện thế', 'tụ điện', 'điện dung', 'cường độ dòng điện', 'điện trở', 'định luật ohm', 'suất điện động'] },
+    { id: 'NHIET', name: 'Vật lí nhiệt', icon: '🌡️', desc: '', grade: 12, domain: 'Nhiệt học & Khí lí tưởng (Lớp 12)', prereqId: 'COHOC10', prereqName: 'Bảo toàn năng lượng & động năng phân tử (Lớp 10)', keywords: ['nhiệt lượng', 'nội năng', 'nhiệt dung riêng', 'nóng chảy', 'hóa hơi', 'chuyển thể', 'celsius', 'kelvin'] },
+    { id: 'KHI', name: 'Khí lí tưởng', icon: '🎈', desc: '', grade: 12, domain: 'Nhiệt học & Khí lí tưởng (Lớp 12)', prereqId: 'NHIET', prereqName: 'Thang nhiệt độ tuyệt đối Kelvin & mô hình động học phân tử (Lớp 12)', keywords: ['khí lí tưởng', 'đẳng nhiệt', 'đẳng áp', 'đẳng tích', 'áp suất', 'mol khí', 'xilanh', 'pittông'] },
+    { id: 'TUTRUONG', name: 'Từ trường & cảm ứng điện từ', icon: '🧲', desc: '', grade: 12, domain: 'Từ trường & Hạt nhân (Lớp 12)', prereqId: 'DIEN', prereqName: 'Dòng điện không đổi, suất điện động & vectơ lực (Lớp 11)', keywords: ['từ trường', 'cảm ứng từ', 'từ thông', 'lực từ', 'cảm ứng điện từ', 'xoay chiều', 'cuộn dây', 'nam châm'] },
+    { id: 'HATNHAN', name: 'Vật lí hạt nhân', icon: '☢️', desc: '', grade: 12, domain: 'Từ trường & Hạt nhân (Lớp 12)', prereqId: 'COHOC10', prereqName: 'Định luật bảo toàn năng lượng, động lượng & cấu tạo nguyên tử (Lớp 10)', keywords: ['hạt nhân', 'phóng xạ', 'phân hạch', 'nhiệt hạch', 'chu kì bán rã', 'proton', 'neutron', 'amu'] },
+    { id: 'THINGHIEM', name: 'Thí nghiệm, Sai số & Đồ thị Vật lí', icon: '🔬', desc: '', grade: 12, domain: 'Thí nghiệm & Thực hành (10–11–12)', prereqId: 'COHOC10', prereqName: 'Quy tắc chữ số có nghĩa & sai số phép đo (Lớp 10)', keywords: ['sai số', 'thí nghiệm', 'dụng cụ đo', 'ampe kế', 'vôn kế', 'đồng hồ hiện số', 'cổng quang điện'] },
+  ],
+});
+
+/**
+ * Bảo đảm `taxonomy.json` và `catalog.json` đã được nạp (an toàn, không throw).
+ * @returns {Promise<Object|null>}
+ */
+export async function ensureTaxonomyLoaded() {
+  try {
+    await ensureCatalog();
+    return taxonomy;
+  } catch (err) {
+    console.warn('[data] Không nạp được taxonomy:', err);
+    return taxonomy;
+  }
+}
+
+/**
+ * Lấy danh sách metadata đầy đủ các chuyên đề của một môn học đọc động từ `taxonomy.json`
+ * (kèm khối lớp `grade`, miền `domain`, kiến thức tiên quyết `prereqName` và `keywords`).
+ * @param {string} subjectId
+ * @returns {Array<{id: string, name: string, icon: string, desc: string, grade: number, domain: string, prereqId: string, prereqName: string, keywords: string[]}>}
+ */
+export function getSubjectTopicsMeta(subjectId = 'toan') {
+  const cleanSubj = String(subjectId || 'toan').trim().toLowerCase();
+  const taxSubj = taxonomy?.subjects?.find((s) => s.id === cleanSubj);
+  const rawTopics = Array.isArray(taxSubj?.topics) && taxSubj.topics.length
+    ? taxSubj.topics
+    : (FALLBACK_SUBJECT_TOPICS[cleanSubj] || []);
+  const subjLabel = taxSubj?.name || cleanSubj.toUpperCase();
+
+  return rawTopics.map((t) => ({
+    id: String(t.id),
+    name: String(t.name || t.id),
+    icon: t.icon || '📂',
+    desc: t.desc || '',
+    grade: Number.isFinite(Number(t.grade)) ? Number(t.grade) : 12,
+    domain: t.domain || `Chuyên đề trọng tâm ${subjLabel}`,
+    prereqId: t.prereqId || `${cleanSubj.toUpperCase()}_BASE`,
+    prereqName: t.prereqName || `Kiến thức nền tảng ${subjLabel}`,
+    keywords: Array.isArray(t.keywords) ? t.keywords.map((k) => String(k).toLowerCase()) : [],
+  }));
+}
+
+/**
+ * Suy luận chuyên đề chuẩn (kèm `grade`, `domain`, `prereqName`) cho 1 câu hỏi bất kỳ
+ * dựa trên `taxonomy.json`.
+ * @param {Object|null} question
+ * @param {string} [fallbackSubjectId='toan']
+ * @returns {{subjectId: string, topicId: string, name: string, icon: string, grade: number, domain: string, prereqId: string, prereqName: string}}
+ */
+export function inferTopicFromQuestion(question, fallbackSubjectId = 'toan') {
+  const subjectId = String(question?.subjectId || fallbackSubjectId || 'toan').trim().toLowerCase();
+  const topics = getSubjectTopicsMeta(subjectId);
+  if (!topics.length) {
+    return {
+      subjectId,
+      topicId: String(question?.topicId || 'GENERAL'),
+      name: String(question?.topicName || question?.topicId || subjectId.toUpperCase()),
+      icon: '📘',
+      grade: Number(question?.grade) || 12,
+      domain: `Chuyên đề ${subjectId.toUpperCase()}`,
+      prereqId: `${subjectId.toUpperCase()}_BASE`,
+      prereqName: 'Kiến thức nền tảng THPT',
+    };
+  }
+
+  const rawTopicId = String(question?.topicId || '').trim();
+  if (rawTopicId && rawTopicId !== 'CUSTOM') {
+    const exact = topics.find((t) => t.id === rawTopicId);
+    if (exact) return { subjectId, topicId: exact.id, ...exact };
+  }
+
+  const text = `${question?.question || ''} ${question?.explanation || ''}`.toLowerCase();
+  const explicitGrade = Number(question?.grade);
+
+  let best = null;
+  let bestScore = -1;
+
+  for (const t of topics) {
+    let score = 0;
+    for (const kw of t.keywords) {
+      if (kw && text.includes(kw)) {
+        score += kw.length >= 6 ? 3 : 2;
+      }
+    }
+    if (Number.isFinite(explicitGrade) && explicitGrade > 0 && t.grade === explicitGrade) {
+      score += 1.5;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = t;
+    }
+  }
+
+  if (!best || bestScore <= 0) {
+    if (Number.isFinite(explicitGrade) && explicitGrade > 0) {
+      best = topics.find((t) => t.grade === explicitGrade) || topics[0];
+    } else {
+      best = topics[0];
+    }
+  }
+
+  return { subjectId, topicId: best.id, ...best };
+}
+
 /**
  * Tải danh sách môn (chỉ môn có câu hỏi) vào `state.subjects`.
  * @returns {Promise<Array<{id: string, name: string, icon: string, total: number}>>}
@@ -352,12 +486,12 @@ export function getLevelName(levelId) {
  * @param {string} subjectId
  * @returns {Promise<TopicInfo[]>}
  */
-export async function loadTopics(subjectId) {
+export async function loadTopics(subjectId, { includeEmpty = false } = {}) {
   await ensureCatalog();
   const subj = taxonomy.subjects.find((s) => s.id === subjectId);
   if (!subj) return [];
 
-  return subj.topics
+  const list = subj.topics
     .map((t) => {
       const levels = taxonomy.levels
         .map((lv) => {
@@ -370,11 +504,14 @@ export async function loadTopics(subjectId) {
         name: t.name,
         icon: t.icon || '📂',
         desc: t.desc || '',
+        grade: Number.isFinite(Number(t.grade)) ? Number(t.grade) : 12,
+        domain: t.domain || '',
         total: levels.reduce((sum, l) => sum + l.count, 0),
         levels,
       };
-    })
-    .filter((t) => t.total > 0);
+    });
+
+  return includeEmpty ? list : list.filter((t) => t.total > 0);
 }
 
 /**

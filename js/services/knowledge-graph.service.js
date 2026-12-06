@@ -24,7 +24,7 @@
 
 import { auth } from '../core/firebase.js';
 import { getState } from '../core/state.js';
-import { getTaxonomySync } from './data.service.js';
+import { getTaxonomySync, getSubjectTopicsMeta, inferTopicFromQuestion } from './data.service.js';
 import {
   getSavedAiProxyUrl,
   saveAiProxyUrl,
@@ -32,8 +32,6 @@ import {
 } from '../core/ai-config.js';
 import { isOnline } from './offline.service.js';
 
-const NEURAL_WEIGHTS_URL = 'data/ai-neural-weights.json';
-const USER_WEIGHTS_PREFIX = 'thkc_mlp_weights_';
 const ATTEMPT_REPORT_CACHE_PREFIX = 'thkc_attempt_ai_report_';
 const LOCAL_EXPLAIN_CACHE_PREFIX = 'thkc_explain_cache_';
 
@@ -350,8 +348,32 @@ KNOWLEDGE_GRAPH.toan.domains.forEach((dom) => {
   });
 });
 
-export function getTopicMetadata(topicId) {
-  return TOPIC_LOOKUP.get(topicId) || null;
+export function getTopicMetadata(topicId, subjectId = null) {
+  const fromMath = TOPIC_LOOKUP.get(topicId);
+  if (fromMath && (!subjectId || subjectId === 'toan')) return fromMath;
+
+  const cleanId = String(topicId || '');
+  let subj = subjectId;
+  let rawTopicCode = cleanId;
+  if (!subj && cleanId.includes('_')) {
+    const idx = cleanId.indexOf('_');
+    subj = cleanId.slice(0, idx);
+    rawTopicCode = cleanId.slice(idx + 1);
+  }
+  if (subj) {
+    const meta = getSubjectTopicsMeta(subj).find((t) => t.id === rawTopicCode || `${subj}_${t.id}` === cleanId);
+    if (meta) {
+      return {
+        id: `${subj}_${meta.id}`,
+        name: meta.name,
+        grade: meta.grade,
+        domain: meta.domain,
+        prereqId: meta.prereqId,
+        prereqName: meta.prereqName,
+      };
+    }
+  }
+  return fromMath || null;
 }
 
 /* --------------------------------------------------------------------------
@@ -473,27 +495,53 @@ const SKILL_FEATURE_IDX = Object.freeze({
 });
 
 /**
- * Ánh xạ câu hỏi vào đồ thị tri thức theo nhãn vi chủ đề `skill` đã gắn sẵn trong ngân hàng câu hỏi
- * (câu không có nhãn — VD đề giáo viên tự nhập — rơi về nút nền tảng mặc định).
+ * Ánh xạ câu hỏi thuộc BẤT KỲ môn nào vào nút đồ thị tri thức tương ứng.
+ * - Với Toán: ưu tiên `q.skill` nếu thuộc cây Toán 5 miền; nếu không (VD Toán 10–11 hoặc đề GV), dùng `inferTopicFromQuestion`.
+ * - Với Vật lý & các môn khác: dùng `inferTopicFromQuestion` từ `taxonomy.json` kèm `prereqName` chuẩn.
  * @param {Object|null} q
+ * @param {string} [fallbackSubjectId='toan']
  */
-export function mapQuestionToGraphTopic(q) {
-  const meta = q && q.skill ? TOPIC_LOOKUP.get(q.skill) : null;
-  if (!meta) return { domainId: 'toan_daiso', chapterId: 'ds_nentang_10_11', topicId: 'hs_bac123', featureIdx: 0 };
+export function mapQuestionToGraphTopic(q, fallbackSubjectId = 'toan') {
+  const subj = String(q?.subjectId || fallbackSubjectId || 'toan').toLowerCase();
+  if (subj === 'toan') {
+    const meta = q && q.skill ? TOPIC_LOOKUP.get(q.skill) : null;
+    if (meta) {
+      return {
+        subjectId: 'toan',
+        domainId: meta.domainId,
+        chapterId: meta.chapterId,
+        topicId: meta.id,
+        topicMeta: meta,
+        featureIdx: SKILL_FEATURE_IDX[meta.id] ?? 0,
+      };
+    }
+  }
+
+  const inferred = inferTopicFromQuestion(q, subj);
+  const nodeId = `${subj}_${inferred.topicId}`;
   return {
-    domainId: meta.domainId,
-    chapterId: meta.chapterId,
-    topicId: meta.id,
-    featureIdx: SKILL_FEATURE_IDX[meta.id] ?? 0,
+    subjectId: subj,
+    domainId: `${subj}_core`,
+    chapterId: `${subj}_ch_${inferred.grade || 12}`,
+    topicId: nodeId,
+    topicMeta: {
+      id: nodeId,
+      name: inferred.name,
+      grade: inferred.grade,
+      domain: inferred.domain,
+      prereqId: inferred.prereqId,
+      prereqName: inferred.prereqName,
+    },
+    featureIdx: 0,
   };
 }
 
 /* --------------------------------------------------------------------------
-   5. LONGITUDINAL STUDENT PROFILE & COGNITIVE WATCHLIST (NỐI GIỮA CÁC ĐỀ)
+   5. LONGITUDINAL STUDENT PROFILE & COGNITIVE WATCHLIST (TÁCH ĐỘC LẬP TỪNG MÔN)
    -------------------------------------------------------------------------- */
 
-export function ensureLongitudinalProfile(aiModel) {
-  const defaults = {
+function createDefaultLongitudinalShape() {
+  return {
     testsCompleted: 0,
     avgScore10: 0,
     axesEma: {
@@ -518,20 +566,189 @@ export function ensureLongitudinalProfile(aiModel) {
     },
     lastSessionDiff: null,
   };
-  const cur = aiModel.longitudinal && typeof aiModel.longitudinal === 'object' ? aiModel.longitudinal : {};
-  aiModel.longitudinal = {
+}
+
+function normalizeLongitudinalShape(cur = {}) {
+  const defaults = createDefaultLongitudinalShape();
+  const safeCur = cur && typeof cur === 'object' ? cur : {};
+  return {
     ...defaults,
-    ...cur,
-    axesEma: { ...defaults.axesEma, ...(cur.axesEma || {}) },
-    prevAxesEma: { ...defaults.prevAxesEma, ...(cur.prevAxesEma || {}) },
-    knowledgeNodes: cur.knowledgeNodes && typeof cur.knowledgeNodes === 'object' ? cur.knowledgeNodes : {},
+    ...safeCur,
+    axesEma: { ...defaults.axesEma, ...(safeCur.axesEma || {}) },
+    prevAxesEma: { ...defaults.prevAxesEma, ...(safeCur.prevAxesEma || {}) },
+    knowledgeNodes: safeCur.knowledgeNodes && typeof safeCur.knowledgeNodes === 'object' ? safeCur.knowledgeNodes : {},
     watchlist: {
-      slips: cur.watchlist?.slips && typeof cur.watchlist.slips === 'object' ? cur.watchlist.slips : {},
-      luckyGuesses: cur.watchlist?.luckyGuesses && typeof cur.watchlist.luckyGuesses === 'object' ? cur.watchlist.luckyGuesses : {},
-      prerequisites: cur.watchlist?.prerequisites && typeof cur.watchlist.prerequisites === 'object' ? cur.watchlist.prerequisites : {},
+      slips: safeCur.watchlist?.slips && typeof safeCur.watchlist.slips === 'object' ? safeCur.watchlist.slips : {},
+      luckyGuesses: safeCur.watchlist?.luckyGuesses && typeof safeCur.watchlist.luckyGuesses === 'object' ? safeCur.watchlist.luckyGuesses : {},
+      prerequisites: safeCur.watchlist?.prerequisites && typeof safeCur.watchlist.prerequisites === 'object' ? safeCur.watchlist.prerequisites : {},
     },
   };
+}
+
+export function ensureLongitudinalProfile(aiModel, subjectId = null) {
+  if (subjectId) {
+    return ensureSubjectLongitudinalProfile(aiModel, subjectId).longitudinal;
+  }
+  aiModel.longitudinal = normalizeLongitudinalShape(aiModel.longitudinal);
   return aiModel.longitudinal;
+}
+
+/**
+ * Đảm bảo nhánh Hồ sơ Dọc riêng cho từng môn học (`aiModel.subjects[subjectId]`).
+ * @param {Object} aiModel
+ * @param {string} [subjectId='toan']
+ * @param {{createIfMissing?: boolean}} [opts]
+ */
+export function ensureSubjectLongitudinalProfile(aiModel, subjectId = 'toan', { createIfMissing = true } = {}) {
+  const subj = String(subjectId || 'toan').toLowerCase();
+  if (!aiModel || typeof aiModel !== 'object') {
+    return {
+      longitudinal: createDefaultLongitudinalShape(),
+      graphTopicStats: {},
+      graphOpStats: {
+        modeling: { attempts: 0, correct: 0 },
+        calculation: { attempts: 0, correct: 0 },
+        spatial: { attempts: 0, correct: 0 },
+      },
+    };
+  }
+
+  if (!createIfMissing && (!aiModel.subjects || !aiModel.subjects[subj])) {
+    // Tương thích ngược: chỉ dùng nhánh gốc cũ cho môn Toán nếu `subjects.toan` chưa được tạo
+    if (subj === 'toan' && aiModel.longitudinal && (aiModel.longitudinal.testsCompleted || 0) > 0) {
+      return {
+        longitudinal: normalizeLongitudinalShape(aiModel.longitudinal),
+        graphTopicStats: aiModel.graphTopicStats || {},
+        graphOpStats: aiModel.graphOpStats || {
+          modeling: { attempts: 0, correct: 0 },
+          calculation: { attempts: 0, correct: 0 },
+          spatial: { attempts: 0, correct: 0 },
+        },
+      };
+    }
+    return {
+      longitudinal: createDefaultLongitudinalShape(),
+      graphTopicStats: {},
+      graphOpStats: {
+        modeling: { attempts: 0, correct: 0 },
+        calculation: { attempts: 0, correct: 0 },
+        spatial: { attempts: 0, correct: 0 },
+      },
+    };
+  }
+
+  aiModel.subjects = aiModel.subjects && typeof aiModel.subjects === 'object' ? aiModel.subjects : {};
+  if (!aiModel.subjects[subj] || typeof aiModel.subjects[subj] !== 'object') {
+    const legacySeed = subj === 'toan' && aiModel.longitudinal ? aiModel.longitudinal : {};
+    aiModel.subjects[subj] = {
+      longitudinal: normalizeLongitudinalShape(legacySeed),
+      graphTopicStats: subj === 'toan' && aiModel.graphTopicStats ? { ...aiModel.graphTopicStats } : {},
+      graphOpStats: subj === 'toan' && aiModel.graphOpStats
+        ? { ...aiModel.graphOpStats }
+        : {
+            modeling: { attempts: 0, correct: 0 },
+            calculation: { attempts: 0, correct: 0 },
+            spatial: { attempts: 0, correct: 0 },
+          },
+    };
+  } else {
+    const br = aiModel.subjects[subj];
+    br.longitudinal = normalizeLongitudinalShape(br.longitudinal);
+    br.graphTopicStats = br.graphTopicStats && typeof br.graphTopicStats === 'object' ? br.graphTopicStats : {};
+    br.graphOpStats = br.graphOpStats && typeof br.graphOpStats === 'object'
+      ? br.graphOpStats
+      : {
+          modeling: { attempts: 0, correct: 0 },
+          calculation: { attempts: 0, correct: 0 },
+          spatial: { attempts: 0, correct: 0 },
+        };
+  }
+
+  return aiModel.subjects[subj];
+}
+
+/**
+ * Chuẩn hóa thời gian mỗi câu: tránh bắt nhầm lỗi vội vàng khi học sinh làm trên giấy / cuộn trang đọc đề.
+ * Nếu tổng thời gian thực tế đủ dài (`avg >= 14s`) nhưng có nhiều câu bị ghi < 4s do bấm nhanh sau khi giải nháp,
+ * phân bổ lại thời gian theo trọng số độ khó và dạng thức câu hỏi.
+ * @param {Array<Object>} questions
+ * @param {Object} details
+ * @param {Object} rawTimeMap
+ * @param {number} totalDurationSec
+ * @returns {Record<string, number>}
+ */
+export function normalizeQuestionTimes(questions = [], details = {}, rawTimeMap = {}, totalDurationSec = 0) {
+  const out = {};
+  if (!Array.isArray(questions) || !questions.length) return out;
+
+  const totalDur = Math.max(questions.length * 3, Number(totalDurationSec) || 0);
+  const answeredCount = questions.filter((q) => details?.[q.key]?.answered).length || questions.length;
+  const avgPerAnswered = totalDur / Math.max(1, answeredCount);
+
+  let rawSum = 0;
+  let fastClicksOnLongSession = 0;
+  let maxSingleRaw = 0;
+
+  for (const q of questions) {
+    const t = Math.min(MAX_QUESTION_TIME_SEC, Math.max(0, Number(rawTimeMap?.[q.key]) || 0));
+    rawSum += t;
+    if (t > maxSingleRaw) maxSingleRaw = t;
+    if (details?.[q.key]?.answered && t > 0 && t < 4) {
+      fastClicksOnLongSession += 1;
+    }
+  }
+
+  const hasScrollSkew =
+    (avgPerAnswered >= 14 && fastClicksOnLongSession >= 2) ||
+    (questions.length >= 5 && totalDur > 0 && maxSingleRaw > totalDur * 0.45) ||
+    (totalDur >= 60 && rawSum < totalDur * 0.35);
+
+  if (!hasScrollSkew && rawSum > 0) {
+    for (const q of questions) {
+      const t = Number(rawTimeMap?.[q.key]);
+      out[q.key] = Math.min(MAX_QUESTION_TIME_SEC, Math.max(1, Number.isFinite(t) && t > 0 ? t : avgPerAnswered));
+    }
+    return out;
+  }
+
+  const levelWeights = { NB: 1.0, TH: 1.35, VD: 1.9, VDC: 2.6 };
+  const weights = questions.map((q) => {
+    const lv = q?.levelId || 'TH';
+    const baseW = levelWeights[lv] || 1.35;
+    const typeMul = q?.type === 'truefalse' ? 1.8 : q?.type === 'short' ? 1.6 : 1.0;
+    return baseW * typeMul;
+  });
+  const sumW = weights.reduce((s, w) => s + w, 0) || 1;
+
+  questions.forEach((q, idx) => {
+    const est = (totalDur * weights[idx]) / sumW;
+    out[q.key] = Math.round(Math.min(MAX_QUESTION_TIME_SEC, Math.max(2, est)) * 10) / 10;
+  });
+  return out;
+}
+
+/**
+ * Thước đo năng lực tổng hợp duy nhất (`theta` in [-3.0, +3.0]) từ các nút kiến thức trong môn.
+ * @param {Object} subjectLongProfile
+ * @returns {number}
+ */
+export function computeUnifiedSubjectTheta(subjectLongProfile) {
+  const nodes = Object.values(subjectLongProfile?.knowledgeNodes || {});
+  const now = Date.now();
+  let weightedSum = 0;
+  let weightTotal = 0;
+
+  for (const node of nodes) {
+    const attempts = Number(node?.attempts) || 0;
+    if (attempts <= 0) continue;
+    const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
+    const w = Math.max(0.2, Math.min(1.0, attempts / 5));
+    weightedSum += decayed.decayedTheta * w;
+    weightTotal += w;
+  }
+
+  if (weightTotal <= 0) return 0.0;
+  return clampTheta(weightedSum / weightTotal);
 }
 
 /**
@@ -540,9 +757,11 @@ export function ensureLongitudinalProfile(aiModel) {
  * Chạy 100% cục bộ trong < 10ms, KHÔNG gọi Gemini API (Lazy Loading).
  */
 export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLevelFn) {
-  const longProfile = ensureLongitudinalProfile(aiModel);
-  const topicStats = aiModel.graphTopicStats || {};
-  const opStats = aiModel.graphOpStats || {
+  const subjectId = String(fullResult.subjectId || 'toan').toLowerCase();
+  const subjBranch = ensureSubjectLongitudinalProfile(aiModel, subjectId, { createIfMissing: true });
+  const longProfile = subjBranch.longitudinal;
+  const topicStats = subjBranch.graphTopicStats || {};
+  const opStats = subjBranch.graphOpStats || {
     modeling: { attempts: 0, correct: 0 },
     calculation: { attempts: 0, correct: 0 },
     spatial: { attempts: 0, correct: 0 },
@@ -550,10 +769,14 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
 
   const questions = Array.isArray(fullResult.questions) ? fullResult.questions : [];
   const details = fullResult.details || {};
-  const timeMap = fullResult.timePerQuestion || {};
+  const normalizedTimes = normalizeQuestionTimes(
+    questions,
+    details,
+    fullResult.timePerQuestion || {},
+    fullResult.durationSec
+  );
   const now = Date.now();
   const testsCompletedBefore = Number(longProfile.testsCompleted) || 0;
-  const isMathQuiz = (fullResult.subjectId || 'toan') === 'toan';
 
   // Lưu lại snapshot 5 trục cũ trước khi cập nhật bài mới
   const prevAxesSnapshot = { ...(longProfile.axesEma || {}) };
@@ -600,49 +823,11 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
     if (!det) return;
 
     const level = typeof inferLevelFn === 'function' ? inferLevelFn(q, idx) : 'TH';
-    const rawSpentSec = Number(timeMap[q.key]) || fallbackAvgSec;
+    const rawSpentSec = Number(normalizedTimes[q.key]) || fallbackAvgSec;
     const spentSec = Math.min(MAX_QUESTION_TIME_SEC, Math.max(1, rawSpentSec));
 
-    // Các môn ngoài Toán: chỉ cập nhật 5 trục phẩm chất làm bài chung, không làm nhiễm đồ thị Toán
-    if (!isMathQuiz) {
-      if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
-        const userAnsObj = det.userAnswer && typeof det.userAnswer === 'object' ? det.userAnswer : {};
-        q.statements.forEach((s) => {
-          const sId = String(s.id || 'a').toLowerCase();
-          const picked = userAnsObj[s.id];
-          const stmtCorrect = typeof picked === 'boolean' && picked === s.answer;
-          if (sId === 'a' || sId === 'b') {
-            easyAttempted += 1;
-            if (!stmtCorrect && spentSec < 12) easySlips += 1;
-          } else {
-            hardAttempted += 1;
-            if (stmtCorrect) hardCorrect += 1;
-          }
-        });
-        if (spentSec >= 45 && spentSec <= MAX_QUESTION_TIME_SEC) pacingGoodCount += 1;
-      } else {
-        const formatGroup = q.type === 'short' || q.part === 3 ? FIXED_IRT_3PL_PARAMS.short : FIXED_IRT_3PL_PARAMS.mcq;
-        const qParams = formatGroup[level] || formatGroup.TH;
-        const isCorrect = Boolean(det.isCorrect);
-        if (spentSec >= qParams.expectedSec * 0.35 && spentSec <= Math.min(MAX_QUESTION_TIME_SEC, qParams.expectedSec * 2.2)) {
-          pacingGoodCount += 1;
-        }
-        if (level === 'NB' || level === 'TH') {
-          easyAttempted += 1;
-          if (!isCorrect && spentSec < 12) {
-            easySlips += 1;
-            consistencyPenalty += 0.15;
-          }
-        } else {
-          hardAttempted += 1;
-          if (isCorrect) hardCorrect += 1;
-        }
-      }
-      return;
-    }
-
-    const mapped = mapQuestionToGraphTopic(q);
-    const topicMeta = getTopicMetadata(mapped.topicId) || { id: mapped.topicId, name: mapped.topicId, prereqName: 'Kiến thức nền tảng THPT' };
+    const mapped = mapQuestionToGraphTopic(q, subjectId);
+    const topicMeta = mapped.topicMeta || getTopicMetadata(mapped.topicId, subjectId) || { id: mapped.topicId, name: mapped.topicId, prereqName: 'Kiến thức nền tảng THPT' };
 
     const node = longProfile.knowledgeNodes[mapped.topicId] || {
       topicId: mapped.topicId,
@@ -681,11 +866,13 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
     if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
       // BẢN VÁ KỸ THUẬT #3: Mỗi mệnh đề Đúng/Sai a, b, c, d có c_i = 0.45
       const userAnsObj = det.userAnswer && typeof det.userAnswer === 'object' ? det.userAnswer : {};
+      const stmtSec = spentSec / q.statements.length;
       q.statements.forEach((s) => {
         const sId = String(s.id || 'a').toLowerCase();
         const sParams = FIXED_IRT_3PL_PARAMS.truefalse_statement[sId] || FIXED_IRT_3PL_PARAMS.truefalse_statement.b;
         const picked = userAnsObj[s.id];
-        const stmtCorrect = typeof picked === 'boolean' && picked === s.answer;
+        if (typeof picked !== 'boolean') return; // Không phạt mệnh đề học sinh chưa làm
+        const stmtCorrect = picked === s.answer;
 
         node.theta = updateThetaIrt3pl(node.theta, stmtCorrect, sParams, node.attempts);
         node.attempts += 1;
@@ -693,7 +880,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
 
         if (sId === 'a' || sId === 'b') {
           easyAttempted += 1;
-          if (!stmtCorrect && node.theta >= 0.25) {
+          if (!stmtCorrect && (node.theta >= 0.25 || stmtSec < 8)) {
             easySlips += 1;
             touch.easyWrong += 1;
           } else if (stmtCorrect) {
@@ -705,7 +892,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
         }
       });
       node.pointsSum += Number(det.points) || 0;
-      if (spentSec >= 45 && spentSec <= MAX_QUESTION_TIME_SEC) {
+      if (spentSec >= 35 && spentSec <= MAX_QUESTION_TIME_SEC) {
         pacingGoodCount += 1;
       }
     } else {
@@ -781,6 +968,10 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
     }
   });
 
+  subjBranch.graphTopicStats = topicStats;
+  subjBranch.graphOpStats = opStats;
+  // Giữ tham chiếu ở gốc cho tương thích ngược với các view hiện tại
+  aiModel.longitudinal = longProfile;
   aiModel.graphTopicStats = topicStats;
   aiModel.graphOpStats = opStats;
 
@@ -874,7 +1065,9 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
   });
 
   // 4) Cập nhật EMA cho 5 Trục Phẩm Chất Làm Bài Chuẩn ĐGNL
-  const sessionAccuracy = fullResult.total > 0 ? (fullResult.earnedPoints ?? fullResult.correct) / fullResult.total : 0.5;
+  const sessionAccuracy = Number(fullResult.maxPoints) > 0
+    ? Math.min(1, Math.max(0, (Number(fullResult.earnedPoints) || 0) / Number(fullResult.maxPoints)))
+    : (fullResult.total > 0 ? Math.min(1, (Number(fullResult.correct) || 0) / fullResult.total) : 0.5);
   const sessionCarefulness = easyAttempted > 0 ? Math.max(0.1, 1 - (easySlips / easyAttempted)) : prevAxesSnapshot.carefulness;
   const sessionConsistency = Math.max(0.15, Math.min(0.98, 1 - consistencyPenalty));
   const sessionPacing = questions.length > 0 ? Math.max(0.2, Math.min(0.98, pacingGoodCount / questions.length)) : prevAxesSnapshot.pacing;
@@ -958,50 +1151,11 @@ let baseWeightsCache = null;
 export { getSavedAiProxyUrl, saveAiProxyUrl, invokeGeminiSingleKeyWithRetry };
 
 export async function loadNeuralWeights() {
-  const uid = auth.currentUser?.uid || getState('user')?.uid;
-  if (uid) {
-    try {
-      const raw = localStorage.getItem(`${USER_WEIGHTS_PREFIX}${uid}`);
-      if (raw) return JSON.parse(raw);
-    } catch { /* ignore */ }
-  }
-  if (baseWeightsCache) return structuredClone(baseWeightsCache);
-  try {
-    const res = await fetch(NEURAL_WEIGHTS_URL);
-    if (res.ok) {
-      baseWeightsCache = await res.json();
-      return structuredClone(baseWeightsCache);
-    }
-  } catch { /* ignore */ }
   return null;
 }
 
-export function runNeuralForward(x, weights) {
-  if (!weights || !Array.isArray(weights.W1) || !Array.isArray(weights.W2)) return null;
-  const { W1, b1, W2, b2 } = weights;
-  const h = W1.map((row, j) => {
-    let z = b1[j] || 0;
-    for (let i = 0; i < x.length; i += 1) z += (row[i] || 0) * (x[i] ?? 0.5);
-    return Math.tanh(Math.max(-10, Math.min(10, z)));
-  });
-  const out = W2.map((row, k) => {
-    let z = b2[k] || 0;
-    for (let j = 0; j < h.length; j += 1) z += (row[j] || 0) * h[j];
-    const s = 1 / (1 + Math.exp(-Math.max(-15, Math.min(15, z))));
-    return Math.round(s * 1000) / 1000;
-  });
-
-  return {
-    outputVector: out,
-    predictions: {
-      toan_so: out[0],
-      toan_hinh: out[1],
-      toan_thongke: out[2],
-      tp_chuyendong_pred: out[3],
-      oxyz_pred: out[4],
-      thpt_score_10: Math.round(out[5] * 100) / 10,
-    },
-  };
+export function runNeuralForward() {
+  return null;
 }
 
 /* --------------------------------------------------------------------------
@@ -1009,40 +1163,75 @@ export function runNeuralForward(x, weights) {
    -------------------------------------------------------------------------- */
 
 export function buildEvaluatedKnowledgeTree(aiModel, subjectId = 'toan') {
-  const longProfile = ensureLongitudinalProfile(aiModel);
+  const cleanSubj = String(subjectId || 'toan').toLowerCase();
+  const subjBranch = ensureSubjectLongitudinalProfile(aiModel, cleanSubj, { createIfMissing: false });
+  const longProfile = subjBranch.longitudinal;
   const nodesMap = longProfile.knowledgeNodes || {};
-  const topicStats = aiModel?.graphTopicStats || {};
-  const opStats = aiModel?.graphOpStats || {};
+  const topicStats = subjBranch.graphTopicStats || {};
+  const opStats = subjBranch.graphOpStats || {};
   const featureSums = new Array(9).fill(0);
   const featureCounts = new Array(9).fill(0);
   const now = Date.now();
 
-  let domainsList = KNOWLEDGE_GRAPH[subjectId]?.domains;
+  let domainsList = KNOWLEDGE_GRAPH[cleanSubj]?.domains;
   if (!Array.isArray(domainsList)) {
-    const tax = getTaxonomySync();
-    const subj = tax?.subjects?.find((s) => s.id === subjectId);
-    const topics = Array.isArray(subj?.topics) ? subj.topics : [];
-    domainsList = [
-      {
-        id: `${subjectId}_core`,
-        name: subj?.name || subjectId.toUpperCase(),
-        icon: subj?.icon || '📚',
+    const topics = getSubjectTopicsMeta(cleanSubj);
+    const subjMeta = getTaxonomySync()?.subjects?.find((s) => s.id === cleanSubj);
+    const byDomain = new Map();
+    topics.forEach((t) => {
+      const domName = t.domain || `Chuyên đề trọng tâm ${subjMeta?.name || cleanSubj.toUpperCase()}`;
+      if (!byDomain.has(domName)) byDomain.set(domName, []);
+      byDomain.get(domName).push({
+        id: `${cleanSubj}_${t.id}`,
+        name: t.name,
+        lessonIds: [t.id],
+        grade: t.grade,
+        featureIdx: 0,
+        prereqId: t.prereqId,
+        prereqName: t.prereqName,
+      });
+    });
+
+    let domIdx = 0;
+    domainsList = [...byDomain.entries()].map(([domName, domTopics]) => {
+      domIdx += 1;
+      return {
+        id: `${cleanSubj}_dom_${domIdx}`,
+        name: domName,
+        icon: subjMeta?.icon || '📚',
         chapters: [
           {
-            id: `${subjectId}_ch1`,
-            name: 'Hệ thống chuyên đề trọng tâm',
-            topics: topics.map((t) => ({
-              id: `${subjectId}_${t.id}`,
-              name: t.name,
-              lessonIds: [t.id],
-              featureIdx: 0,
-              prereqId: `${subjectId}_base`,
-              prereqName: `Kiến thức nền tảng ${subj?.name || ''}`,
-            })),
+            id: `${cleanSubj}_ch_${domIdx}`,
+            name: domName,
+            topics: domTopics,
           },
         ],
-      },
-    ];
+      };
+    });
+  } else if (cleanSubj === 'toan') {
+    const extraTopics = getSubjectTopicsMeta('toan')
+      .filter((t) => ['ALG10', 'VECTO10', 'LUONGGIAC11', 'MULOG11', 'DAOHAM11', 'TK1012'].includes(t.id))
+      .map((t) => ({
+        id: `toan_${t.id}`,
+        name: t.name,
+        lessonIds: [t.id],
+        grade: t.grade,
+        featureIdx: 0,
+        prereqId: t.prereqId,
+        prereqName: t.prereqName,
+      }));
+    const hasExtraActivity = extraTopics.some((tp) => (nodesMap[tp.id]?.attempts || 0) > 0);
+    if (hasExtraActivity) {
+      domainsList = [
+        ...domainsList,
+        {
+          id: 'toan_10_11_extra',
+          name: '6. Chuyên đề Nền tảng Lớp 10 – 11 & Thống kê',
+          icon: '📘',
+          chapters: [{ id: 'toan_ch_10_11', name: 'Chuyên đề Toán 10 – 11 & Thống kê ghép nhóm', topics: extraTopics }],
+        },
+      ];
+    }
   }
 
   const tree = domainsList.map((dom) => {
@@ -1159,10 +1348,9 @@ export function buildEvaluatedKnowledgeTree(aiModel, subjectId = 'toan') {
  * - LAZY LOADING: Mặc định `callLlm = false` khi chỉ mở màn hình; chỉ khi người dùng bấm nút
  *   "🧠 Xem Gia sư AI Nhận xét Tiến trình" (`forceLlm = true`) mới gọi Gemini API.
  */
-export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } = {}) {
-  const { tree, featureVector, opStats, longProfile } = buildEvaluatedKnowledgeTree(aiModel);
-  const weights = await loadNeuralWeights();
-  const neuralResult = runNeuralForward(featureVector, weights);
+export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false, subjectId = null } = {}) {
+  const activeSubj = String(subjectId || aiModel?.lastActiveSubjectId || 'toan').toLowerCase();
+  const { tree, featureVector, opStats, longProfile } = buildEvaluatedKnowledgeTree(aiModel, activeSubj);
 
   const sessionDiff = longProfile.lastSessionDiff || {
     attemptId: `att_init_${longProfile.testsCompleted || 0}`,
@@ -1190,7 +1378,7 @@ export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } =
   };
 
   const uid = auth.currentUser?.uid || getState('user')?.uid || 'anon';
-  const personalAttemptCacheKey = `${ATTEMPT_REPORT_CACHE_PREFIX}${uid}_${sessionDiff.attemptId}`;
+  const personalAttemptCacheKey = `${ATTEMPT_REPORT_CACHE_PREFIX}${uid}_${activeSubj}_${sessionDiff.attemptId}`;
 
   // 1) Kiểm tra cache theo `attemptId` trong hồ sơ cục bộ của chính học sinh đó (F5 không tốn API)
   let cachedPersonalReport = null;
@@ -1201,8 +1389,8 @@ export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } =
 
   let llmReport = cachedPersonalReport;
   let engineSource = cachedPersonalReport
-    ? 'Gemini 3.5 Flash-Lite (Đã lưu theo AttemptId trong hồ sơ cá nhân)'
-    : 'IRT 3PL + Sổ Theo Dõi Nhận Thức (Bấm nút để gọi Gia sư Gemini)';
+    ? 'Gia sư AI Gemini (Đã lưu theo AttemptId trong hồ sơ cá nhân)'
+    : 'IRT 3PL + Sổ Theo Dõi Hành Vi Học Tập';
 
   // 2) Lazy Loading: Chỉ gọi Gemini khi học sinh chủ động bấm nút (`forceLlm === true`) và chưa có cache cho attemptId này
   if (forceLlm && !llmReport) {
@@ -1252,21 +1440,14 @@ export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } =
     }
   }
 
-  const finalReport = llmReport || buildLongitudinalWatchlistReport(tree, longProfile, sessionDiff, neuralResult);
+  const finalReport = llmReport || buildLongitudinalWatchlistReport(tree, longProfile, sessionDiff);
 
   return {
     tree,
     longProfile,
     sessionDiff,
-    neuralResult,
-    neuralMeta: weights
-      ? {
-          modelName: weights.modelName,
-          architecture: weights.architecture,
-          totalParameters: weights.totalParameters,
-          validationMAE: weights.validationMAE,
-        }
-      : null,
+    neuralResult: null,
+    neuralMeta: null,
     report: finalReport,
     engineSource,
     hasCachedLlm: Boolean(llmReport),
@@ -1274,7 +1455,7 @@ export async function runDeepCognitiveEvaluation(aiModel, { forceLlm = false } =
   };
 }
 
-function buildLongitudinalWatchlistReport(tree, longProfile, sessionDiff, neuralResult) {
+function buildLongitudinalWatchlistReport(tree, longProfile, sessionDiff) {
   const testedDomains = tree.filter((d) => d.masteryPercent !== null);
   const isFirst = (longProfile.testsCompleted || 0) <= 1;
 

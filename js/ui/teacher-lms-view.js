@@ -44,7 +44,21 @@ import {
   toggleAssignmentStatus,
   setSubmissionApprovalStatus,
   fetchSubmissionsAndAnalyzeClass,
+  releaseAssignmentResults,
+  regradeAssignmentSubmissions,
+  fetchClassByIdForStudent,
+  parseRosterTextToMap,
+  updateClassroomRoster,
+  reassignStudentRosterCode,
+  generateQrSvg,
 } from '../services/classroom.service.js';
+import {
+  analyzeRosterSubmissionStatus,
+  buildMultiExamClassGradebook,
+  formatGradebookCsv,
+  renderExamRosterAndControlsHtml,
+  renderMultiExamGradebookHtml,
+} from './teacher-gradebook.js';
 import { ADMIN_EMAIL } from '../core/firebase.js';
 import {
   loadQuestionsByKeys,
@@ -62,6 +76,53 @@ const loadHarvester = () => import('../services/question-harvester.service.js');
 let toastFn = () => {};
 let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận thao tác?');
 let activeTeacherExamId = null;
+let csvPrivacyMode = 'anonymous';
+let lastMultiGradebook = null;
+
+function syncPrivacyModeControls(nextMode) {
+  csvPrivacyMode = nextMode === 'named' ? 'named' : 'anonymous';
+  const topSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('csv-privacy-mode-select'));
+  if (topSel && topSel.value !== csvPrivacyMode) topSel.value = csvPrivacyMode;
+  const inlineSel = /** @type {HTMLSelectElement|null} */ (document.querySelector('[data-gb-privacy-mode]'));
+  if (inlineSel && inlineSel.value !== csvPrivacyMode) inlineSel.value = csvPrivacyMode;
+  const multiBtn = document.querySelector('[data-gb-action="export-khkt-multi"]');
+  if (multiBtn) {
+    multiBtn.textContent = `📊 Xuất CSV Đa Đề (${csvPrivacyMode === 'named' ? 'Có tên HS' : 'Ẩn danh HS01..'})`;
+  }
+  const gbWrap = document.getElementById('teacher-multi-exam-gradebook');
+  if (gbWrap && lastMultiGradebook) {
+    gbWrap.innerHTML = renderMultiExamGradebookHtml(lastMultiGradebook, { includeNames: csvPrivacyMode === 'named' });
+  }
+}
+
+function openQrShareModal({ title, code, url, hint }) {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('qr-share-dialog'));
+  const titleEl = document.getElementById('qr-share-title');
+  const subEl = document.getElementById('qr-share-subtitle');
+  const svgWrap = document.getElementById('qr-share-svg-wrap');
+  const linkInput = /** @type {HTMLInputElement|null} */ (document.getElementById('qr-share-link-input'));
+  const copyBtn = document.getElementById('btn-qr-copy-link');
+  if (!dialog || !svgWrap || !linkInput) return;
+
+  if (titleEl) titleEl.textContent = title || 'Mã QR Chia Sẻ';
+  if (subEl) subEl.textContent = hint || (code ? `Mã 6 ký tự: ${code}` : '');
+  svgWrap.innerHTML = generateQrSvg(url, { size: 260, margin: 3 });
+  linkInput.value = url;
+
+  if (copyBtn) {
+    copyBtn.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(url);
+        toastFn('📋 Đã sao chép liên kết chia sẻ.', 'success');
+      } catch {
+        linkInput.select();
+        document.execCommand?.('copy');
+        toastFn('Đã chọn liên kết, hãy bấm Sao chép.', 'info');
+      }
+    };
+  }
+  if (!dialog.open) dialog.showModal();
+}
 
 function activateTeacherTab(tabKey) {
   const key = tabKey || 'classes';
@@ -117,15 +178,19 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     const nameInput = /** @type {HTMLInputElement} */ (document.getElementById('teacher-class-name'));
     const subjSelect = /** @type {HTMLSelectElement} */ (document.getElementById('teacher-class-subject'));
     const approvalChk = /** @type {HTMLInputElement} */ (document.getElementById('teacher-class-approval'));
+    const rosterEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('teacher-class-roster-input'));
     const btn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-create-class'));
     if (btn) btn.disabled = true;
     try {
+      const rosterText = rosterEl?.value?.trim() || '';
       const cls = await createClassroom({
         name: nameInput?.value || '',
         subjectId: subjSelect?.value || 'toan',
-        requireApproval: approvalChk ? approvalChk.checked : true,
+        requireApproval: approvalChk ? approvalChk.checked : false,
+        rosterMap: rosterText ? parseRosterTextToMap(rosterText) : {},
       });
       if (nameInput) nameInput.value = '';
+      if (rosterEl) rosterEl.value = '';
       toastFn(`✅ Đã tạo lớp "${cls.name}" — Mã lớp: ${cls.code}`, 'success');
       await renderTeacherLmsScreen();
     } catch (err) {
@@ -197,12 +262,23 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
         finalKeys = draft.items.map((it) => it.question.key);
       }
 
+      const scoreVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('exam-score-visibility'));
+      const answerVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('exam-answer-visibility'));
+      const shuffleQEl = /** @type {HTMLInputElement|null} */ (document.getElementById('exam-force-shuffle-q'));
+      const shuffleOptEl = /** @type {HTMLInputElement|null} */ (document.getElementById('exam-force-shuffle-opt'));
+      const allowRetakeEl = /** @type {HTMLInputElement|null} */ (document.getElementById('exam-allow-retake'));
+
       const exam = await createOnlineAssignment({
         title: titleEl?.value || '',
         subjectId: subjEl?.value || 'toan',
         classId: classEl?.value || null,
         durationMin: Number(durEl?.value) || 90,
-        requireApproval: approvalEl ? approvalEl.checked : true,
+        requireApproval: approvalEl ? approvalEl.checked : false,
+        scoreVisibility: scoreVisEl?.value || 'immediate',
+        answerVisibility: answerVisEl?.value || 'after_release',
+        forceShuffleQuestions: shuffleQEl ? shuffleQEl.checked : true,
+        forceShuffleOptions: shuffleOptEl ? shuffleOptEl.checked : true,
+        allowRetake: allowRetakeEl ? allowRetakeEl.checked : false,
         customQuestionKeys: finalKeys,
         blueprintRows: structuredClone(blueprintRows),
       });
@@ -219,7 +295,10 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     }
   });
 
-  // 10) Giáo viên: Xuất dữ liệu thực nghiệm KHKT ra file CSV
+  // 10) Giáo viên: Xuất dữ liệu thực nghiệm KHKT / Sổ điểm GV ra file CSV (2 chế độ Giấu tên / Công bố tên)
+  document.getElementById('csv-privacy-mode-select')?.addEventListener('change', (e) => {
+    syncPrivacyModeControls(/** @type {HTMLSelectElement} */ (e.target).value);
+  });
   document.getElementById('btn-export-khkt-csv')?.addEventListener('click', () => {
     exportClassReportCsv();
   });
@@ -908,6 +987,9 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
         const pendingList = members.filter((m) => m.status === 'pending');
         const approvedList = members.filter((m) => m.status === 'approved');
 
+        const rosterEntries = Object.entries(cls.rosterMap || {});
+        const rosterTextVal = rosterEntries.map(([code, name]) => `${code} - ${name}`).join('\n');
+
         const card = document.createElement('div');
         card.className = 'lms-teacher-class-card';
         card.innerHTML = `
@@ -918,12 +1000,45 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
             </div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="small muted">✓ ${approvedList.length} chính thức · ⏳ ${pendingList.length} chờ duyệt</span>
+              <button type="button" class="btn btn--ghost btn--sm btn-qr-class" title="Chiếu mã QR cho học sinh quét vào lớp">📷 Mã QR lớp</button>
               ${pendingList.length > 0 ? `<button type="button" class="btn btn--primary btn--sm btn-approve-all-class" title="Duyệt toàn bộ học sinh chờ trong 1 lượt ghi">✓ Duyệt tất cả (${pendingList.length})</button>` : ''}
               <button type="button" class="btn btn--ghost btn--sm btn-delete-class" title="Xóa lớp học này">🗑️ Xóa lớp</button>
             </div>
           </div>
           <div class="lms-member-section"></div>
+          <details class="lms-roster-editor">
+            <summary class="small" style="cursor:pointer;font-weight:600">📋 Danh sách mã số lớp (${rosterEntries.length} HS)</summary>
+            <textarea class="input lms-roster-textarea" rows="3" placeholder="Mỗi dòng 1 học sinh (VD: Nguyễn Văn A hoặc HS01 - Nguyễn Văn A)">${escapeHtml(rosterTextVal)}</textarea>
+            <div style="display:flex;justify-content:flex-end;margin-top:6px">
+              <button type="button" class="btn btn--primary btn--sm btn-save-roster">💾 Lưu danh sách lớp</button>
+            </div>
+          </details>
         `;
+
+        card.querySelector('.btn-qr-class')?.addEventListener('click', () => {
+          const joinUrl = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(cls.code)}`;
+          openQrShareModal({
+            title: `Mã QR vào lớp: ${cls.name}`,
+            code: cls.code,
+            url: joinUrl,
+            hint: `Học sinh quét QR hoặc nhập Mã Lớp: ${cls.code}`,
+          });
+        });
+
+        const saveRosterBtn = /** @type {HTMLButtonElement|null} */ (card.querySelector('.btn-save-roster'));
+        const rosterTextarea = /** @type {HTMLTextAreaElement|null} */ (card.querySelector('.lms-roster-textarea'));
+        saveRosterBtn?.addEventListener('click', async () => {
+          if (!rosterTextarea) return;
+          saveRosterBtn.disabled = true;
+          try {
+            const updated = await updateClassroomRoster(cls.id, rosterTextarea.value);
+            toastFn(`✓ Đã lưu danh sách ${Object.keys(updated).length} học sinh cho lớp ${cls.name}.`, 'success');
+            await renderTeacherLmsScreen({ scope: 'classes' });
+          } catch (err) {
+            toastFn(err?.message || 'Không thể lưu danh sách lớp.', 'error');
+            saveRosterBtn.disabled = false;
+          }
+        });
 
         const approveAllBtn = card.querySelector('.btn-approve-all-class');
         approveAllBtn?.addEventListener('click', async () => {
@@ -1033,14 +1148,18 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
         const isClosed = ex.status === 'closed';
         const customBadge = ex.isCustomTeacherExam ? ' <span class="badge badge--warn">Đề riêng GV</span>' : '';
         const statusBadge = isClosed ? ' <span class="badge badge--bad">Đã đóng</span>' : '';
+        const hiddenScoreBadge = ex.scoreVisibility === 'after_release' && !ex.resultsReleased
+          ? ' <span class="badge badge--info">🔒 Đang ẩn điểm</span>'
+          : '';
         const item = document.createElement('div');
         item.className = `lms-exam-item ${isSelected ? 'is-selected' : ''}`;
         item.innerHTML = `
           <div class="lms-exam-item__info">
-            <strong>📋 ${escapeHtml(ex.title)}${customBadge}${statusBadge}</strong>
+            <strong>📋 ${escapeHtml(ex.title)}${customBadge}${statusBadge}${hiddenScoreBadge}</strong>
             <small class="muted">Mã Đề: <strong style="color:#7aa2f7">${escapeHtml(ex.code)}</strong> · ${ex.questionCount} câu · ${ex.durationMin} phút</small>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn--ghost btn--sm btn-qr-exam" title="Chiếu mã QR &amp; link vào phòng thi">📷 QR &amp; Link đề</button>
             <button type="button" class="btn btn--ghost btn--sm btn-toggle-exam-status">${isClosed ? 'Mở lại đề' : 'Đóng nhận bài'}</button>
             <button type="button" class="btn btn--ghost btn--sm btn-view-analytics">Xem thống kê AI</button>
             <button type="button" class="btn btn--ghost btn--sm btn--danger btn-delete-assignment" aria-label="Xóa đề thi ${escapeHtml(ex.title)}" title="Xóa đề thi này">
@@ -1049,6 +1168,15 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
             </button>
           </div>
         `;
+        item.querySelector('.btn-qr-exam')?.addEventListener('click', () => {
+          const examUrl = `${window.location.origin}${window.location.pathname}?exam=${encodeURIComponent(ex.code)}`;
+          openQrShareModal({
+            title: `Mã QR vào thi: ${ex.title}`,
+            code: ex.code,
+            url: examUrl,
+            hint: `Mã Đề 6 số: ${ex.code} · ${ex.questionCount} câu · ${ex.durationMin} phút`,
+          });
+        });
         item.querySelector('.btn-toggle-exam-status')?.addEventListener('click', async () => {
           try {
             const nextStatus = isClosed ? 'open' : 'closed';
@@ -1203,13 +1331,25 @@ async function handleSaveAndPublishCustomExam() {
 
   if (btn) btn.disabled = true;
   try {
+    const scoreVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-score-visibility'));
+    const answerVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-answer-visibility'));
+    const shuffleQEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-force-shuffle-q'));
+    const shuffleOptEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-force-shuffle-opt'));
+    const allowRetakeEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-allow-retake'));
+
     const { saveTeacherCustomExam } = await loadExamIngest();
     const { teacherExamDoc, preparedQuestions } = await saveTeacherCustomExam({
       title: titleEl?.value || 'Đề riêng của Giáo viên',
       subjectId: subjEl?.value || 'toan',
       durationMin: Number(durEl?.value) || 45,
       classId: clsEl?.value || null,
+      requireApproval: false,
       allowSelectiveHarvest: harvestEl ? harvestEl.checked : true,
+      scoreVisibility: scoreVisEl?.value || 'immediate',
+      answerVisibility: answerVisEl?.value || 'after_release',
+      forceShuffleQuestions: shuffleQEl ? shuffleQEl.checked : true,
+      forceShuffleOptions: shuffleOptEl ? shuffleOptEl.checked : true,
+      allowRetake: allowRetakeEl ? allowRetakeEl.checked : false,
       questions: customIngestQuestions,
     });
 
@@ -1549,11 +1689,15 @@ async function renderTeacherExamAnalytics(exam) {
   }
 
   const reqId = ++analyticsReqSeq;
-  const { submissions, report } = await fetchSubmissionsAndAnalyzeClass(exam.id, exam);
+  const [{ submissions, report }, classDoc] = await Promise.all([
+    fetchSubmissionsAndAnalyzeClass(exam.id, exam),
+    exam.classId ? fetchClassByIdForStudent(exam.classId).catch(() => null) : Promise.resolve(null),
+  ]);
   if (reqId !== analyticsReqSeq) return;
   lastAnalyzedExam = exam;
   lastAnalyzedReport = report;
   lastAnalyzedSubmissions = submissions;
+  const rosterAnalysis = analyzeRosterSubmissionStatus(classDoc, submissions);
 
   const scores = submissions.map((s) => Number(s.score) || 0);
   const maxScore = scores.length ? Math.max(...scores).toFixed(2) : '—';
@@ -1622,6 +1766,7 @@ async function renderTeacherExamAnalytics(exam) {
       </div>
     </div>
 
+    ${renderExamRosterAndControlsHtml({ exam, rosterAnalysis, classDoc, privacyMode: csvPrivacyMode })}
     ${deepAnalyticsBlockHtml}
 
     <div class="lms-table-wrap">
@@ -1640,45 +1785,166 @@ async function renderTeacherExamAnalytics(exam) {
         <tbody id="teacher-analytics-tbody"></tbody>
       </table>
     </div>
+    <div id="teacher-multi-exam-gradebook"></div>
   `;
 
   rerenderAnalyticsTableOnly();
+
+  const triggerDownloadCsv = (csvContent, filePrefix) => {
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filePrefix}_${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const buildClassMultiGradebook = async () => {
+    const allExams = await fetchTeacherAssignments();
+    const classExams = exam.classId
+      ? allExams.filter((e) => e.classId === exam.classId)
+      : [exam];
+    const targetExams = classExams.length > 0 ? classExams : [exam];
+    const submissionsByExam = {};
+    await Promise.all(
+      targetExams.map(async (ex) => {
+        if (ex.id === exam.id) {
+          submissionsByExam[ex.id] = submissions;
+        } else {
+          const res = await fetchSubmissionsAndAnalyzeClass(ex.id, ex).catch(() => ({ submissions: [] }));
+          submissionsByExam[ex.id] = res.submissions || [];
+        }
+      })
+    );
+    return buildMultiExamClassGradebook({ classDoc, assignments: targetExams, submissionsByExam });
+  };
+
+  wrap.querySelector('[data-gb-action="toggle-release"]')?.addEventListener('click', async () => {
+    try {
+      const nextReleased = !exam.resultsReleased;
+      await releaseAssignmentResults(exam.id, nextReleased);
+      exam.resultsReleased = nextReleased;
+      toastFn(nextReleased ? '🔓 Đã công bố điểm & đáp án cho học sinh!' : '🔒 Đã khóa lại kết quả đề thi.', 'success');
+      await renderTeacherExamAnalytics(exam);
+    } catch (err) {
+      toastFn(err.message || 'Không cập nhật được trạng thái công bố.', 'error');
+    }
+  });
+
+  wrap.querySelector('[data-gb-action="regrade"]')?.addEventListener('click', async () => {
+    const ok = await confirmFn({
+      title: 'Chấm lại bảng điểm toàn lớp?',
+      message: 'Hệ thống sẽ lấy đáp án mới nhất của đề thi và chấm lại toàn bộ bài làm đã nộp của học sinh.',
+      okText: 'Chấm lại ngay',
+    });
+    if (!ok) return;
+    try {
+      const out = await regradeAssignmentSubmissions(exam.id, exam);
+      toastFn(`🔄 Đã chấm lại xong ${out.updatedCount} bài làm!`, 'success');
+      await renderTeacherExamAnalytics(exam);
+    } catch (err) {
+      toastFn(err.message || 'Không thể chấm lại bảng điểm.', 'error');
+    }
+  });
+
+  wrap.querySelector('[data-gb-privacy-mode]')?.addEventListener('change', (e) => {
+    syncPrivacyModeControls(/** @type {HTMLSelectElement} */ (e.target).value);
+  });
+
+  wrap.querySelectorAll('[data-gb-action="reassign-code"]').forEach((btnEl) => {
+    btnEl.addEventListener('click', async () => {
+      const btn = /** @type {HTMLButtonElement} */ (btnEl);
+      const uid = btn.dataset.uid || '';
+      const sel = /** @type {HTMLSelectElement|null} */ (wrap.querySelector(`[data-reassign-select="${CSS.escape(uid)}"]`));
+      const nextCode = sel?.value || '';
+      if (!uid || !nextCode) return;
+      btn.disabled = true;
+      try {
+        await reassignStudentRosterCode({
+          classId: exam.classId || null,
+          assignmentId: exam.id,
+          studentUid: uid,
+          newStudentCode: nextCode,
+        });
+        toastFn(`✓ Đã chuyển tài khoản sang mã ${nextCode}.`, 'success');
+        await renderTeacherExamAnalytics(exam);
+      } catch (err) {
+        toastFn(err?.message || 'Không thể đổi mã học sinh.', 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+
+  wrap.querySelector('[data-gb-action="export-khkt-multi"]')?.addEventListener('click', async () => {
+    try {
+      const gradebook = await buildClassMultiGradebook();
+      const includeNames = csvPrivacyMode === 'named';
+      const csv = formatGradebookCsv(gradebook, { includeNames });
+      triggerDownloadCsv(csv, includeNames ? 'GV_SoDiemDaDe_CoTen' : 'KHKT_SoDiemDaDe_AnDanh');
+      toastFn(
+        includeNames
+          ? '📊 Đã xuất CSV Sổ Điểm Đa Đề (kèm Họ tên học sinh)!'
+          : '📊 Đã xuất CSV Thực Nghiệm KHKT (ẩn danh HS01..)!',
+        'success'
+      );
+    } catch (err) {
+      toastFn(err.message || 'Không xuất được CSV đa đề.', 'error');
+    }
+  });
+
+  if (classDoc) {
+    const gbWrap = document.getElementById('teacher-multi-exam-gradebook');
+    if (gbWrap) {
+      buildClassMultiGradebook()
+        .then((gb) => {
+          lastMultiGradebook = gb;
+          if (reqId === analyticsReqSeq) {
+            gbWrap.innerHTML = renderMultiExamGradebookHtml(gb, { includeNames: csvPrivacyMode === 'named' });
+          }
+        })
+        .catch(() => {});
+    }
+  } else {
+    lastMultiGradebook = null;
+  }
 }
 
 /**
- * Xuất bảng số liệu thực nghiệm sư phạm KHKT ra file CSV (mở trực tiếp bằng Excel).
+ * Xuất bảng số liệu thực nghiệm sư phạm KHKT / Sổ điểm GV ra file CSV (theo chế độ Giấu tên hoặc Công bố tên).
  */
-function exportClassReportCsv() {
-  if (!lastAnalyzedSubmissions || lastAnalyzedSubmissions.length === 0) {
+async function exportClassReportCsv() {
+  if (!lastAnalyzedSubmissions || lastAnalyzedSubmissions.length === 0 || !lastAnalyzedExam) {
     toastFn('Chưa có dữ liệu bài nộp nào để xuất CSV.', 'warning');
     return;
   }
-
-  const headers = ['STT', 'HoTen', 'Email', 'DiemSo', 'SoCauDung', 'TongSoCau', 'ThoiGianGiay', 'SoLanChuyenTab', 'DuDoanDiemAI', 'ChanDoanAI'];
-  const rows = lastAnalyzedSubmissions.map((s, idx) => [
-    idx + 1,
-    `"${String(s.studentName || '').replace(/"/g, '""')}"`,
-    `"${String(s.studentEmail || '').replace(/"/g, '""')}"`,
-    s.score,
-    s.correct,
-    s.total,
-    s.durationSec,
-    s.tabSwitches || 0,
-    s.predictedScore10 || s.score,
-    `"${String(s.aiHeadline || '').replace(/"/g, '""')}"`,
-  ]);
-
-  const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+  const classDoc = lastAnalyzedExam.classId
+    ? await fetchClassByIdForStudent(lastAnalyzedExam.classId).catch(() => null)
+    : null;
+  const gradebook = buildMultiExamClassGradebook({
+    classDoc,
+    assignments: [lastAnalyzedExam],
+    submissionsByExam: { [lastAnalyzedExam.id]: lastAnalyzedSubmissions },
+  });
+  const includeNames = csvPrivacyMode === 'named';
+  const csvContent = formatGradebookCsv(gradebook, { includeNames });
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `KHKT_ThucNghiem_KetQuaLop_${Date.now()}.csv`;
+  a.download = `${includeNames ? 'GV_BangDiem_CoTen' : 'KHKT_ThucNghiem_AnDanh'}_${Date.now()}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  toastFn('📊 Đã xuất file CSV số liệu thực nghiệm KHKT thành công!', 'success');
+  toastFn(
+    includeNames
+      ? '📊 Đã xuất file CSV bảng điểm (kèm Họ tên học sinh)!'
+      : '📊 Đã xuất file CSV thực nghiệm KHKT ẩn danh thành công!',
+    'success'
+  );
 }
 
 /**

@@ -59,6 +59,11 @@ export function saveLocalAttemptSnapshot(attemptId, result) {
         subjectName: result.subjectName,
         topicId: result.topicId || null,
         levelId: result.levelId || null,
+        assignmentId: result.assignmentId || null,
+        scoreVisibility: result.scoreVisibility || 'immediate',
+        answerVisibility: result.answerVisibility || 'immediate',
+        resultsReleased: Boolean(result.resultsReleased),
+        allowRetake: result.allowRetake !== false,
         score: result.score,
         earnedPoints: result.earnedPoints,
         maxPoints: result.maxPoints,
@@ -87,6 +92,20 @@ export function loadLocalAttemptSnapshot(attemptId) {
   } catch {
     return null;
   }
+}
+
+/** Cập nhật nhanh cờ công bố điểm/đáp án trên snapshot local sau khi Giáo viên mở khóa. */
+export function updateLocalAttemptSnapshotVisibility(attemptId, patch = {}) {
+  const uid = auth.currentUser?.uid || 'anon';
+  if (!attemptId || !patch || typeof patch !== 'object') return;
+  try {
+    const key = `${ATTEMPT_SNAPSHOT_KEY}_${uid}`;
+    const raw = JSON.parse(localStorage.getItem(key) || '{}');
+    if (raw && raw[attemptId]) {
+      raw[attemptId] = { ...raw[attemptId], ...patch };
+      localStorage.setItem(key, JSON.stringify(raw));
+    }
+  } catch { /* ignore */ }
 }
 
 /** @param {string} uid */

@@ -8,39 +8,13 @@
 
 import { db, COLLECTIONS, collection, addDoc, serverTimestamp } from '../core/firebase.js';
 import { withTimeout } from './offline.service.js';
-import { getSavedAiProxyUrl } from '../core/ai-config.js';
-
-const IP_FALLBACK_API = 'https://api.ipify.org?format=json';
-
-async function fetchIpFromUrl(url, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return typeof data?.ip === 'string' && data.ip ? data.ip : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /**
- * Lấy IP public hiện tại: ưu tiên route `/ip` trên Cloudflare Worker (< 40ms, không bị AdBlock chặn),
- * tự động fallback sang `ipify.org` nếu cần. Không bao giờ throw — lỗi trả về 'unknown'.
- * @param {number} [timeoutMs=2500]
+ * Bảo vệ quyền riêng tư học sinh vị thành niên: không thu thập địa chỉ IP cá nhân.
  * @returns {Promise<string>}
  */
-export async function fetchPublicIp(timeoutMs = 1500) {
-  const proxyBase = String(getSavedAiProxyUrl() || '').replace(/\/+$/, '');
-  if (proxyBase) {
-    const cfIp = await fetchIpFromUrl(`${proxyBase}/ip`, timeoutMs);
-    if (cfIp && cfIp !== 'unknown') return cfIp;
-  }
-  const fallbackIp = await fetchIpFromUrl(IP_FALLBACK_API, timeoutMs);
-  return fallbackIp || 'unknown';
+export async function fetchPublicIp() {
+  return 'redacted';
 }
 
 /**
@@ -52,14 +26,13 @@ export async function logLogin(user) {
   if (!user?.uid) return false;
 
   try {
-    const ip = await fetchPublicIp();
     const expireAt = new Date(Date.now() + 180 * 24 * 60 * 60 * 1000);
     await withTimeout(
       addDoc(collection(db, COLLECTIONS.LOGIN_LOGS), {
         timestamp: serverTimestamp(),                  // giờ máy chủ (tin cậy)
         clientTime: new Date().toISOString(),          // giờ thiết bị (tham khảo)
         userAgent: navigator.userAgent || 'unknown',
-        ip,
+        ip: 'redacted',
         uid: user.uid,
         email: user.email || null,
         expireAt,

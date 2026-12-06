@@ -18,7 +18,7 @@ const FLUSH_TIMEOUT_MS = 10000;
 /**
  * @typedef {Object} QueueItem
  * @property {string} id
- * @property {string} type        'history' | 'settings' | ...
+ * @property {string} type        'history' | 'settings' | 'aiModel' | ...
  * @property {string} uid         Chủ sở hữu (chỉ đẩy khi đúng user đang đăng nhập)
  * @property {any}    payload     Dữ liệu thuần JSON
  * @property {string} [dedupeKey] Item mới cùng key sẽ thay thế item cũ

@@ -130,14 +130,27 @@ export function initQuizController({ confirm, toast } = {}) {
     startTimer();
   });
 
-  // Giám sát chuyển tab / rời cửa sổ khi đang làm đề thi (Anti-cheat & Behavioral AI)
+  // Giám sát chuyển tab / rời cửa sổ khi đang làm đề thi (chỉ tính khi khuất >= 4 giây)
+  let tabHiddenAtMs = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && document.body.dataset.screen === 'quiz') {
-      const quiz = getState('quiz');
-      if (quiz && !quiz.submitted) {
+    if (document.body.dataset.screen !== 'quiz') {
+      tabHiddenAtMs = 0;
+      return;
+    }
+    const quiz = getState('quiz');
+    if (!quiz || quiz.submitted) {
+      tabHiddenAtMs = 0;
+      return;
+    }
+    if (document.visibilityState === 'hidden') {
+      tabHiddenAtMs = Date.now();
+    } else if (document.visibilityState === 'visible' && tabHiddenAtMs > 0) {
+      const awayMs = Date.now() - tabHiddenAtMs;
+      tabHiddenAtMs = 0;
+      if (awayMs >= 4000) {
         quiz.tabSwitches = (Number(quiz.tabSwitches) || 0) + 1;
         if (quiz.assignmentId) {
-          toastFn?.(`⚠️ Cảnh báo giám sát thi: Bạn đã rời màn hình làm bài (${quiz.tabSwitches} lần). Giáo viên sẽ thấy thông tin này.`, 'warning');
+          toastFn?.(`⚠️ Cảnh báo giám sát thi: Bạn đã rời màn hình làm bài ${Math.round(awayMs / 1000)}s (${quiz.tabSwitches} lần).`, 'warning');
         }
       }
     }
@@ -221,12 +234,24 @@ export async function startQuiz({
   assignmentId = null,
   analyticsTier = 'deep',
   customDurationMin = null,
+  scoreVisibility = 'immediate',
+  answerVisibility = 'immediate',
+  resultsReleased = false,
+  forceShuffleQuestions = false,
+  forceShuffleOptions = false,
+  allowRetake = true,
+  studentCode = '',
   questions,
   isRetry = false,
   isRemedial = false,
 }) {
   const settings = getState('settings');
-  const prepared = prepareQuizQuestions(questions, settings);
+  const effectiveShuffleSettings = {
+    ...settings,
+    shuffleQuestions: forceShuffleQuestions ? true : settings.shuffleQuestions,
+    shuffleOptions: forceShuffleOptions ? true : settings.shuffleOptions,
+  };
+  const prepared = prepareQuizQuestions(questions, effectiveShuffleSettings);
 
   if (!prepared.length) {
     toastFn?.('Không có câu hỏi nào trong phạm vi đã chọn.', 'warning');
@@ -296,6 +321,11 @@ export async function startQuiz({
     parts: Array.isArray(parts) ? [...parts] : null,
     assignmentId: assignmentId || null,
     analyticsTier: analyticsTier === 'basic' ? 'basic' : 'deep',
+    scoreVisibility: scoreVisibility === 'after_release' ? 'after_release' : 'immediate',
+    answerVisibility: ['after_release', 'never'].includes(answerVisibility) ? answerVisibility : 'immediate',
+    resultsReleased: Boolean(resultsReleased),
+    allowRetake: allowRetake !== false,
+    studentCode: String(studentCode || '').trim().toUpperCase(),
     draftKey,
     questions: prepared,
     answers: restoredAnswers,
@@ -324,14 +354,16 @@ export async function startQuiz({
     toastFn?.(`♻️ Đã tự động khôi phục ${restoredCount} câu bạn đã chọn trước khi tải lại trang.`, 'info');
   }
 
-  // Đặt bảo vệ rời màn hình khi đang làm dở
+  // Đặt bảo vệ rời màn hình khi đang làm dở (làm nổi bật nút Ở lại làm tiếp)
   setLeaveGuard(async () => {
     const activeQuiz = getState('quiz');
     if (activeQuiz.submitted) return true;
     const ok = await confirmFn({
       title: 'Thoát bài đang làm?',
-      message: 'Tiến độ làm bài hiện tại sẽ bị hủy và không được lưu.',
-      okText: 'Thoát',
+      message: 'Bài làm của bạn vẫn đang chạy. Bạn muốn ở lại làm tiếp hay thoát ra ngoài?',
+      okText: 'Vẫn thoát',
+      cancelText: 'Ở lại làm tiếp',
+      emphasizeCancel: true,
     });
     if (ok && !activeQuiz.assignmentId) {
       clearQuizDraft(activeQuiz.draftKey);
@@ -759,6 +791,11 @@ export async function submitQuiz(opts = {}) {
     topicId: quiz.topicId || null,
     levelId: quiz.levelId || null,
     assignmentId: quiz.assignmentId || null,
+    scoreVisibility: quiz.scoreVisibility || 'immediate',
+    answerVisibility: quiz.answerVisibility || 'immediate',
+    resultsReleased: Boolean(quiz.resultsReleased),
+    allowRetake: quiz.allowRetake !== false,
+    studentCode: quiz.studentCode || '',
     durationSec,
     timePerQuestion: { ...(quiz.timePerQuestion || {}) },
     tabSwitches: Number(quiz.tabSwitches) || 0,
@@ -858,6 +895,9 @@ export function updateResultSyncBadge(status) {
 }
 
 function renderResultScreen(result) {
+  const canShowScore = !result.assignmentId || result.resultsReleased === true || (result.scoreVisibility || 'immediate') === 'immediate';
+  const canShowAnswers = !result.assignmentId || (result.answerVisibility || 'immediate') === 'immediate' || (result.answerVisibility === 'after_release' && result.resultsReleased === true);
+
   // Vòng điểm
   const ringEl = /** @type {HTMLElement} */ (document.querySelector('.score-ring'));
   const scoreEl = document.getElementById('result-score');
@@ -866,36 +906,47 @@ function renderResultScreen(result) {
   const subjectEl = document.getElementById('result-subject');
 
   if (ringEl) {
-    ringEl.style.setProperty('--percent', String(result.percent));
+    ringEl.style.setProperty('--percent', String(canShowScore ? result.percent : 0));
     ringEl.classList.remove('is-good', 'is-mid', 'is-low');
-    ringEl.classList.add(result.percent >= 80 ? 'is-good' : result.percent >= 50 ? 'is-mid' : 'is-low');
+    if (canShowScore) {
+      ringEl.classList.add(result.percent >= 80 ? 'is-good' : result.percent >= 50 ? 'is-mid' : 'is-low');
+    }
   }
   const earnedDisplay = result.earnedPoints !== undefined ? result.earnedPoints : result.correct;
   const maxDisplay = result.maxPoints !== undefined ? result.maxPoints : result.total;
   const fmtPts = (n) => (Number.isFinite(Number(n)) ? String(Math.round(Number(n) * 100) / 100) : '0');
-  if (scoreEl) scoreEl.textContent = fmtPts(earnedDisplay);
+  if (scoreEl) scoreEl.textContent = canShowScore ? fmtPts(earnedDisplay) : '🔒';
   if (totalEl) totalEl.textContent = fmtPts(maxDisplay);
-  if (percentEl) percentEl.textContent = `${result.score} điểm · ${result.correct}/${result.total} câu (${result.percent}%)`;
+  if (percentEl) {
+    percentEl.textContent = canShowScore
+      ? `${result.score} điểm · ${result.correct}/${result.total} câu (${result.percent}%)`
+      : '🔒 Đã nộp bài thành công — điểm số sẽ hiển thị khi giáo viên công bố kết quả.';
+  }
   if (subjectEl) subjectEl.textContent = result.subjectName;
 
   // Thống kê
-  document.getElementById('result-correct').textContent = String(result.correct);
-  document.getElementById('result-wrong').textContent = String(result.wrong);
+  document.getElementById('result-correct').textContent = canShowScore ? String(result.correct) : '—';
+  document.getElementById('result-wrong').textContent = canShowScore ? String(result.wrong) : '—';
   document.getElementById('result-unanswered').textContent = String(result.unanswered);
   document.getElementById('result-time').textContent = formatTime(result.durationSec);
 
-  // Nút "Chỉ làm lại những câu sai": khóa nếu đã đúng tuyệt đối 100%
+  // Nút "Chỉ làm lại những câu sai": khóa nếu đã đúng tuyệt đối 100% hoặc đang khóa kết quả / không cho làm lại
   const retryWrongBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-retry-wrong'));
+  const retryAllBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-retry-all'));
+  const printBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-student-print-result'));
   if (retryWrongBtn) {
+    retryWrongBtn.hidden = !canShowAnswers || (result.assignmentId && result.allowRetake === false);
     retryWrongBtn.disabled = result.wrongIds.length === 0;
     retryWrongBtn.textContent = result.wrongIds.length > 0
       ? `Chỉ làm lại những câu sai (${result.wrongIds.length})`
       : 'Đã đúng toàn bộ câu hỏi 🎉';
   }
+  if (retryAllBtn) retryAllBtn.hidden = !canShowAnswers || (Boolean(result.assignmentId) && result.allowRetake === false);
+  if (printBtn) printBtn.hidden = !canShowAnswers;
 
   // Hiển thị hộp Chẩn Đoán Năng Lực AI Tức Thì ngay trên màn Kết quả
   const aiBox = document.getElementById('result-ai-diagnosis');
-  if (aiBox && result.aiDiagnosis) {
+  if (aiBox && result.aiDiagnosis && canShowScore) {
     const diag = result.aiDiagnosis;
     const archHtml = Array.isArray(diag.topArchetypes) && diag.topArchetypes.length > 0
       ? `<div class="ai-tag-list">${diag.topArchetypes
@@ -906,14 +957,14 @@ function renderResultScreen(result) {
           .join('')}</div>`
       : '';
     const weakHtml = diag.weakestAxis
-      ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${escapeHtml(diag.weakestAxis.label)}</strong> (Xác suất thành thạo BKT: <strong>${Number(diag.weakestAxis.masteryPercent) || 0}%</strong>)</p>`
+      ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${escapeHtml(diag.weakestAxis.label)}</strong> (Mức độ vững kiến thức: <strong>${Number(diag.weakestAxis.masteryPercent) || 0}%</strong>)</p>`
       : '';
 
     aiBox.innerHTML = `
       <div class="ai-result-card">
         <div class="ai-result-card__head">
-          <span class="badge badge--info">🧠 Chẩn đoán AI (BKT + IRT)</span>
-          <span class="small muted">Dự đoán năng lực: <strong>${escapeHtml(diag.predictedScore10)}đ</strong> · Độ hội tụ: <strong>${Number(diag.confidencePercent) || 0}%</strong></span>
+          <span class="badge badge--info">🧠 Nhận xét hành vi làm bài</span>
+          <span class="small muted">Điểm ước lượng: <strong>${escapeHtml(diag.predictedScore10)}đ</strong> · Độ tin cậy dữ liệu: <strong>${Number(diag.confidencePercent) || 0}%</strong></span>
         </div>
         <h3 class="ai-result-card__title">${escapeHtml(diag.headline)}</h3>
         ${archHtml}
@@ -934,6 +985,11 @@ function renderResultScreen(result) {
   const reviewWrap = document.getElementById('result-review');
   if (!reviewWrap) return;
   reviewWrap.innerHTML = '';
+
+  if (!canShowAnswers) {
+    reviewWrap.innerHTML = '<p class="muted small" style="padding:12px 0">🔒 Đáp án &amp; lời giải chi tiết đang được giáo viên khóa cho đến khi công bố kết quả.</p>';
+    return;
+  }
 
   const frag = document.createDocumentFragment();
   result.questions.forEach((q, idx) => {
@@ -1110,6 +1166,11 @@ export async function viewSavedResultSnapshot(snapshot) {
     subjectName: snapshot.subjectName || snapshot.subjectId,
     topicId: snapshot.topicId || null,
     levelId: snapshot.levelId || null,
+    assignmentId: snapshot.assignmentId || null,
+    scoreVisibility: snapshot.scoreVisibility || 'immediate',
+    answerVisibility: snapshot.answerVisibility || 'immediate',
+    resultsReleased: Boolean(snapshot.resultsReleased),
+    allowRetake: snapshot.allowRetake !== false,
     durationSec: Number(snapshot.durationSec) || 0,
     createdAt: Number(snapshot.createdAt) || Date.now(),
     questions: snapshot.questions,

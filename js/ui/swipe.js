@@ -97,7 +97,7 @@ export function initSwipeGesture(containerEl, { onSwipeLeft, onSwipeRight } = {}
  */
 function shouldIgnoreTarget(el) {
   if (!el || typeof el.closest !== 'function') return false;
-  if (el.closest('input, textarea, select, button, a')) return true;
+  if (el.closest('input, textarea, select, button, a, .katex-display')) return true;
 
   let cur = el;
   while (cur && cur !== document.body) {

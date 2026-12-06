@@ -11,6 +11,7 @@ import { auth } from './firebase.js';
 
 export const DEFAULT_AI_PROXY_URL = 'https://thkc-gemini-proxy.thkc-ontap.workers.dev';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const FALLBACK_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
 const PROXY_URL_STORAGE = 'thkc_ai_proxy_url';
 const GEMINI_KEY_STORAGE = 'thkc_gemini_api_key';
@@ -68,7 +69,7 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
   const preferDirect = Boolean(apiKey) && (!rawSavedProxy || rawSavedProxy === DEFAULT_AI_PROXY_URL);
   const useProxy = Boolean(proxyUrl) && !preferDirect;
 
-  const callEndpoint = async (useProxyFlag) => {
+  const callEndpoint = async (useProxyFlag, modelName = DEFAULT_GEMINI_MODEL) => {
     let idToken = '';
     if (useProxyFlag) {
       try {
@@ -81,7 +82,7 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
 
     const endpoint = useProxyFlag
       ? proxyUrl
-      : `https://generativelanguage.googleapis.com/v1beta/models/${DEFAULT_GEMINI_MODEL}:generateContent`;
+      : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
 
     const headers = useProxyFlag
       ? { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` }
@@ -89,7 +90,7 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
 
     const bodyStr = JSON.stringify(
       useProxyFlag
-        ? { action, cacheKey, model: DEFAULT_GEMINI_MODEL, payload: geminiPayload }
+        ? { action, cacheKey, model: modelName, payload: geminiPayload }
         : geminiPayload
     );
 
@@ -114,6 +115,10 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
           const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
           const text = parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
           return text || null;
+        }
+
+        if (!useProxyFlag && (res.status === 404 || res.status === 503) && modelName === DEFAULT_GEMINI_MODEL) {
+          return callEndpoint(false, FALLBACK_GEMINI_MODEL);
         }
 
         if ((res.status === 429 || res.status === 503) && attempt < delays.length) {

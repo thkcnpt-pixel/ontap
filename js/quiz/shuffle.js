@@ -71,9 +71,35 @@ export function prepareQuizQuestions(questions, settings = {}) {
     statements: Array.isArray(q.statements) ? q.statements.map((s) => ({ ...s })) : undefined,
   }));
 
-  const orderedQuestions = shuffleQuestions
-    ? shuffleWithLockedPositions(cloned, (q) => q.shuffle !== false)
-    : cloned;
+  const getQuestionPart = (q) => {
+    const p = Number(q?.part);
+    if (p === 1 || p === 2 || p === 3) return p;
+    if (q?.type === 'truefalse') return 2;
+    if (q?.type === 'short') return 3;
+    return 1;
+  };
+
+  let orderedQuestions = cloned;
+  if (shuffleQuestions) {
+    // Đảo câu hỏi trong nội bộ từng Phần I, II, III — giữ nguyên thứ tự các Phần
+    const partBuckets = new Map([[1, []], [2, []], [3, []]]);
+    const extraBuckets = new Map();
+    for (const q of cloned) {
+      const partNum = getQuestionPart(q);
+      if (partBuckets.has(partNum)) {
+        partBuckets.get(partNum).push(q);
+      } else {
+        if (!extraBuckets.has(partNum)) extraBuckets.set(partNum, []);
+        extraBuckets.get(partNum).push(q);
+      }
+    }
+    orderedQuestions = [
+      ...shuffleWithLockedPositions(partBuckets.get(1), (q) => q.shuffle !== false),
+      ...shuffleWithLockedPositions(partBuckets.get(2), (q) => q.shuffle !== false),
+      ...shuffleWithLockedPositions(partBuckets.get(3), (q) => q.shuffle !== false),
+      ...[...extraBuckets.values()].flatMap((b) => shuffleWithLockedPositions(b, (q) => q.shuffle !== false)),
+    ];
+  }
 
   if (!shuffleOptions) return orderedQuestions;
 

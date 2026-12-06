@@ -32,10 +32,24 @@ import {
   saveGeminiKey,
   invokeGeminiSingleKeyWithRetry,
 } from '../core/ai-config.js';
-import { isOnline, withTimeout } from './offline.service.js';
-import { loadQuestions } from './data.service.js';
+import { isOnline, withTimeout, enqueue, registerFlusher } from './offline.service.js';
+import { loadQuestions, inferTopicFromQuestion, getSubjectTopicsMeta } from './data.service.js';
+import {
+  computeUnifiedSubjectTheta,
+  thetaToScore10,
+  normalizeQuestionTimes,
+  ensureSubjectLongitudinalProfile,
+} from './knowledge-graph.service.js';
 
 const AI_STORAGE_PREFIX = 'thkc_ai_model_';
+const LOCAL_TEACHER_EXAMS_KEY = 'thkc_teacher_custom_exams_v1';
+
+async function writeAiModelRemote(payload, uid) {
+  if (!uid || !payload) return;
+  await setDoc(doc(db, COLLECTIONS.USERS, uid), { aiModel: payload, aiUpdatedAt: serverTimestamp() }, { merge: true });
+}
+
+registerFlusher('aiModel', writeAiModelRemote);
 
 /* --------------------------------------------------------------------------
    1. BỘ THAM SỐ KHUÔN MẪU ĐÃ HUẤN LUYỆN (PRE-TRAINED BKT & IRT PRIORS)
@@ -173,16 +187,15 @@ export const SUBJECT_SKILL_AXES = Object.freeze({
    2. KHỞI TẠO & LƯU TRỮ MÔ HÌNH AI CỦA HỌC SINH (LOCAL + FIRESTORE)
    -------------------------------------------------------------------------- */
 
-export function createDefaultAiModel() {
+function createDefaultSubjectBranch() {
   return {
-    version: 2,
     totalQuizzes: 0,
     totalQuestionsAnswered: 0,
     totalCorrect: 0,
     totalTimeSec: 0,
-    theta: 0.0, // Năng lực tổng quát IRT (-3.0 -> +3.0, tương đương 5.0đ ở 0.0)
+    theta: 0.0,
     predictedScore10: 5.5,
-    confidence: 0.25, // Độ tin cậy của dự đoán (tăng dần từ 25% -> 98% khi dữ liệu nhiều lên)
+    confidence: 0.25,
     cognitiveLevels: {
       NB:  { mastery: BKT_PRIORS.NB.pInit,  attempts: 0, correct: 0 },
       TH:  { mastery: BKT_PRIORS.TH.pInit,  attempts: 0, correct: 0 },
@@ -195,7 +208,7 @@ export function createDefaultAiModel() {
       c: { attempts: 0, correct: 0, label: 'Mệnh đề c (Vận dụng)' },
       d: { attempts: 0, correct: 0, label: 'Mệnh đề d (Vận dụng cao)' },
     },
-    skills: {}, // key: `${subjectId}:${axisId}` -> { mastery, attempts, correct, lastAt, avgTimeSec }
+    skills: {},
     archetypeCounts: {
       CONCEPT_GAP: 0,
       APPLICATION_DROP: 0,
@@ -204,10 +217,122 @@ export function createDefaultAiModel() {
       SPATIAL_3D_GAP: 0,
       FORGETTING_DECAY: 0,
     },
-    wrongQuestionBank: {}, // q.key -> { count, lastWrongAt, subjectId, topicId, levelId, level, archetype }
-    scoreHistory: [], // [{ date, score, predicted, subjectId }] (tối đa 30 điểm gần nhất)
+    wrongQuestionBank: {},
+    scoreHistory: [],
+    recentExamQuestionPool: [],
+    lastQuizContext: null,
     updatedAt: Date.now(),
   };
+}
+
+export function createDefaultAiModel() {
+  return {
+    version: 3,
+    lastActiveSubjectId: 'toan',
+    totalQuizzes: 0,
+    totalQuestionsAnswered: 0,
+    totalCorrect: 0,
+    totalTimeSec: 0,
+    theta: 0.0,
+    predictedScore10: 5.5,
+    confidence: 0.25,
+    cognitiveLevels: {
+      NB:  { mastery: BKT_PRIORS.NB.pInit,  attempts: 0, correct: 0 },
+      TH:  { mastery: BKT_PRIORS.TH.pInit,  attempts: 0, correct: 0 },
+      VD:  { mastery: BKT_PRIORS.VD.pInit,  attempts: 0, correct: 0 },
+      VDC: { mastery: BKT_PRIORS.VDC.pInit, attempts: 0, correct: 0 },
+    },
+    statementBreakdown: {
+      a: { attempts: 0, correct: 0, label: 'Mệnh đề a (Nhận biết)' },
+      b: { attempts: 0, correct: 0, label: 'Mệnh đề b (Thông hiểu)' },
+      c: { attempts: 0, correct: 0, label: 'Mệnh đề c (Vận dụng)' },
+      d: { attempts: 0, correct: 0, label: 'Mệnh đề d (Vận dụng cao)' },
+    },
+    skills: {},
+    archetypeCounts: {
+      CONCEPT_GAP: 0,
+      APPLICATION_DROP: 0,
+      CALCULATION_TRAP: 0,
+      RUSH_GUESSING: 0,
+      SPATIAL_3D_GAP: 0,
+      FORGETTING_DECAY: 0,
+    },
+    wrongQuestionBank: {},
+    scoreHistory: [],
+    subjects: {},
+    updatedAt: Date.now(),
+  };
+}
+
+function normalizeBranchShape(raw = {}) {
+  const def = createDefaultSubjectBranch();
+  const nextCog = {};
+  for (const lv of ['NB', 'TH', 'VD', 'VDC']) {
+    const rawLv = raw?.cognitiveLevels?.[lv] || {};
+    const defLv = def.cognitiveLevels[lv];
+    const m = Number(rawLv.mastery);
+    nextCog[lv] = {
+      mastery: Number.isFinite(m) ? Math.min(0.99, Math.max(0.03, m)) : defLv.mastery,
+      attempts: Number.isFinite(Number(rawLv.attempts)) ? Number(rawLv.attempts) : 0,
+      correct: Number.isFinite(Number(rawLv.correct)) ? Number(rawLv.correct) : 0,
+    };
+  }
+  return {
+    ...def,
+    ...raw,
+    cognitiveLevels: nextCog,
+    statementBreakdown: { ...def.statementBreakdown, ...(raw?.statementBreakdown || {}) },
+    archetypeCounts: { ...def.archetypeCounts, ...(raw?.archetypeCounts || {}) },
+    skills: raw?.skills && typeof raw.skills === 'object' ? raw.skills : {},
+    wrongQuestionBank: raw?.wrongQuestionBank && typeof raw.wrongQuestionBank === 'object' ? raw.wrongQuestionBank : {},
+    scoreHistory: Array.isArray(raw?.scoreHistory) ? raw.scoreHistory.slice(-30) : [],
+    recentExamQuestionPool: Array.isArray(raw?.recentExamQuestionPool) ? raw.recentExamQuestionPool.slice(-24) : [],
+    predictedScore10: Number.isFinite(Number(raw?.predictedScore10)) ? Number(raw.predictedScore10) : def.predictedScore10,
+    theta: Number.isFinite(Number(raw?.theta)) ? Number(raw.theta) : def.theta,
+    confidence: Number.isFinite(Number(raw?.confidence)) ? Number(raw.confidence) : def.confidence,
+  };
+}
+
+/**
+ * Khởi tạo lười hoặc lấy nhánh AI riêng biệt cho một môn (`model.subjects[subjectId]`).
+ * @param {Object} model
+ * @param {string} [subjectId='toan']
+ * @param {{createIfMissing?: boolean}} [opts]
+ */
+export function getSubjectAiProfile(model, subjectId = 'toan', { createIfMissing = false } = {}) {
+  const subj = String(subjectId || 'toan').toLowerCase();
+  if (!model || typeof model !== 'object') return createDefaultSubjectBranch();
+  model.subjects = model.subjects && typeof model.subjects === 'object' ? model.subjects : {};
+
+  if (!model.subjects[subj]) {
+    if (!createIfMissing) {
+      // Chỉ dùng nhánh gốc cũ cho môn Toán nếu dữ liệu cũ chưa tách `subjects`
+      if (subj === 'toan' && (Number(model.totalQuizzes) || 0) > 0 && Object.keys(model.subjects).length === 0) {
+        return normalizeBranchShape({
+          totalQuizzes: model.totalQuizzes,
+          totalQuestionsAnswered: model.totalQuestionsAnswered,
+          totalCorrect: model.totalCorrect,
+          totalTimeSec: model.totalTimeSec,
+          theta: model.theta,
+          predictedScore10: model.predictedScore10,
+          confidence: model.confidence,
+          cognitiveLevels: model.cognitiveLevels,
+          statementBreakdown: model.statementBreakdown,
+          skills: model.skills,
+          archetypeCounts: model.archetypeCounts,
+          wrongQuestionBank: model.wrongQuestionBank,
+          scoreHistory: model.scoreHistory,
+          longitudinal: model.longitudinal,
+        });
+      }
+      return createDefaultSubjectBranch();
+    }
+    model.subjects[subj] = createDefaultSubjectBranch();
+  } else {
+    model.subjects[subj] = normalizeBranchShape(model.subjects[subj]);
+  }
+  ensureSubjectLongitudinalProfile(model, subj, { createIfMissing });
+  return model.subjects[subj];
 }
 
 /**
@@ -255,6 +380,10 @@ export function hydrateAiModel(remoteModel = null) {
   chosen.skills = chosen.skills || {};
   chosen.wrongQuestionBank = chosen.wrongQuestionBank || {};
   chosen.scoreHistory = Array.isArray(chosen.scoreHistory) ? chosen.scoreHistory.slice(-30) : [];
+  chosen.subjects = chosen.subjects && typeof chosen.subjects === 'object' ? chosen.subjects : {};
+  Object.keys(chosen.subjects).forEach((sId) => {
+    chosen.subjects[sId] = normalizeBranchShape(chosen.subjects[sId]);
+  });
   if (!Number.isFinite(Number(chosen.predictedScore10))) chosen.predictedScore10 = defModel.predictedScore10;
   if (!Number.isFinite(Number(chosen.theta))) chosen.theta = defModel.theta;
   if (!Number.isFinite(Number(chosen.confidence))) chosen.confidence = defModel.confidence;
@@ -308,12 +437,18 @@ export function inferCognitiveLevel(q, idx = 0) {
 
 /** Chuyên đề của ngân hàng câu hỏi -> Trục kỹ năng của biểu đồ Radar (`môn:chuyên đề` -> axisId). */
 const TOPIC_TO_AXIS = Object.freeze({
-  'toan:HSDH': 'chuong_1', 'toan:NHTP': 'chuong_2',
-  'toan:DEM': 'chuong_3', 'toan:XSCD': 'chuong_3', 'toan:XSDK': 'chuong_3',
+  'toan:HSDH': 'chuong_1', 'toan:DAOHAM11': 'chuong_1', 'toan:ALG10': 'chuong_1', 'toan:LUONGGIAC11': 'chuong_1', 'toan:MULOG11': 'chuong_1',
+  'toan:NHTP': 'chuong_2',
+  'toan:DEM': 'chuong_3', 'toan:XSCD': 'chuong_3', 'toan:XSDK': 'chuong_3', 'toan:TK1012': 'chuong_3',
   'toan:UDTH': 'chuong_4', 'toan:DSTC': 'chuong_4',
-  'toan:HHTD': 'chuong_5', 'toan:HHKG': 'chuong_6',
+  'toan:HHTD': 'chuong_5', 'toan:VECTO10': 'chuong_5',
+  'toan:HHKG': 'chuong_6',
   'vatly:NHIET': 'vl_nhiet', 'vatly:KHI': 'vl_nhiet',
-  'vatly:TUTRUONG': 'vl_tu', 'vatly:HATNHAN': 'vl_hatnhan',
+  'vatly:TUTRUONG': 'vl_tu', 'vatly:DIEN': 'vl_tu',
+  'vatly:HATNHAN': 'vl_hatnhan',
+  'vatly:DAODONG': 'vl_daodong', 'vatly:SONG': 'vl_daodong',
+  'vatly:THINGHIEM': 'vl_thucnghiem',
+  'vatly:COHOC10': 'vl_tonghop',
   'tinhoc:AI': 'th_ai', 'tinhoc:MANG': 'th_mang', 'tinhoc:WEB': 'th_html',
   'tinhoc:CSDL': 'th_csdl', 'tinhoc:LAPTRINH': 'th_python',
   'tinhoc:DAODUC': 'th_hethong', 'tinhoc:HUONGNGHIEP': 'th_hethong',
@@ -333,14 +468,18 @@ const TOPIC_TO_AXIS = Object.freeze({
  */
 export function inferSkillAxisId(q) {
   if (!q) return 'general';
-  const subj = q.subjectId || 'toan';
-  // Câu trong ngân hàng đã có chuyên đề chính thức -> ánh xạ thẳng sang trục kỹ năng
+  const subj = String(q.subjectId || 'toan').toLowerCase();
   const mapped = TOPIC_TO_AXIS[`${subj}:${q.topicId}`];
   if (mapped) return mapped;
+
+  const inferred = inferTopicFromQuestion(q, subj);
+  const inferredMapped = TOPIC_TO_AXIS[`${subj}:${inferred.topicId}`];
+  if (inferredMapped) return inferredMapped;
+
   const text = `${q.question || ''} ${q.explanation || ''}`.toLowerCase();
 
   if (subj === 'toan') {
-    if (/xác suất|tổ hợp|chỉnh hợp|hoán vị|chia kẹo|con xúc xắc|rút ngẫu nhiên/.test(text)) return 'chuong_3';
+    if (/xác suất|tổ hợp|chỉnh hợp|hoán vị|chia kẹo|con xúc xắc|rút ngẫu nhiên|mẫu số liệu/.test(text)) return 'chuong_3';
     if (/nguyên hàm|tích phân|\\int|diện tích hình phẳng|khối tròn xoay/.test(text)) return 'chuong_2';
     if (/oxyz|mặt phẳng|mặt cầu|vectơ|tọa độ/.test(text)) return 'chuong_5';
     if (/lăng trụ|hình chóp|góc nhị diện|khoảng cách|khối đa diện|khối nón|khối trụ/.test(text)) return 'chuong_6';
@@ -350,7 +489,7 @@ export function inferSkillAxisId(q) {
 
   if (subj === 'vatly') {
     if (/nhiệt|khí|áp suất|đẳng nhiệt|đẳng tích|nội năng|nhiệt dung/.test(text)) return 'vl_nhiet';
-    if (/từ trường|cảm ứng từ|từ thông|lực từ|khung dây|dòng điện xoay chiều/.test(text)) return 'vl_tu';
+    if (/từ trường|cảm ứng từ|từ thông|lực từ|khung dây|dòng điện|điện trường|tụ điện/.test(text)) return 'vl_tu';
     if (/hạt nhân|phóng xạ|đồng vị|năng lượng liên kết|phân hạch|nhiệt hạch/.test(text)) return 'vl_hatnhan';
     if (/dao động|sóng|con lắc|biên độ|tần số|giao thoa/.test(text)) return 'vl_daodong';
     if (/thí nghiệm|đồ thị|sai số|dụng cụ/.test(text)) return 'vl_thucnghiem';
@@ -416,8 +555,35 @@ export function updateBayesianMastery(pPrev, isCorrect, level = 'TH', crowdDiffi
   return Math.round(Math.min(Math.max(pNext, 0.04), 0.99) * 1000) / 1000;
 }
 
+function buildCompactQuestionSnapshot(q, subjectId, topicMeta) {
+  if (!q || typeof q !== 'object') return null;
+  const cleanImg = (val) => (typeof val === 'string' && !val.startsWith('data:image/') ? val : null);
+  return {
+    key: q.key || q.id,
+    id: q.id || q.key,
+    part: q.part || (q.type === 'truefalse' ? 2 : q.type === 'short' ? 3 : 1),
+    type: q.type || 'mcq',
+    subjectId,
+    topicId: topicMeta?.topicId || q.topicId || null,
+    grade: topicMeta?.grade || Number(q.grade) || 12,
+    levelId: q.levelId || 'TH',
+    skill: q.skill || null,
+    question: q.question || '',
+    image: cleanImg(q.image),
+    options: Array.isArray(q.options)
+      ? q.options.map((o) => ({ text: o?.text || '', shuffle: o?.shuffle !== false, index: o?.index ?? 0 }))
+      : [],
+    statements: Array.isArray(q.statements)
+      ? q.statements.map((s) => ({ id: s.id, text: s.text || '', answer: s.answer, explanation: s.explanation || '' }))
+      : undefined,
+    answer: q.answer,
+    explanation: q.explanation || '',
+    shuffle: q.shuffle !== false,
+  };
+}
+
 /**
- * Cập nhật hồ sơ nhận thức AI (BKT + IRT 3PL cố định + Đồ thị tri thức dọc) ngay sau khi học sinh nộp bài.
+ * Cập nhật hồ sơ nhận thức AI (BKT + IRT 3PL cố định + Đồ thị tri thức dọc tách riêng theo môn) ngay sau khi học sinh nộp bài.
  * @param {Object} fullResult Kết quả bài thi từ controller.js
  * @returns {Promise<{model: Object, sessionDiagnosis: Object}>}
  */
@@ -425,50 +591,70 @@ export async function updateAiModelAfterQuiz(fullResult) {
   const model = hydrateAiModel();
   const questions = Array.isArray(fullResult.questions) ? fullResult.questions : [];
   const details = fullResult.details || {};
-  const timeMap = fullResult.timePerQuestion || {};
-  const now = Date.now();
+  const subj = String(fullResult.subjectId || 'toan').toLowerCase();
+  const branch = getSubjectAiProfile(model, subj, { createIfMissing: true });
+  model.lastActiveSubjectId = subj;
 
   if (!questions.length) {
     return { model, sessionDiagnosis: buildSessionDiagnosis(fullResult, model, []) };
   }
 
-  model.totalQuizzes = (Number(model.totalQuizzes) || 0) + 1;
-  model.totalTimeSec = (Number(model.totalTimeSec) || 0) + (Number(fullResult.durationSec) || 0);
+  const now = Date.now();
+  const normalizedTimes = normalizeQuestionTimes(
+    questions,
+    details,
+    fullResult.timePerQuestion || {},
+    fullResult.durationSec
+  );
+
+  branch.totalQuizzes = (Number(branch.totalQuizzes) || 0) + 1;
+  branch.totalTimeSec = (Number(branch.totalTimeSec) || 0) + (Number(fullResult.durationSec) || 0);
 
   const detectedArchetypesInSession = new Map();
   const avgTimePerQ = questions.length > 0 ? (Number(fullResult.durationSec) || 30) / questions.length : 30;
+  const sessionTopicIds = new Set();
+  const gradeCounts = new Map();
 
   questions.forEach((q, idx) => {
     const det = details[q.key] || {};
     const isCorrect = Boolean(det.isCorrect);
     const answered = Boolean(det.answered);
-    const qTimeSec = Math.min(300, Math.max(1, Number(timeMap[q.key]) || avgTimePerQ));
+    const qTimeSec = Math.min(300, Math.max(1, Number(normalizedTimes[q.key]) || avgTimePerQ));
     const level = inferCognitiveLevel(q, idx);
-    const axisId = inferSkillAxisId(q);
-    const skillKey = `${q.subjectId || fullResult.subjectId}:${axisId}`;
+    const axisId = inferSkillAxisId({ ...q, subjectId: subj });
+    const skillKey = `${subj}:${axisId}`;
+    const topicMeta = inferTopicFromQuestion({ ...q, subjectId: subj }, subj);
+    if (topicMeta?.topicId) sessionTopicIds.add(topicMeta.topicId);
+    const qGrade = Number(topicMeta?.grade) || 12;
+    gradeCounts.set(qGrade, (gradeCounts.get(qGrade) || 0) + 1);
 
-    model.totalQuestionsAnswered = (Number(model.totalQuestionsAnswered) || 0) + 1;
-    if (isCorrect) model.totalCorrect = (Number(model.totalCorrect) || 0) + 1;
+    branch.totalQuestionsAnswered = (Number(branch.totalQuestionsAnswered) || 0) + 1;
 
-    // 1) Nếu là câu Đúng/Sai 4 mệnh đề -> Cập nhật BKT vi mô cho từng mệnh đề a, b, c, d!
+    // 1) Câu Đúng/Sai 4 mệnh đề -> Cập nhật BKT công bằng theo từng mệnh đề đã chọn
+    let effectiveCorrectRatio = isCorrect ? 1 : 0;
     if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
       const userAnsObj = det.userAnswer && typeof det.userAnswer === 'object' ? det.userAnswer : {};
       const stmtLevelMap = { a: 'NB', b: 'TH', c: 'VD', d: 'VDC' };
       let correctAB = 0;
       let wrongCD = 0;
+      let stmtDone = 0;
+      let stmtRight = 0;
 
       q.statements.forEach((s) => {
         const sId = String(s.id || '').toLowerCase();
         const sLevel = stmtLevelMap[sId] || 'TH';
         const picked = userAnsObj[s.id];
-        const stmtCorrect = typeof picked === 'boolean' && picked === s.answer;
+        if (typeof picked !== 'boolean') return;
+        stmtDone += 1;
+        const stmtCorrect = picked === s.answer;
+        if (stmtCorrect) stmtRight += 1;
 
-        if (model.statementBreakdown[sId]) {
-          model.statementBreakdown[sId].attempts += 1;
-          if (stmtCorrect) model.statementBreakdown[sId].correct += 1;
+        if (branch.statementBreakdown[sId]) {
+          branch.statementBreakdown[sId].attempts += 1;
+          if (stmtCorrect) branch.statementBreakdown[sId].correct += 1;
         }
 
-        const cog = model.cognitiveLevels[sLevel];
+        const cog = branch.cognitiveLevels[sLevel];
         if (cog) {
           cog.attempts += 1;
           if (stmtCorrect) cog.correct += 1;
@@ -479,14 +665,22 @@ export async function updateAiModelAfterQuiz(fullResult) {
         if ((sId === 'c' || sId === 'd') && !stmtCorrect) wrongCD += 1;
       });
 
-      // Phát hiện khuôn mẫu Đứt gãy tư duy bước Vận dụng (Đúng a,b nhưng sai c,d)
+      if (stmtDone > 0) {
+        effectiveCorrectRatio = Number(det.maxPoints) > 0
+          ? Math.min(1, (Number(det.points) || 0) / Number(det.maxPoints))
+          : (stmtRight / q.statements.length);
+      }
+      if (effectiveCorrectRatio >= 0.5) {
+        branch.totalCorrect = (Number(branch.totalCorrect) || 0) + effectiveCorrectRatio;
+      }
+
       if (correctAB >= 2 && wrongCD >= 1) {
-        model.archetypeCounts.APPLICATION_DROP = (model.archetypeCounts.APPLICATION_DROP || 0) + 1;
+        branch.archetypeCounts.APPLICATION_DROP = (branch.archetypeCounts.APPLICATION_DROP || 0) + 1;
         detectedArchetypesInSession.set('APPLICATION_DROP', (detectedArchetypesInSession.get('APPLICATION_DROP') || 0) + 1);
       }
     } else {
-      // Câu MCQ hoặc Trả lời ngắn
-      const cog = model.cognitiveLevels[level];
+      if (isCorrect) branch.totalCorrect = (Number(branch.totalCorrect) || 0) + 1;
+      const cog = branch.cognitiveLevels[level];
       if (cog) {
         cog.attempts += 1;
         if (isCorrect) cog.correct += 1;
@@ -494,9 +688,9 @@ export async function updateAiModelAfterQuiz(fullResult) {
       }
     }
 
-    // 2) Cập nhật BKT cho Trục Kỹ Năng (Skill Axis)
-    const prevSkill = model.skills[skillKey] || {
-      subjectId: q.subjectId || fullResult.subjectId,
+    // 2) Cập nhật BKT cho Trục Kỹ Năng (Skill Axis) riêng trong nhánh môn
+    const prevSkill = branch.skills[skillKey] || {
+      subjectId: subj,
       axisId,
       mastery: BKT_PRIORS[level].pInit,
       attempts: 0,
@@ -505,21 +699,21 @@ export async function updateAiModelAfterQuiz(fullResult) {
       lastAt: now,
     };
 
-    // Kiểm tra hao hụt trí nhớ Ebbinghaus nếu chuyên đề này đã lâu (> 7 ngày) không ôn
     const daysSinceLast = (now - (prevSkill.lastAt || now)) / (24 * 3600 * 1000);
     if (daysSinceLast > 7 && prevSkill.mastery > 0.65 && !isCorrect) {
-      model.archetypeCounts.FORGETTING_DECAY = (model.archetypeCounts.FORGETTING_DECAY || 0) + 1;
+      branch.archetypeCounts.FORGETTING_DECAY = (branch.archetypeCounts.FORGETTING_DECAY || 0) + 1;
       detectedArchetypesInSession.set('FORGETTING_DECAY', (detectedArchetypesInSession.get('FORGETTING_DECAY') || 0) + 1);
     }
 
+    const skillHit = q.type === 'truefalse' ? effectiveCorrectRatio >= 0.5 : isCorrect;
     prevSkill.attempts += 1;
-    if (isCorrect) prevSkill.correct += 1;
-    prevSkill.mastery = updateBayesianMastery(prevSkill.mastery, isCorrect, level);
+    if (skillHit) prevSkill.correct += 1;
+    prevSkill.mastery = updateBayesianMastery(prevSkill.mastery, skillHit, level);
     prevSkill.avgTimeSec = Math.round(((prevSkill.avgTimeSec * (prevSkill.attempts - 1)) + qTimeSec) / prevSkill.attempts);
     prevSkill.lastAt = now;
-    model.skills[skillKey] = prevSkill;
+    branch.skills[skillKey] = prevSkill;
 
-    // 3) Nhận diện Khuôn Mẫu Lỗi Sai cho câu làm sai (tránh đếm đúp APPLICATION_DROP ở câu Đúng/Sai)
+    // 3) Nhận diện Khuôn Mẫu Lỗi Sai cho câu chưa đạt điểm tối đa
     if (!isCorrect) {
       let primaryArchetype = 'CONCEPT_GAP';
 
@@ -544,19 +738,19 @@ export async function updateAiModelAfterQuiz(fullResult) {
       }
 
       if (primaryArchetype) {
-        model.archetypeCounts[primaryArchetype] = (model.archetypeCounts[primaryArchetype] || 0) + 1;
+        branch.archetypeCounts[primaryArchetype] = (branch.archetypeCounts[primaryArchetype] || 0) + 1;
         detectedArchetypesInSession.set(
           primaryArchetype,
           (detectedArchetypesInSession.get(primaryArchetype) || 0) + 1
         );
       }
 
-      // Đưa câu sai vào Ngân hàng câu hỏi cần khắc phục (Spaced Repetition Queue)
-      const prevWrong = model.wrongQuestionBank[q.key];
-      model.wrongQuestionBank[q.key] = {
+      const prevWrong = branch.wrongQuestionBank[q.key];
+      branch.wrongQuestionBank[q.key] = {
         key: q.key,
-        subjectId: q.subjectId || fullResult.subjectId,
-        topicId: q.topicId || fullResult.topicId || null,
+        subjectId: subj,
+        topicId: topicMeta?.topicId || q.topicId || fullResult.topicId || null,
+        grade: qGrade,
         levelId: q.levelId || fullResult.levelId || null,
         axisId,
         level,
@@ -564,45 +758,37 @@ export async function updateAiModelAfterQuiz(fullResult) {
         has3D: Boolean(q.geogebra),
         count: (prevWrong?.count || 0) + 1,
         lastWrongAt: now,
+        snapshot: buildCompactQuestionSnapshot(q, subj, topicMeta),
       };
-    } else if (model.wrongQuestionBank[q.key]) {
-      // Nếu học sinh đã làm đúng lại câu từng sai -> xóa khỏi hàng đợi lỗi hoặc giảm trọng số
-      delete model.wrongQuestionBank[q.key];
+    } else if (branch.wrongQuestionBank[q.key]) {
+      delete branch.wrongQuestionBank[q.key];
     }
   });
 
-  // Giữ tối đa 120 câu sai gần nhất trong wrongQuestionBank để document users/{uid} luôn gọn nhẹ (< 25KB)
-  const wrongEntries = Object.entries(model.wrongQuestionBank);
+  // Giữ tối đa 120 câu sai gần nhất trong nhánh môn
+  const wrongEntries = Object.entries(branch.wrongQuestionBank);
   if (wrongEntries.length > 120) {
     wrongEntries.sort((a, b) => (b[1].lastWrongAt || 0) - (a[1].lastWrongAt || 0));
-    model.wrongQuestionBank = Object.fromEntries(wrongEntries.slice(0, 120));
+    branch.wrongQuestionBank = Object.fromEntries(wrongEntries.slice(0, 120));
   }
 
-  // 4) Cập nhật năng lực tổng quát IRT Theta & Điểm dự đoán kỳ thi THPT (Thang 10)
-  const cog = model.cognitiveLevels;
-  const weightedMastery =
-    (cog.NB.mastery * 0.30) +
-    (cog.TH.mastery * 0.30) +
-    (cog.VD.mastery * 0.25) +
-    (cog.VDC.mastery * 0.15);
+  // Lưu pool câu hỏi của đề vừa thi (tối đa 24 câu gọn) để ôn bù đúng đề/khối lớp
+  const poolSnaps = questions
+    .slice(0, 24)
+    .map((q) => buildCompactQuestionSnapshot(q, subj, inferTopicFromQuestion({ ...q, subjectId: subj }, subj)))
+    .filter(Boolean);
+  branch.recentExamQuestionPool = poolSnaps;
 
-  model.theta = Math.round(((weightedMastery - 0.5) * 6) * 100) / 100; // [-3.0, +3.0]
-  model.predictedScore10 = Math.round(Math.min(10, Math.max(1.5, weightedMastery * 10.4)) * 100) / 100;
-  // Độ tin cậy hội tụ theo hàm bão hòa số lượng câu đã làm (t đạt 150 câu -> độ tin cậy ~92%)
-  model.confidence = Math.round(Math.min(0.98, 0.25 + 0.73 * (1 - Math.exp(-model.totalQuestionsAnswered / 60))) * 100) / 100;
-  model.updatedAt = now;
+  const dominantGrade = [...gradeCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 12;
+  branch.lastQuizContext = {
+    subjectId: subj,
+    grade: dominantGrade,
+    topicIds: [...sessionTopicIds],
+    assignmentId: fullResult.assignmentId || null,
+    updatedAt: now,
+  };
 
-  model.scoreHistory.push({
-    date: now,
-    subjectId: fullResult.subjectId,
-    score: Number(fullResult.score) || 0,
-    predicted: model.predictedScore10,
-  });
-  if (model.scoreHistory.length > 30) {
-    model.scoreHistory = model.scoreHistory.slice(-30);
-  }
-
-  // 5) Cập nhật Hồ sơ Xuyên suốt (Longitudinal StudentProfile), IRT 3PL cố định & Sổ theo dõi nhận thức (Cognitive Watchlist)
+  // 4) Cập nhật Đồ thị tri thức dọc & thống nhất 1 thước đo năng lực Theta duy nhất
   try {
     const { updateKnowledgeGraphFromQuiz } = await import('./knowledge-graph.service.js');
     await updateKnowledgeGraphFromQuiz(fullResult, model, inferCognitiveLevel);
@@ -610,13 +796,49 @@ export async function updateAiModelAfterQuiz(fullResult) {
     console.warn('[ai] Cập nhật Longitudinal Knowledge Graph lỗi:', err);
   }
 
+  const longBranch = ensureSubjectLongitudinalProfile(model, subj, { createIfMissing: true });
+  branch.theta = computeUnifiedSubjectTheta(longBranch.longitudinal);
+  branch.predictedScore10 = thetaToScore10(branch.theta);
+  branch.confidence = Math.round(Math.min(0.98, 0.25 + 0.73 * (1 - Math.exp(-branch.totalQuestionsAnswered / 60))) * 100) / 100;
+  branch.updatedAt = now;
+
+  branch.scoreHistory.push({
+    date: now,
+    subjectId: subj,
+    score: Number(fullResult.score) || 0,
+    predicted: branch.predictedScore10,
+  });
+  if (branch.scoreHistory.length > 30) {
+    branch.scoreHistory = branch.scoreHistory.slice(-30);
+  }
+
+  // Đồng bộ tham chiếu mức gốc sang môn vừa thi để UI cũ đọc tương thích
+  model.totalQuizzes = branch.totalQuizzes;
+  model.totalQuestionsAnswered = branch.totalQuestionsAnswered;
+  model.totalCorrect = branch.totalCorrect;
+  model.totalTimeSec = branch.totalTimeSec;
+  model.theta = branch.theta;
+  model.predictedScore10 = branch.predictedScore10;
+  model.confidence = branch.confidence;
+  model.cognitiveLevels = branch.cognitiveLevels;
+  model.statementBreakdown = branch.statementBreakdown;
+  model.archetypeCounts = branch.archetypeCounts;
+  model.skills = { ...(model.skills || {}), ...branch.skills };
+  model.wrongQuestionBank = { ...(model.wrongQuestionBank || {}), ...branch.wrongQuestionBank };
+  model.scoreHistory = branch.scoreHistory;
+  model.updatedAt = now;
+
   setState('aiModel', model);
   const uid = auth.currentUser?.uid || getState('user')?.uid;
   if (uid) {
     saveAiModelLocal(uid, model);
     if (isOnline()) {
-      setDoc(doc(db, COLLECTIONS.USERS, uid), { aiModel: model, aiUpdatedAt: serverTimestamp() }, { merge: true })
-        .catch((err) => console.warn('[ai] Không đồng bộ được aiModel lên Firestore:', err));
+      writeAiModelRemote(model, uid).catch((err) => {
+        console.warn('[ai] Không đồng bộ được aiModel lên Firestore, xếp hàng offline:', err);
+        enqueue({ type: 'aiModel', uid, payload: model, dedupeKey: `aiModel:${uid}` });
+      });
+    } else {
+      enqueue({ type: 'aiModel', uid, payload: model, dedupeKey: `aiModel:${uid}` });
     }
   }
 
@@ -628,6 +850,10 @@ export async function updateAiModelAfterQuiz(fullResult) {
  * Tạo báo cáo chẩn đoán tức thì cho bài thi vừa nộp (hiển thị ngay trên màn Kết quả).
  */
 export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = []) {
+  const subj = String(fullResult.subjectId || 'toan').toLowerCase();
+  const branch = getSubjectAiProfile(model, subj, { createIfMissing: false });
+  const longProfile = ensureSubjectLongitudinalProfile(model, subj, { createIfMissing: false }).longitudinal;
+
   const topArchetypes = sessionArchetypes
     .sort((a, b) => b[1] - a[1])
     .slice(0, 3)
@@ -636,7 +862,7 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
       count,
     }));
 
-  const watchlistChanges = model.longitudinal?.lastSessionDiff?.current_test_diff?.watchlistChanges;
+  const watchlistChanges = longProfile?.lastSessionDiff?.current_test_diff?.watchlistChanges;
   const watchNotes = [];
   if (watchlistChanges?.resolvedInThisTest?.length) {
     watchNotes.push(`✅ Tiến bộ so với đề trước: ${watchlistChanges.resolvedInThisTest[0]}`);
@@ -651,8 +877,8 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
   if (topArchetypes.length === 0 && fullResult.wrongIds?.length === 0) {
     return {
       headline: 'Xuất sắc! Bạn đã nắm vững toàn bộ kiến thức trong bài thi này.',
-      predictedScore10: model.predictedScore10,
-      confidencePercent: Math.round((model.confidence || 0.3) * 100),
+      predictedScore10: branch.predictedScore10,
+      confidencePercent: Math.round((branch.confidence || 0.3) * 100),
       topArchetypes: [],
       weakestAxis: null,
       recommendation: watchNotes.join(' · ') || 'Bạn có thể thử sức với các chuyên đề Vận dụng cao hoặc bài toán thực tế có mô hình 3D.',
@@ -660,13 +886,12 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
   }
 
   // Tìm trục kỹ năng yếu nhất của môn vừa thi
-  const subj = fullResult.subjectId || 'toan';
   const axes = SUBJECT_SKILL_AXES[subj] || SUBJECT_SKILL_AXES.toan;
   let weakestAxis = null;
   let minMastery = 1.0;
 
   axes.forEach((ax) => {
-    const sk = model.skills[`${subj}:${ax.id}`];
+    const sk = branch.skills[`${subj}:${ax.id}`];
     if (sk && sk.attempts > 0 && sk.mastery < minMastery) {
       minMastery = sk.mastery;
       weakestAxis = { ...ax, masteryPercent: Math.round(sk.mastery * 100), attempts: sk.attempts };
@@ -676,8 +901,8 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
   const primary = topArchetypes[0] || ERROR_ARCHETYPES.CONCEPT_GAP;
   return {
     headline: `Phát hiện khuôn mẫu thiếu sót chính: ${primary.name}`,
-    predictedScore10: model.predictedScore10,
-    confidencePercent: Math.round((model.confidence || 0.3) * 100),
+    predictedScore10: branch.predictedScore10,
+    confidencePercent: Math.round((branch.confidence || 0.3) * 100),
     topArchetypes,
     weakestAxis,
     recommendation: watchNotes.length > 0 ? `${watchNotes.join(' · ')} — ${primary.remedy}` : primary.remedy,
@@ -689,38 +914,32 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
    -------------------------------------------------------------------------- */
 
 /**
- * Tự động rút trích bộ đề 10–15 câu hỏi cá nhân hóa để lấp lỗ hổng kiến thức cho học sinh:
- * - Ưu tiên 1 (50%): Các câu hỏi học sinh từng làm sai trong `wrongQuestionBank` (ưu tiên câu sai nhiều lần & có mô hình 3D).
- * - Ưu tiên 2 (50%): Các câu hỏi mới cùng chuyên đề yếu nhất (`weakestAxis`) ở mức độ vừa sức (Zone of Proximal Development: P(L) + 0.15).
- * @param {string} [preferredSubjectId='toan']
- * @param {number} [targetCount=12]
- * @returns {Promise<{subjectId: string, subjectName: string, questions: Array<Object>, focusSummary: string}>}
+ * Tự động rút trích bộ đề ôn bù ngắn gọn 6–8 câu (5 phút) đúng khối lớp & chuyên đề vừa sai:
+ * - Khóa số lượng câu trong `[6, 8]` (mặc định 7).
+ * - Đọc đúng nhánh `model.subjects[subjectId]`, ưu tiên câu sai & câu cùng khối lớp trong đề vừa làm (`lastResult` / `teacher_exams`),
+ *   rồi mới lấy từ kho tĩnh `loadQuestions` các chuyên đề CÙNG `grade` (tuyệt đối không lẫn câu Lớp 12 vào bài ôn bù Lớp 11).
+ * @param {string|null} [preferredSubjectId=null]
+ * @param {number} [targetCount=7]
+ * @param {{grade?: number|null, topicId?: string|null}} [opts={}]
+ * @returns {Promise<{subjectId: string, subjectName: string, questions: Array<Object>, focusSummary: string, grade: number}>}
  */
-export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, targetCount = 12) {
+export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, targetCount = 7, opts = {}) {
   const model = getState('aiModel') || hydrateAiModel();
-  const wrongList = Object.values(model.wrongQuestionBank || {});
+  const effectiveCount = Math.min(8, Math.max(6, (Number(targetCount) >= 6 && Number(targetCount) <= 8) ? Number(targetCount) : 7));
 
-  // Xác định môn học học sinh đang có nhiều lỗ hổng nhất nếu chưa chỉ định
   const loadedSubjects = getState('subjects') || [];
   const availableSubjIds = new Set(loadedSubjects.map((s) => s.id));
-  let subjectId = preferredSubjectId || '';
-
-  if (!subjectId && wrongList.length > 0) {
-    const countsBySubj = {};
-    wrongList.forEach((w) => {
-      if (!availableSubjIds.size || availableSubjIds.has(w.subjectId)) {
-        countsBySubj[w.subjectId] = (countsBySubj[w.subjectId] || 0) + (Number(w.count) || 1);
-      }
-    });
-    subjectId = Object.entries(countsBySubj).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
-  }
+  let subjectId = preferredSubjectId ? String(preferredSubjectId).toLowerCase() : '';
 
   if (!subjectId) {
-    const recentHist = Array.isArray(model.scoreHistory) && model.scoreHistory.length
-      ? model.scoreHistory[model.scoreHistory.length - 1]?.subjectId
-      : '';
-    subjectId = recentHist || getState('selection')?.subjectId || loadedSubjects[0]?.id || 'toan';
+    subjectId = model.lastActiveSubjectId || getState('selection')?.subjectId || loadedSubjects[0]?.id || 'toan';
   }
+  if (availableSubjIds.size && !availableSubjIds.has(subjectId) && !model.subjects?.[subjectId]) {
+    subjectId = loadedSubjects[0]?.id || subjectId;
+  }
+
+  const branch = getSubjectAiProfile(model, subjectId, { createIfMissing: false });
+  const wrongList = Object.values(branch.wrongQuestionBank || {}).filter((w) => w.subjectId === subjectId);
 
   const subjectNames = {
     toan: 'Toán học',
@@ -732,12 +951,44 @@ export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, ta
     gdqp: 'GDQP & AN',
   };
 
+  // Xác định khối lớp mục tiêu (`targetGrade`) & chuyên đề vừa làm (`targetTopicIds`)
+  const lastResult = getState('lastResult');
+  const lastResultSameSubj = lastResult && String(lastResult.subjectId || '').toLowerCase() === subjectId ? lastResult : null;
+  const ctx = branch.lastQuizContext || {};
+  const explicitGrade = Number(opts?.grade);
+
+  let targetGrade = Number.isFinite(explicitGrade) && explicitGrade >= 10 && explicitGrade <= 12
+    ? explicitGrade
+    : (Number(ctx.grade) || 0);
+
+  if (!targetGrade && wrongList.length > 0) {
+    const sortedWrong = [...wrongList].sort((a, b) => (b.lastWrongAt || 0) - (a.lastWrongAt || 0));
+    const latestWrong = sortedWrong[0];
+    if (Number(latestWrong?.grade)) {
+      targetGrade = Number(latestWrong.grade);
+    } else if (latestWrong?.topicId) {
+      const meta = getSubjectTopicsMeta(subjectId).find((t) => t.id === latestWrong.topicId);
+      if (meta?.grade) targetGrade = meta.grade;
+    }
+  }
+  if (!targetGrade && lastResultSameSubj?.questions?.length) {
+    const firstMeta = inferTopicFromQuestion({ ...lastResultSameSubj.questions[0], subjectId }, subjectId);
+    targetGrade = firstMeta.grade || 12;
+  }
+  if (!targetGrade) targetGrade = 12;
+
+  const targetTopicSet = new Set([
+    ...(opts?.topicId ? [opts.topicId] : []),
+    ...(Array.isArray(ctx.topicIds) ? ctx.topicIds : []),
+    ...wrongList.map((w) => w.topicId).filter(Boolean),
+  ]);
+
   // Tìm trục kỹ năng yếu nhất của môn này
   const axes = SUBJECT_SKILL_AXES[subjectId] || SUBJECT_SKILL_AXES.toan;
   let weakestAxis = axes[0];
   let lowestMastery = 1.0;
   axes.forEach((ax) => {
-    const sk = model.skills[`${subjectId}:${ax.id}`];
+    const sk = branch.skills?.[`${subjectId}:${ax.id}`];
     const m = sk ? sk.mastery : 0.45;
     if (m < lowestMastery) {
       lowestMastery = m;
@@ -745,65 +996,147 @@ export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, ta
     }
   });
 
-  // Tải toàn bộ ngân hàng câu hỏi của môn đó
-  const pool = await loadQuestions(subjectId, {});
+  // Gom nguồn câu hỏi từ đề vừa làm / đề giáo viên cục bộ trước, rồi mới nạp các pack cùng `targetGrade` từ ngân hàng tĩnh
+  const candidatePool = [];
+  const seenKey = new Set();
+  const pushCandidate = (q, sourcePriority = 2) => {
+    if (!q || !q.question) return;
+    const key = String(q.key || q.id || '');
+    if (!key || seenKey.has(key)) return;
+    const meta = inferTopicFromQuestion({ ...q, subjectId }, subjectId);
+    const qGrade = Number(q.grade) || Number(meta.grade) || 12;
+    // Chốt chặn cứng: chỉ nhận câu hỏi đúng khối lớp `targetGrade`
+    if (qGrade !== targetGrade) return;
+    seenKey.add(key);
+    candidatePool.push({
+      ...q,
+      key,
+      id: q.id || key,
+      subjectId,
+      topicId: meta.topicId || q.topicId,
+      grade: qGrade,
+      _priority: sourcePriority,
+    });
+  };
 
-  const wrongKeySet = new Set(
-    wrongList
-      .filter((w) => w.subjectId === subjectId)
-      .sort((a, b) => (b.count * 2 + (b.has3D ? 1 : 0)) - (a.count * 2 + (a.has3D ? 1 : 0)))
-      .map((w) => w.key)
+  // 1) Snapshot câu sai lưu trong wrongQuestionBank
+  const sortedWrongList = [...wrongList].sort(
+    (a, b) => ((b.count || 1) * 2 + (b.has3D ? 1 : 0)) - ((a.count || 1) * 2 + (a.has3D ? 1 : 0))
   );
+  sortedWrongList.forEach((w) => {
+    if (w.snapshot) pushCandidate(w.snapshot, 0);
+  });
 
+  // 2) Câu cùng môn từ lần làm bài gần nhất & recentExamQuestionPool
+  if (lastResultSameSubj && Array.isArray(lastResultSameSubj.questions)) {
+    lastResultSameSubj.questions.forEach((q) => pushCandidate(q, 1));
+  }
+  if (Array.isArray(branch.recentExamQuestionPool)) {
+    branch.recentExamQuestionPool.forEach((q) => pushCandidate(q, 1));
+  }
+
+  // 3) Câu từ đề riêng giáo viên lưu cục bộ (cùng môn, cùng khối lớp)
+  try {
+    const rawLocalExams = localStorage.getItem(LOCAL_TEACHER_EXAMS_KEY);
+    const localExams = rawLocalExams ? JSON.parse(rawLocalExams) : [];
+    if (Array.isArray(localExams)) {
+      localExams
+        .filter((ex) => String(ex?.subjectId || '').toLowerCase() === subjectId && Array.isArray(ex.questions))
+        .slice(0, 6)
+        .forEach((ex) => ex.questions.forEach((q) => pushCandidate(q, 1)));
+    }
+  } catch { /* ignore */ }
+
+  // 4) Tải ngân hàng tĩnh CHỈ cho các chuyên đề thuộc đúng `targetGrade`
+  const sameGradeTopics = getSubjectTopicsMeta(subjectId)
+    .filter((t) => Number(t.grade) === targetGrade)
+    .map((t) => t.id);
+
+  if (sameGradeTopics.length > 0) {
+    try {
+      const bankPacks = await Promise.all(
+        sameGradeTopics.map((tId) => loadQuestions(subjectId, { topicId: tId }).catch(() => []))
+      );
+      bankPacks.flat().forEach((q) => pushCandidate(q, 2));
+    } catch { /* ignore */ }
+  }
+
+  const wrongKeySet = new Set(sortedWrongList.map((w) => w.key));
   const selected = [];
   const usedKeys = new Set();
 
-  // 1) Lấy tối đa 6 câu từ danh sách câu từng làm sai (Spaced Repetition)
-  for (const q of pool) {
-    if (selected.length >= Math.ceil(targetCount * 0.5)) break;
-    if (wrongKeySet.has(q.key)) {
+  // Bước chọn 1: ưu tiên các câu từng làm sai (tối đa 50% đề ôn bù)
+  for (const q of candidatePool) {
+    if (selected.length >= Math.ceil(effectiveCount * 0.5)) break;
+    if (wrongKeySet.has(q.key) && !usedKeys.has(q.key)) {
       selected.push(q);
       usedKeys.add(q.key);
     }
   }
 
-  // 2) Lấy tiếp các câu thuộc chuyên đề yếu nhất (weakestAxis) phù hợp với vùng phát triển gần (ZPD)
+  // Bước chọn 2: ưu tiên câu thuộc đúng chuyên đề vừa làm / chuyên đề sai trong `targetTopicSet`
   const targetLevel = lowestMastery < 0.45 ? 'NB' : lowestMastery < 0.65 ? 'TH' : 'VD';
-  for (const q of pool) {
-    if (selected.length >= targetCount) break;
+  for (const q of candidatePool) {
+    if (selected.length >= effectiveCount) break;
     if (usedKeys.has(q.key)) continue;
-    const qAxis = inferSkillAxisId(q);
     const qLevel = inferCognitiveLevel(q);
-    if (qAxis === weakestAxis.id && (qLevel === targetLevel || q.geogebra)) {
+    if (targetTopicSet.has(q.topicId) && (qLevel === targetLevel || q.geogebra)) {
       selected.push(q);
       usedKeys.add(q.key);
     }
   }
 
-  // 3) Nếu vẫn chưa đủ targetCount, bù thêm các câu thuộc weakestAxis ở mọi mức độ
-  for (const q of pool) {
-    if (selected.length >= targetCount) break;
+  for (const q of candidatePool) {
+    if (selected.length >= effectiveCount) break;
     if (usedKeys.has(q.key)) continue;
-    if (inferSkillAxisId(q) === weakestAxis.id) {
+    if (targetTopicSet.has(q.topicId) || inferSkillAxisId(q) === weakestAxis.id) {
       selected.push(q);
       usedKeys.add(q.key);
     }
   }
 
-  // 4) Fallback cuối nếu vẫn thiếu
-  for (const q of pool) {
-    if (selected.length >= targetCount) break;
+  // Bước chọn 3: bù thêm câu CÙNG khối lớp `targetGrade` (tuyệt đối không sang khối khác)
+  for (const q of candidatePool) {
+    if (selected.length >= effectiveCount) break;
     if (!usedKeys.has(q.key)) {
       selected.push(q);
       usedKeys.add(q.key);
     }
   }
 
+  // Nếu nguồn đề lớp học cùng khối lớp có ít hơn 6 câu (ví dụ đề 4 câu mà kho tĩnh chưa có pack lớp đó),
+  // tạo thêm biến thể luyện lại từ chính các câu cùng khối lớp đó để giữ đủ 6 câu (0% lẫn khối lớp khác).
+  if (selected.length > 0 && selected.length < 6) {
+    const baseLen = selected.length;
+    let cloneIdx = 0;
+    while (selected.length < 6) {
+      const src = selected[cloneIdx % baseLen];
+      cloneIdx += 1;
+      selected.push({
+        ...src,
+        key: `${src.key}__rem${cloneIdx}`,
+        id: `${src.id}__rem${cloneIdx}`,
+      });
+    }
+  }
+
+  const finalQuestions = selected.slice(0, effectiveCount).map((q) => {
+    const clean = { ...q };
+    delete clean._priority;
+    return clean;
+  });
+
+  const topicLabels = getSubjectTopicsMeta(subjectId)
+    .filter((t) => targetTopicSet.has(t.id) && Number(t.grade) === targetGrade)
+    .map((t) => t.name);
+  const focusLabel = topicLabels[0] || weakestAxis.short;
+
   return {
     subjectId,
-    subjectName: `${subjectNames[subjectId] || subjectId} · Đề AI Lấp Lỗ Hổng (${weakestAxis.short})`,
-    questions: selected,
-    focusSummary: `Tập trung khắc phục chuyên đề "${weakestAxis.label}" (Mức thành thạo hiện tại: ${Math.round(lowestMastery * 100)}%) kết hợp ôn lại các câu từng sai.`,
+    grade: targetGrade,
+    subjectName: `${subjectNames[subjectId] || subjectId} (Lớp ${targetGrade}) · Ôn bù ${finalQuestions.length} câu (${focusLabel})`,
+    questions: finalQuestions,
+    focusSummary: `Bộ ôn bù ngắn 5 phút (${finalQuestions.length} câu · Lớp ${targetGrade}) tập trung vào "${focusLabel}" và các câu vừa làm sai.`,
   };
 }
 
