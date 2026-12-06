@@ -36,17 +36,18 @@ rules_version = '2';
 //    - classes: id, code, name, subjectId, grade, teacherId (immutable trừ Admin)
 //      teacherEmail, teacherName, requireApproval: bool
 //      approvedStudentIds: list (<= 500), pendingStudentIds: list (<= 500)
-//      membersMap: map (<= 500), createdAt, updatedAt
+//      assignmentIds: list (<= 200), membersMap: map (<= 500), createdAt, updatedAt
 //    - class_codes: code (== docId), classId, name, subjectId, grade, teacherId, teacherName, requireApproval, createdAt
 //
 // 5. assignments/{examId}, exam_codes/{code} & submissions/{studentUid}
 //    - Assignment: id, code, title, subjectId, topicId, levelId, blueprintRows,
-//      classId, teacherId (immutable trừ Admin), teacherName, durationMin,
+//      classId, assignmentScope ('free'|'single_class'|'multi_class'), classIds (list <= 20),
+//      teacherId (immutable trừ Admin), teacherName, durationMin,
 //      questionKeys, questionCount, requireApproval, allowRetake, deadlineAt, maxAttempts,
 //      status, isCustomTeacherExam, customExamRef, allowSelectiveHarvest, analyticsTier,
 //      createdAt, updatedAt
 //    - exam_codes: code (== docId), examId, teacherId, createdAt
-//    - Submission: id, assignmentId, studentUid (== studentUid, immutable),
+//    - Submission: id, assignmentId, classId, className, studentUid (== studentUid, immutable),
 //      studentEmail, studentName, gradingStatus ('submitted'|'graded'), rawAnswers (map),
 //      score, earnedPoints, total, correct, wrong,
 //      unanswered, durationSec, tabSwitches, wrongIds, timePerQuestion,
@@ -192,7 +193,7 @@ service cloud.firestore {
       return hasOnlyAllowedFields([
           'id', 'code', 'name', 'subjectId', 'grade',
           'teacherId', 'teacherEmail', 'teacherName',
-          'requireApproval', 'approvedStudentIds', 'pendingStudentIds',
+          'requireApproval', 'approvedStudentIds', 'pendingStudentIds', 'assignmentIds',
           'membersMap', 'rosterMap', 'createdAt', 'updatedAt'
         ])
         && hasRequiredFields(['code', 'name', 'subjectId', 'teacherId'])
@@ -207,6 +208,7 @@ service cloud.firestore {
         && (!('requireApproval' in data) || data.requireApproval is bool)
         && (!('approvedStudentIds' in data) || isValidList(data.approvedStudentIds, 500))
         && (!('pendingStudentIds' in data) || isValidList(data.pendingStudentIds, 500))
+        && (!('assignmentIds' in data) || isValidList(data.assignmentIds, 200))
         && (!('membersMap' in data) || (data.membersMap is map && data.membersMap.size() <= 500))
         && (!('rosterMap' in data) || (data.rosterMap is map && data.rosterMap.size() <= 200))
         && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
@@ -321,7 +323,7 @@ service cloud.firestore {
     function isValidAssignment(data) {
       return hasOnlyAllowedFields([
           'id', 'code', 'title', 'subjectId', 'topicId', 'levelId',
-          'blueprintRows', 'classId', 'teacherId', 'teacherName',
+          'blueprintRows', 'classId', 'assignmentScope', 'classIds', 'teacherId', 'teacherName',
           'durationMin', 'questionKeys', 'questionCount',
           'requireApproval', 'allowRetake', 'deadlineAt', 'maxAttempts', 'status',
           'isCustomTeacherExam', 'customExamRef', 'allowSelectiveHarvest', 'analyticsTier',
@@ -338,6 +340,8 @@ service cloud.firestore {
         && isValidNullableString(data, 'levelId', 30)
         && (!('blueprintRows' in data) || data.blueprintRows == null || isValidList(data.blueprintRows, 50))
         && isValidNullableString(data, 'classId', 100)
+        && (!('assignmentScope' in data) || data.assignmentScope in ['free', 'single_class', 'multi_class'])
+        && (!('classIds' in data) || data.classIds == null || isValidList(data.classIds, 20))
         && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
         && isValidOptionalString(data, 'teacherName', 100)
         && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 300))
@@ -362,7 +366,7 @@ service cloud.firestore {
 
     function isValidSubmission(data, studentUid) {
       return hasOnlyAllowedFields([
-          'id', 'assignmentId', 'studentUid', 'studentEmail', 'studentName', 'studentCode',
+          'id', 'assignmentId', 'classId', 'className', 'studentUid', 'studentEmail', 'studentName', 'studentCode',
           'gradingStatus', 'rawAnswers',
           'score', 'firstScore', 'bestScore', 'attemptHistory',
           'earnedPoints', 'total', 'correct', 'wrong', 'unanswered',
@@ -375,6 +379,8 @@ service cloud.firestore {
         && data.studentUid == studentUid
         && (!('id' in data) || data.id == studentUid)
         && isValidOptionalString(data, 'assignmentId', 100)
+        && isValidNullableString(data, 'classId', 100)
+        && isValidNullableString(data, 'className', 100)
         && isValidOptionalString(data, 'studentEmail', 200)
         && isValidOptionalString(data, 'studentName', 100)
         && isValidOptionalString(data, 'studentCode', 50)
@@ -410,13 +416,24 @@ service cloud.firestore {
         && exists(examRef)
         && get(examRef).data.status == 'open'
         && (
-          !('classId' in get(examRef).data)
-          || get(examRef).data.classId == null
-          || !('requireApproval' in get(examRef).data)
+          !('requireApproval' in get(examRef).data)
           || get(examRef).data.requireApproval != true
           || (
-            exists(/databases/$(database)/documents/classes/$(get(examRef).data.classId))
-            && request.auth.uid in get(/databases/$(database)/documents/classes/$(get(examRef).data.classId)).data.get('approvedStudentIds', [])
+            (get(examRef).data.get('classIds', []) is list && get(examRef).data.get('classIds', []).size() > 0)
+            ? (
+              request.resource.data.get('classId', null) is string
+              && request.resource.data.classId in get(examRef).data.classIds
+              && exists(/databases/$(database)/documents/classes/$(request.resource.data.classId))
+              && request.auth.uid in get(/databases/$(database)/documents/classes/$(request.resource.data.classId)).data.get('approvedStudentIds', [])
+            )
+            : (
+              !('classId' in get(examRef).data)
+              || get(examRef).data.classId == null
+              || (
+                exists(/databases/$(database)/documents/classes/$(get(examRef).data.classId))
+                && request.auth.uid in get(/databases/$(database)/documents/classes/$(get(examRef).data.classId)).data.get('approvedStudentIds', [])
+              )
+            )
           )
         );
     }
@@ -451,7 +468,7 @@ service cloud.firestore {
     function isValidTeacherExam(data) {
       return hasOnlyAllowedFields([
           'id', 'code', 'isCustomTeacherExam', 'hasSeparateKeys', 'title', 'subjectId',
-          'durationMin', 'classId', 'requireApproval', 'allowSelectiveHarvest',
+          'durationMin', 'classId', 'assignmentScope', 'classIds', 'requireApproval', 'allowSelectiveHarvest',
           'analyticsTier', 'teacherId', 'teacherName',
           'questionCount', 'questionKeys', 'questions',
           'status', 'createdAt', 'updatedAt'
@@ -465,6 +482,8 @@ service cloud.firestore {
         && data.subjectId is string && data.subjectId.size() <= 50
         && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 300))
         && isValidNullableString(data, 'classId', 100)
+        && (!('assignmentScope' in data) || data.assignmentScope in ['free', 'single_class', 'multi_class'])
+        && (!('classIds' in data) || data.classIds == null || isValidList(data.classIds, 20))
         && (!('requireApproval' in data) || data.requireApproval is bool)
         && (!('allowSelectiveHarvest' in data) || data.allowSelectiveHarvest is bool)
         && isValidOptionalString(data, 'analyticsTier', 30)

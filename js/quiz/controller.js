@@ -18,10 +18,6 @@ import {
   explainMistakeWithAi,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
-import {
-  submitAssignmentResult,
-  commitAndRevealAssignmentAnswers,
-} from '../services/classroom.service.js';
 
 const ERRATA_ISSUE_TYPES = Object.freeze([
   { id: 'wrong_topic', label: 'Sai chuyên đề (topic)' },
@@ -124,7 +120,7 @@ export function initQuizController({ confirm, toast } = {}) {
       const quiz = getState('quiz');
       const curQ = quiz?.questions?.[quiz.currentIndex || 0];
       if (curQ && !quiz.submitted) {
-        const flagBtn = cardMap.get(curQ.key)?.querySelector('.question-card__flag');
+        const flagBtn = cardMap.get(curQ.key)?.querySelector('.btn-flag-question');
         if (flagBtn) {
           e.preventDefault();
           /** @type {HTMLButtonElement} */ (flagBtn).click();
@@ -276,6 +272,8 @@ export async function startQuiz({
   forceShuffleOptions = false,
   allowRetake = true,
   studentCode = '',
+  assignedClassId = null,
+  assignedClassName = '',
   questions,
   isRetry = false,
   isRemedial = false,
@@ -369,6 +367,8 @@ export async function startQuiz({
     resultsReleased: Boolean(resultsReleased),
     allowRetake: allowRetake !== false,
     studentCode: String(studentCode || '').trim().toUpperCase(),
+    assignedClassId: assignedClassId || null,
+    assignedClassName: String(assignedClassName || '').trim(),
     draftKey,
     questions: prepared,
     answers: restoredAnswers,
@@ -836,13 +836,21 @@ export async function submitQuiz(opts = {}) {
   setLeaveGuard(null);
 
   const durationSec = Math.max(1, Math.floor((Date.now() - quiz.startedAt) / 1000));
+  /** @type {Awaited<ReturnType<() => import('../services/classroom.service.js')>>|null} */
+  let classroomMod = null;
   if (quiz.assignmentId) {
     try {
-      const revealed = await commitAndRevealAssignmentAnswers(
+      classroomMod = await import('../services/classroom.service.js');
+      const revealed = await classroomMod.commitAndRevealAssignmentAnswers(
         quiz.assignmentId,
         quiz.questions,
         quiz.answers,
-        { durationSec, tabSwitches: Number(quiz.tabSwitches) || 0 }
+        {
+          durationSec,
+          tabSwitches: Number(quiz.tabSwitches) || 0,
+          classId: quiz.assignedClassId || null,
+          className: quiz.assignedClassName || '',
+        }
       );
       if (Array.isArray(revealed) && revealed.length) {
         quiz.questions = revealed;
@@ -865,6 +873,8 @@ export async function submitQuiz(opts = {}) {
     resultsReleased: Boolean(quiz.resultsReleased),
     allowRetake: quiz.allowRetake !== false,
     studentCode: quiz.studentCode || '',
+    classId: quiz.assignedClassId || null,
+    className: quiz.assignedClassName || '',
     durationSec,
     timePerQuestion: { ...(quiz.timePerQuestion || {}) },
     tabSwitches: Number(quiz.tabSwitches) || 0,
@@ -911,7 +921,8 @@ export async function submitQuiz(opts = {}) {
     const [historyOutcome, submissionOutcome] = await Promise.allSettled([
       saveResult(fullResult),
       quiz.assignmentId
-        ? submitAssignmentResult(quiz.assignmentId, fullResult, sessionDiagnosis)
+        ? (classroomMod ? Promise.resolve(classroomMod) : import('../services/classroom.service.js'))
+          .then((m) => m.submitAssignmentResult(quiz.assignmentId, fullResult, sessionDiagnosis))
         : Promise.resolve(null),
     ]);
 

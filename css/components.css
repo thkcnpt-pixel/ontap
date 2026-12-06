@@ -3262,14 +3262,17 @@ body.has-ggb-modal {
 html[data-quiz-font="sm"] { --quiz-font-scale: 0.92; }
 html[data-quiz-font="lg"] { --quiz-font-scale: 1.12; }
 
-#quiz-container .question-card__text,
+#quiz-container .question-card__body,
+#review-list .question-card__body {
+  font-size: calc(var(--fs-md) * var(--quiz-font-scale, 1));
+}
+
 #quiz-container .option__text,
 #quiz-container .tf-row__text,
-#quiz-container .question-card__explanation,
-#review-list .question-card__text,
+#quiz-container .accordion__text,
 #review-list .option__text,
 #review-list .tf-row__text,
-#review-list .question-card__explanation {
+#review-list .accordion__text {
   font-size: calc(var(--fs-base) * var(--quiz-font-scale, 1));
 }
 

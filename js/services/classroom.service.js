@@ -957,12 +957,46 @@ export async function swapDraftQuestion({
  * @param {string[]} [config.customQuestionKeys]
  * @param {Array<Object>|null} [config.blueprintRows=null]
  */
+export function getAssignmentClassIds(exam) {
+  if (!exam || typeof exam !== 'object') return [];
+  const raw = Array.isArray(exam.classIds) ? exam.classIds : [];
+  const out = [];
+  raw.forEach((id) => {
+    const clean = String(id || '').trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  });
+  const legacyId = String(exam.classId || '').trim();
+  if (legacyId && !out.includes(legacyId)) out.push(legacyId);
+  return out.slice(0, 20);
+}
+
+export function normalizeAssignmentClassScope({ classId = null, classIds = null } = {}) {
+  const list = [];
+  if (Array.isArray(classIds)) {
+    classIds.forEach((id) => {
+      const clean = String(id || '').trim();
+      if (clean && !list.includes(clean)) list.push(clean);
+    });
+  }
+  const single = String(classId || '').trim();
+  if (single && !list.includes(single)) list.push(single);
+  const limited = list.slice(0, 20);
+  if (limited.length === 0) {
+    return { classId: null, classIds: [], assignmentScope: 'free' };
+  }
+  if (limited.length === 1) {
+    return { classId: limited[0], classIds: limited, assignmentScope: 'single_class' };
+  }
+  return { classId: null, classIds: limited, assignmentScope: 'multi_class' };
+}
+
 export async function createOnlineAssignment({
   title,
   subjectId = 'toan',
   topicId = null,
   levelId = null,
   classId = null,
+  classIds = null,
   durationMin = 45,
   part1Count = 12,
   part2Count = 4,
@@ -1015,6 +1049,7 @@ export async function createOnlineAssignment({
   const examId = `exam_${examCode}_${Date.now().toString(36)}`;
   const now = Date.now();
 
+  const scopeInfo = normalizeAssignmentClassScope({ classId, classIds });
   const assignmentDoc = {
     id: examId,
     code: examCode,
@@ -1023,7 +1058,9 @@ export async function createOnlineAssignment({
     topicId: topicId || null,
     levelId: levelId || null,
     blueprintRows: Array.isArray(blueprintRows) ? blueprintRows : null,
-    classId: classId || null,
+    classId: scopeInfo.classId,
+    classIds: scopeInfo.classIds,
+    assignmentScope: scopeInfo.assignmentScope,
     teacherId: user.uid,
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     durationMin: Math.max(5, Number(durationMin) || 45),
@@ -1058,6 +1095,12 @@ export async function createOnlineAssignment({
         examId,
         teacherId: user.uid,
         createdAt: now,
+      });
+      scopeInfo.classIds.forEach((cid) => {
+        batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
+          assignmentIds: arrayUnion(examId),
+          updatedAt: serverTimestamp(),
+        });
       });
       await withTimeout(batch.commit(), TIMEOUT_MS, 'Phát hành đề thi online');
     } catch (err) {
@@ -1131,6 +1174,13 @@ export async function deleteAssignment(assignmentId) {
         batch.delete(doc(db, COLLECTIONS.TEACHER_EXAMS, cleanId));
         batch.delete(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, cleanId));
       }
+      const linkedClassIds = getAssignmentClassIds(deletedTarget);
+      linkedClassIds.forEach((cid) => {
+        batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
+          assignmentIds: arrayRemove(cleanId),
+          updatedAt: serverTimestamp(),
+        });
+      });
       await withTimeout(batch.commit(), TIMEOUT_MS, 'Xóa đề thi');
     } catch (err) {
       console.warn('[classroom] Xóa đề thi trên Firestore lỗi:', err);
@@ -1359,20 +1409,37 @@ export async function findAssignmentByCode(examCode) {
     }
   }
 
-  // Nếu đề gắn với 1 lớp học và yêu cầu học sinh phải được giáo viên duyệt trong lớp đó
-  if (exam.classId && exam.requireApproval && user?.uid && exam.teacherId !== user.uid) {
-    const studentClasses = await fetchStudentClasses();
-    const targetCls = studentClasses.find((c) => c.id === exam.classId);
-    if (!targetCls) {
-      throw new Error('Đề thi này thuộc lớp học nội bộ. Bạn cần nhập Mã Lớp để xin vào lớp và chờ giáo viên duyệt trước.');
-    }
-    if (targetCls.myStatus !== 'approved') {
-      throw new Error(`Tài khoản của bạn đang ở trạng thái "Chờ giáo viên duyệt" trong lớp "${targetCls.name}". Vui lòng báo giáo viên bấm Duyệt!`);
+  const targetClassIds = getAssignmentClassIds(exam);
+  let matchedClass = null;
+
+  if (user?.uid) {
+    try {
+      const studentClasses = await fetchStudentClasses();
+      if (targetClassIds.length > 0) {
+        const approvedMatch = studentClasses.find((c) => targetClassIds.includes(c.id) && c.myStatus === 'approved');
+        const pendingMatch = studentClasses.find((c) => targetClassIds.includes(c.id));
+        matchedClass = approvedMatch || pendingMatch || null;
+
+        if (exam.requireApproval && exam.teacherId !== user.uid) {
+          if (!matchedClass) {
+            throw new Error('Đề thi này thuộc lớp học nội bộ. Bạn cần nhập Mã Lớp để xin vào lớp và chờ giáo viên duyệt trước.');
+          }
+          if (matchedClass.myStatus !== 'approved') {
+            throw new Error(`Tài khoản của bạn đang ở trạng thái "Chờ giáo viên duyệt" trong lớp "${matchedClass.name}". Vui lòng báo giáo viên bấm Duyệt!`);
+          }
+        }
+      } else {
+        matchedClass = studentClasses.find((c) => c.myStatus === 'approved' && c.teacherId === exam.teacherId) || null;
+      }
+    } catch (err) {
+      if (exam.requireApproval && targetClassIds.length > 0 && exam.teacherId !== user.uid) {
+        throw err;
+      }
     }
   }
 
   const questions = await loadQuestionsForAssignment(exam, { stripAnswersForExam: true });
-  return { exam, questions };
+  return { exam, questions, matchedClass };
 }
 
 /**
@@ -1405,18 +1472,53 @@ export async function loadQuestionsForAssignment(exam, { stripAnswersForExam = f
   return qs;
 }
 
+const teacherQuestionsCache = new Map();
+
+/**
+ * Tải đầy đủ câu hỏi KÈM đáp án & lời giải cho Giáo viên (dùng trong Ma trận câu hỏi & Tờ bài làm HS).
+ * Hỗ trợ cả đề ngân hàng chuẩn lẫn đề riêng có đáp án tách trong `teacher_exam_keys/{examId}`.
+ * @param {Object} exam
+ * @returns {Promise<Array<Object>>}
+ */
+export async function loadAssignmentQuestionsWithAnswersForTeacher(exam) {
+  if (!exam?.id) return [];
+  if (teacherQuestionsCache.has(exam.id)) return teacherQuestionsCache.get(exam.id);
+
+  let qs = await loadQuestionsForAssignment(exam, { stripAnswersForExam: false });
+  const needsKeyMerge = qs.some(
+    (q) => q.answer === undefined && !(Array.isArray(q.statements) && q.statements.some((s) => typeof s.answer === 'boolean'))
+  );
+  if (needsKeyMerge) {
+    try {
+      const { loadCustomTeacherExamAnswerKey } = await import('./exam-ingest.service.js');
+      const keyDoc = await loadCustomTeacherExamAnswerKey(exam.customExamRef || exam.id);
+      if (keyDoc) {
+        qs = mergeExamAnswerKey(qs, keyDoc);
+      }
+    } catch { /* ignore */ }
+  }
+  if (qs.length > 0) {
+    teacherQuestionsCache.set(exam.id, qs);
+  }
+  return qs;
+}
+
 /**
  * Lấy danh sách đề thi được giao cho các lớp mà học sinh đã được duyệt (`approved`).
  */
 export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses = null) {
   const myClasses = Array.isArray(preloadedClasses) ? preloadedClasses : await fetchStudentClasses();
-  const approvedClassIds = myClasses.filter((c) => c.myStatus === 'approved').map((c) => c.id);
+  const approvedClasses = myClasses.filter((c) => c.myStatus === 'approved');
+  const approvedClassIds = approvedClasses.map((c) => c.id);
   if (!approvedClassIds.length) return [];
 
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
   const byId = new Map();
   localExams
-    .filter((e) => approvedClassIds.includes(e.classId))
+    .filter((e) => {
+      const ids = getAssignmentClassIds(e);
+      return ids.some((id) => approvedClassIds.includes(id));
+    })
     .forEach((e) => byId.set(e.id, e));
 
   if (isOnline()) {
@@ -1430,6 +1532,29 @@ export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses =
       snap.forEach((d) => byId.set(d.id, { ...d.data(), id: d.id }));
     } catch (err) {
       console.warn('[classroom] Tải danh sách đề của lớp lỗi:', err);
+    }
+
+    // Tải bổ sung đề giao đa lớp từ `classes/{cid}.assignmentIds` (Zero-Exposure, không nới allow list)
+    const linkedExamIds = new Set();
+    approvedClasses.forEach((cls) => {
+      if (Array.isArray(cls.assignmentIds)) {
+        cls.assignmentIds.forEach((eid) => {
+          const clean = String(eid || '').trim();
+          if (clean && !byId.has(clean)) linkedExamIds.add(clean);
+        });
+      }
+    });
+    if (linkedExamIds.size > 0) {
+      await Promise.all(
+        [...linkedExamIds].slice(0, 40).map(async (eid) => {
+          try {
+            const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, eid)), 4000, 'Tải đề đa lớp');
+            if (snap.exists()) {
+              byId.set(snap.id, { ...snap.data(), id: snap.id });
+            }
+          } catch { /* ignore */ }
+        })
+      );
     }
   }
 
@@ -1496,6 +1621,8 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
             studentUid: user.uid,
             studentEmail: user.email || '',
             studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
+            ...(meta.classId ? { classId: String(meta.classId).trim() } : {}),
+            ...(meta.className ? { className: String(meta.className).trim() } : {}),
             gradingStatus: 'submitted',
             rawAnswers,
             durationSec: Number(meta.durationSec) || 0,
@@ -1577,6 +1704,8 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
     studentEmail: user.email || '',
     studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
     ...(fullResult.studentCode ? { studentCode: String(fullResult.studentCode).trim().toUpperCase() } : {}),
+    ...(fullResult.classId ? { classId: String(fullResult.classId).trim() } : {}),
+    ...(fullResult.className ? { className: String(fullResult.className).trim() } : {}),
     gradingStatus: 'graded',
     rawAnswers: fullResult.answers || {},
     score: currScore,

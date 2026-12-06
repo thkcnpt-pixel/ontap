@@ -109,15 +109,21 @@ export function analyzeRosterSubmissionStatus(classDoc, submissions = []) {
 }
 
 /**
- * Xây dựng Sổ Điểm Tổng Hợp Đa Đề Theo Lớp (ẩn danh theo `HS01..HSN`, chỉ lấy điểm lần thi đầu tiên).
- * @param {{classDoc: Object|null, assignments: Array<Object>, submissionsByExam: Record<string, Array<Object>>}} params
+ * Xây dựng Sổ Điểm Tổng Hợp Đa Đề Theo Lớp (hỗ trợ điểm Lần 1 / Cao nhất / Mới nhất).
+ * @param {{classDoc: Object|null, assignments: Array<Object>, submissionsByExam: Record<string, Array<Object>>, scoreMode?: 'first'|'best'|'latest'}} params
  */
-export function buildMultiExamClassGradebook({ classDoc = null, assignments = [], submissionsByExam = {} }) {
+export function buildMultiExamClassGradebook({
+  classDoc = null,
+  assignments = [],
+  submissionsByExam = {},
+  scoreMode = 'first',
+}) {
   const exams = [...(Array.isArray(assignments) ? assignments : [])]
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
 
   const rosterMap = classDoc?.rosterMap && typeof classDoc.rosterMap === 'object' ? classDoc.rosterMap : {};
   const membersMap = classDoc?.membersMap && typeof classDoc.membersMap === 'object' ? classDoc.membersMap : {};
+  const className = classDoc?.name || '';
 
   const rowMap = new Map();
   Object.keys(rosterMap)
@@ -128,14 +134,30 @@ export function buildMultiExamClassGradebook({ classDoc = null, assignments = []
       rowMap.set(code, {
         studentCode: code,
         studentName: String(rosterMap[rawCode] || '').trim(),
+        studentUid: '',
+        className,
         cells: new Array(exams.length).fill(null),
         didRemedial: false,
         deltaScore: null,
+        avgScore: null,
+        submittedCount: 0,
+        missingCount: exams.length,
       });
     });
 
   let anonSeq = 1;
   const uidToFallbackCode = new Map();
+
+  const pickScore = (sub) => {
+    if (sub?.approvalStatus === 'rejected') return 0;
+    const first = Number(sub?.firstScore);
+    const best = Number(sub?.bestScore);
+    const latest = Number(sub?.score);
+    if (scoreMode === 'best' && Number.isFinite(best)) return Math.round(best * 100) / 100;
+    if (scoreMode === 'latest' && Number.isFinite(latest)) return Math.round(latest * 100) / 100;
+    if (Number.isFinite(first)) return Math.round(first * 100) / 100;
+    return Number.isFinite(latest) ? Math.round(latest * 100) / 100 : 0;
+  };
 
   exams.forEach((ex, exIdx) => {
     const subs = Array.isArray(submissionsByExam[ex.id]) ? submissionsByExam[ex.id] : [];
@@ -156,23 +178,27 @@ export function buildMultiExamClassGradebook({ classDoc = null, assignments = []
         rowMap.set(code, {
           studentCode: code,
           studentName: resolvedName,
+          studentUid: uid,
+          className: sub.className || className || 'Tự do',
           cells: new Array(exams.length).fill(null),
           didRemedial: false,
           deltaScore: null,
+          avgScore: null,
+          submittedCount: 0,
+          missingCount: exams.length,
         });
       }
 
       const row = rowMap.get(code);
-      if (!row.studentName && resolvedName) {
-        row.studentName = resolvedName;
-      }
-      const firstScore = Number.isFinite(Number(sub.firstScore))
-        ? Number(sub.firstScore)
-        : (Number(sub.score) || 0);
+      if (!row.studentName && resolvedName) row.studentName = resolvedName;
+      if (!row.studentUid && uid) row.studentUid = uid;
+      const chosenScore = pickScore(sub);
       const didRem = Boolean(sub.didRemedial || (Array.isArray(sub.attemptHistory) && sub.attemptHistory.length > 1));
 
       row.cells[exIdx] = {
-        firstScore: Math.round(firstScore * 100) / 100,
+        studentUid: uid,
+        score: chosenScore,
+        firstScore: chosenScore,
         carelessSlips: estimateCarelessSlips(sub),
         durationSec: Math.max(0, Math.round(Number(sub.durationSec) || 0)),
       };
@@ -182,15 +208,20 @@ export function buildMultiExamClassGradebook({ classDoc = null, assignments = []
 
   const rows = [...rowMap.values()].map((row) => {
     const validScores = row.cells
-      .map((c) => (c ? c.firstScore : null))
+      .map((c) => (c ? c.score : null))
       .filter((v) => Number.isFinite(v));
+    row.submittedCount = validScores.length;
+    row.missingCount = Math.max(0, exams.length - validScores.length);
+    if (validScores.length >= 1) {
+      row.avgScore = Math.round((validScores.reduce((a, b) => a + b, 0) / validScores.length) * 100) / 100;
+    }
     if (validScores.length >= 2) {
       row.deltaScore = Math.round((validScores[validScores.length - 1] - validScores[0]) * 100) / 100;
     }
     return row;
   });
 
-  return { exams, rows };
+  return { exams, rows, scoreMode };
 }
 
 /**
@@ -206,29 +237,135 @@ export function formatGradebookCsv(gradebook, { includeNames = false } = {}) {
   const rows = Array.isArray(gradebook?.rows) ? gradebook.rows : [];
   const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
 
-  const headers = includeNames ? ['MaHS', 'HoVaTen'] : ['MaHS_AnDanh'];
+  const headers = includeNames ? ['MaHS', 'HoVaTen', 'Lop'] : ['MaHS_AnDanh', 'Lop'];
   exams.forEach((_, idx) => {
     const n = idx + 1;
-    headers.push(`DiemLan1_De${n}`, `LoiBatCan_De${n}`, `ThoiGianGiay_De${n}`);
+    headers.push(`Diem_De${n}`, `LoiBatCan_De${n}`, `ThoiGianGiay_De${n}`);
   });
-  headers.push('DoLechTienBo_Delta', 'CoLamOnBu');
+  headers.push('DiemTB', 'SoBaiChuaNop', 'DoLechTienBo_Delta', 'CoLamOnBu');
 
   const lines = rows.map((row) => {
     const cols = includeNames
-      ? [csvQuote(row.studentCode || ''), csvQuote(row.studentName || '')]
-      : [csvQuote(row.studentCode || '')];
+      ? [csvQuote(row.studentCode || ''), csvQuote(row.studentName || ''), csvQuote(row.className || '')]
+      : [csvQuote(row.studentCode || ''), csvQuote(row.className || '')];
     exams.forEach((_, idx) => {
       const cell = row.cells?.[idx];
       if (cell) {
-        cols.push(cell.firstScore, cell.carelessSlips, cell.durationSec);
+        cols.push(cell.score ?? cell.firstScore, cell.carelessSlips, cell.durationSec);
       } else {
         cols.push('', '', '');
       }
     });
+    cols.push(row.avgScore !== null && row.avgScore !== undefined ? row.avgScore : '');
+    cols.push(row.missingCount ?? '');
     cols.push(row.deltaScore !== null && row.deltaScore !== undefined ? row.deltaScore : '');
     cols.push(row.didRemedial ? 'Co' : 'Khong');
     return cols.join(',');
   });
+
+  return '\uFEFF' + [headers.join(','), ...lines].join('\n');
+}
+
+/**
+ * Xuất CSV 1 bài kiểm tra đa kịch bản (tất cả thí sinh / lọc theo lớp / kèm HS chưa nộp từ rosterMap).
+ */
+export function formatSingleExamCsv({
+  exam = null,
+  submissions = [],
+  classDocsMap = new Map(),
+  includeNames = false,
+  includeMissingRoster = false,
+  scoreMode = 'latest',
+  filterClassId = 'all',
+} = {}) {
+  const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const headers = includeNames
+    ? ['MaHS', 'HoVaTen', 'Email', 'Lop', 'TrangThai', 'Diem', 'SoCauDung', 'TongCau', 'ThoiGianGiay', 'RoiTab']
+    : ['MaHS_AnDanh', 'Lop', 'TrangThai', 'Diem', 'SoCauDung', 'TongCau', 'ThoiGianGiay', 'RoiTab'];
+
+  const pickScore = (sub) => {
+    if (sub?.approvalStatus === 'rejected') return 0;
+    if (scoreMode === 'first' && Number.isFinite(Number(sub?.firstScore))) return Math.round(Number(sub.firstScore) * 100) / 100;
+    if (scoreMode === 'best' && Number.isFinite(Number(sub?.bestScore))) return Math.round(Number(sub.bestScore) * 100) / 100;
+    return Math.round((Number(sub?.score) || 0) * 100) / 100;
+  };
+
+  const resolveCls = (sub) => {
+    const uid = sub.studentUid || sub.id || '';
+    if (sub.classId && classDocsMap.has(sub.classId)) {
+      const c = classDocsMap.get(sub.classId);
+      return { id: c.id, name: c.name || sub.className || '' };
+    }
+    for (const c of classDocsMap.values()) {
+      if (c.membersMap?.[uid] || (Array.isArray(c.approvedStudentIds) && c.approvedStudentIds.includes(uid))) {
+        return { id: c.id, name: c.name || '' };
+      }
+    }
+    return { id: '__free__', name: sub.className || 'Tu do' };
+  };
+
+  const lines = [];
+  const submittedCodeByClass = new Map();
+  let anonIdx = 1;
+
+  (Array.isArray(submissions) ? submissions : []).forEach((sub) => {
+    const cls = resolveCls(sub);
+    if (filterClassId !== 'all' && cls.id !== filterClassId) return;
+    const classDoc = classDocsMap.get(cls.id);
+    const uid = sub.studentUid || sub.id || '';
+    const code = normalizeCode(sub.studentCode) || normalizeCode(classDoc?.membersMap?.[uid]?.studentCode) || `HS_${String(anonIdx++).padStart(2, '0')}`;
+    if (!submittedCodeByClass.has(cls.id)) submittedCodeByClass.set(cls.id, new Set());
+    submittedCodeByClass.get(cls.id).add(code);
+
+    const status = sub.approvalStatus === 'rejected' ? 'DaHuy' : 'DaNop';
+    const sc = pickScore(sub);
+    const row = includeNames
+      ? [
+          csvQuote(code),
+          csvQuote(sub.studentName || classDoc?.rosterMap?.[code] || ''),
+          csvQuote(sub.studentEmail || ''),
+          csvQuote(cls.name),
+          csvQuote(status),
+          sc,
+          Number(sub.correct) || 0,
+          Number(sub.total) || Number(exam?.questionCount) || 0,
+          Math.max(0, Math.round(Number(sub.durationSec) || 0)),
+          Number(sub.tabSwitches) || 0,
+        ]
+      : [
+          csvQuote(code),
+          csvQuote(cls.name),
+          csvQuote(status),
+          sc,
+          Number(sub.correct) || 0,
+          Number(sub.total) || Number(exam?.questionCount) || 0,
+          Math.max(0, Math.round(Number(sub.durationSec) || 0)),
+          Number(sub.tabSwitches) || 0,
+        ];
+    lines.push(row.join(','));
+  });
+
+  if (includeMissingRoster) {
+    const targetClassIds = filterClassId !== 'all'
+      ? [filterClassId]
+      : [...new Set([...(Array.isArray(exam?.classIds) ? exam.classIds : []), ...(exam?.classId ? [exam.classId] : [])])];
+
+    targetClassIds.forEach((cid) => {
+      const cls = classDocsMap.get(cid);
+      if (!cls?.rosterMap) return;
+      const doneSet = submittedCodeByClass.get(cid) || new Set();
+      Object.entries(cls.rosterMap)
+        .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
+        .forEach(([rawCode, fullName]) => {
+          const code = normalizeCode(rawCode);
+          if (!code || doneSet.has(code)) return;
+          const row = includeNames
+            ? [csvQuote(code), csvQuote(fullName || ''), '""', csvQuote(cls.name || ''), '"ChuaNop"', '', '', Number(exam?.questionCount) || 0, '', '']
+            : [csvQuote(code), csvQuote(cls.name || ''), '"ChuaNop"', '', '', Number(exam?.questionCount) || 0, '', ''];
+          lines.push(row.join(','));
+        });
+    });
+  }
 
   return '\uFEFF' + [headers.join(','), ...lines].join('\n');
 }

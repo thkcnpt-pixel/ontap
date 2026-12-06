@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.5.4';
+const CACHE_VERSION = 'thkc-quiz-v5.6.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -87,6 +87,7 @@ const OPTIONAL_PRECACHE_ASSETS = [
   './js/services/exam-print.service.js',
   './js/services/difficulty-rubric.service.js',
   './js/ui/teacher-gradebook.js',
+  './js/ui/teacher-analytics-azota.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

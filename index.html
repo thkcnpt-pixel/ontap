@@ -844,9 +844,15 @@
 
               <div class="form__group">
                 <label class="form__label" for="exam-class-select">Phạm vi giao đề</label>
-                <select id="exam-class-select" class="input">
+                <div class="scope-picker" data-scope-picker="matrix" role="radiogroup" aria-label="Chọn phạm vi giao đề">
+                  <button type="button" class="btn btn--sm btn--primary" data-scope-val="free">🌐 Tự do (Mã 6 số)</button>
+                  <button type="button" class="btn btn--sm btn--ghost" data-scope-val="single">🏫 1 lớp</button>
+                  <button type="button" class="btn btn--sm btn--ghost" data-scope-val="multi">🏫🏫 Nhiều lớp</button>
+                </div>
+                <select id="exam-class-select" class="input" hidden>
                   <option value="">Mở tự do theo Mã Đề 6 số</option>
                 </select>
+                <div id="exam-multi-class-wrap" class="multi-class-grid" hidden></div>
               </div>
 
               <!-- Bộ Mẫu cấu trúc nhanh -->
@@ -982,10 +988,16 @@
               </div>
 
               <div class="form__group">
-                <label class="form__label" for="custom-exam-class">Giao cho lớp (tùy chọn)</label>
-                <select id="custom-exam-class" class="input">
+                <label class="form__label" for="custom-exam-class">Phạm vi giao đề</label>
+                <div class="scope-picker" data-scope-picker="custom" role="radiogroup" aria-label="Chọn phạm vi giao đề riêng">
+                  <button type="button" class="btn btn--sm btn--primary" data-scope-val="free">🌐 Tự do (Mã 6 số)</button>
+                  <button type="button" class="btn btn--sm btn--ghost" data-scope-val="single">🏫 1 lớp</button>
+                  <button type="button" class="btn btn--sm btn--ghost" data-scope-val="multi">🏫🏫 Nhiều lớp</button>
+                </div>
+                <select id="custom-exam-class" class="input" hidden>
                   <option value="">Mở tự do theo Mã Đề 6 số</option>
                 </select>
+                <div id="custom-exam-multi-class-wrap" class="multi-class-grid" hidden></div>
               </div>
 
               <!-- Khu vực tải trực tiếp file Word (.docx) hoặc .json (không gửi PDF lên máy chủ) -->
@@ -1062,15 +1074,47 @@
           <section class="panel">
             <div class="panel__head">
               <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg><span>Thống Kê Kết Quả &amp; Phân Tích Lớp Học</span></h2>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><select id="csv-privacy-mode-select" class="input" style="width:auto;min-width:215px;padding:5px 10px;font-size:0.84rem" aria-label="Chế độ hiển thị tên học sinh khi xuất dữ liệu"><option value="anonymous" selected>🙈 Chế độ 1: Giấu tên (Ẩn danh KHKT)</option><option value="named">👤 Chế độ 2: Công bố tên (Sổ điểm GV)</option></select><button type="button" id="btn-export-khkt-csv" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Tải CSV</button></div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <select id="csv-privacy-mode-select" class="input" style="width:auto;min-width:215px;padding:5px 10px;font-size:0.84rem" aria-label="Chế độ hiển thị tên học sinh khi xuất dữ liệu">
+                  <option value="anonymous" selected>🙈 Chế độ 1: Giấu tên (Ẩn danh KHKT)</option>
+                  <option value="named">👤 Chế độ 2: Công bố tên (Sổ điểm GV)</option>
+                </select>
+                <div class="export-menu-wrap">
+                  <button type="button" id="btn-export-khkt-csv" class="btn btn--ghost btn--sm" aria-haspopup="menu" aria-expanded="false">
+                    <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Xuất CSV ▾
+                  </button>
+                  <div id="export-csv-menu" class="export-menu" role="menu" hidden>
+                    <button type="button" class="export-menu__item" data-export-action="exam_all" role="menuitem">📄 Xuất đề đang xem (tất cả bài nộp)</button>
+                    <button type="button" class="export-menu__item" data-export-action="exam_with_missing" role="menuitem">📋 Xuất đề đang xem (kèm HS chưa nộp)</button>
+                    <button type="button" class="export-menu__item" data-export-action="exam_filtered_class" role="menuitem">🏫 Xuất đề theo lớp đang lọc</button>
+                    <button type="button" class="export-menu__item" data-export-action="class_gradebook" role="menuitem">📒 Xuất Sổ điểm đa đề theo lớp</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Thanh chuyển 2 góc nhìn: Theo Đề thi vs Theo Lớp học -->
+            <div class="analytics-mode-switch" role="tablist" aria-label="Chế độ xem thống kê">
+              <button type="button" class="btn btn--sm btn--primary" data-analytics-view="exam" role="tab" aria-selected="true">📝 Xem theo Đề thi</button>
+              <button type="button" class="btn btn--sm btn--ghost" data-analytics-view="class" role="tab" aria-selected="false">🏫 Sổ điểm theo Lớp học</button>
             </div>
 
             <!-- Thanh chọn đề & lọc trực tiếp ngay trên web -->
-            <div class="analytics-toolbar">
+            <div id="analytics-exam-toolbar" class="analytics-toolbar">
               <select id="analytics-exam-select" class="input" aria-label="Chọn đề thi để xem thống kê"></select>
+              <select id="analytics-class-filter-select" class="input" aria-label="Lọc theo lớp" hidden>
+                <option value="all">Tất cả các lớp</option>
+              </select>
+              <select id="analytics-score-mode-select" class="input" aria-label="Chế độ lấy điểm">
+                <option value="latest">Điểm gần nhất</option>
+                <option value="first">Điểm lần 1</option>
+                <option value="best">Điểm cao nhất</option>
+              </select>
               <input id="analytics-search-input" type="search" class="input" placeholder="Tìm tên / email học sinh..." aria-label="Tìm tên hoặc email học sinh" />
               <select id="analytics-filter-select" class="input" aria-label="Lọc theo mức điểm">
-                <option value="all">Tất cả học sinh</option>
+                <option value="all">Tất cả đã nộp</option>
+                <option value="with_missing">Tất cả (gồm chưa nộp)</option>
+                <option value="missing">⏳ Chỉ HS chưa nộp</option>
                 <option value="good">Giỏi (≥ 8.0đ)</option>
                 <option value="mid">Khá – TB (5.0 – 7.9đ)</option>
                 <option value="low">Cần hỗ trợ (&lt; 5.0đ)</option>
@@ -1081,6 +1125,16 @@
                 <option value="score_asc">Điểm thấp → cao</option>
                 <option value="time_asc">Làm nhanh nhất</option>
                 <option value="name_asc">Tên A → Z</option>
+              </select>
+            </div>
+
+            <!-- Thanh chọn Lớp khi ở chế độ Sổ điểm theo Lớp học -->
+            <div id="analytics-class-toolbar" class="analytics-toolbar" hidden>
+              <select id="analytics-gradebook-class-select" class="input" aria-label="Chọn lớp học để xem sổ điểm trực tuyến"></select>
+              <select id="analytics-class-score-mode-select" class="input" aria-label="Chế độ điểm sổ lớp">
+                <option value="first">Điểm lần 1 (Chuẩn KHKT)</option>
+                <option value="best">Điểm cao nhất</option>
+                <option value="latest">Điểm gần nhất</option>
               </select>
             </div>
 
@@ -1270,7 +1324,7 @@
        POPUP XEM CHI TIẾT BÀI LÀM TỪNG HỌC SINH (TRÊN WEB)
        ========================================================= -->
   <dialog id="student-detail-dialog" class="modal" aria-labelledby="student-detail-title">
-    <div class="modal__content modal__content--wide">
+    <div class="modal__content modal__content--wide modal__content--xl">
       <header class="modal__header">
         <div>
           <h2 id="student-detail-title">Chi tiết bài làm</h2>

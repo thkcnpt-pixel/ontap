@@ -51,14 +51,29 @@ import {
   updateClassroomRoster,
   reassignStudentRosterCode,
   generateQrSvg,
+  getAssignmentClassIds,
+  loadAssignmentQuestionsWithAnswersForTeacher,
 } from '../services/classroom.service.js';
 import {
   analyzeRosterSubmissionStatus,
   buildMultiExamClassGradebook,
   formatGradebookCsv,
+  formatSingleExamCsv,
   renderExamRosterAndControlsHtml,
   renderMultiExamGradebookHtml,
 } from './teacher-gradebook.js';
+import {
+  resolveSubmissionScore,
+  resolveSubmissionClass,
+  buildClassComparisonStats,
+  renderClassComparisonHtml,
+  analyzeQuestionMatrix,
+  renderQuestionMatrixHtml,
+  renderGradeDistributionSummaryHtml,
+  renderStudentAttemptSheetHtml,
+  renderClassOnlineGradebookHtml,
+  renderStudentProfileModalHtml,
+} from './teacher-analytics-azota.js';
 import { ADMIN_EMAIL } from '../core/firebase.js';
 import {
   loadQuestionsByKeys,
@@ -78,6 +93,53 @@ let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận th
 let activeTeacherExamId = null;
 let csvPrivacyMode = 'anonymous';
 let lastMultiGradebook = null;
+let cachedTeacherClasses = [];
+let cachedTeacherClassesMap = new Map();
+let matrixScopeMode = 'free';
+let customScopeMode = 'free';
+let analyticsViewMode = 'exam';
+let analyticsSubTab = 'students';
+let analyticsClassFilter = 'all';
+let analyticsScoreMode = 'latest';
+let analyticsClassScoreMode = 'first';
+let activeGradebookClassId = null;
+let selectedGradebookExamIds = [];
+let lastClassGradebookData = null;
+let lastExamRosterAnalysis = null;
+let lastExamClassDocs = [];
+let lastQuestionMatrixSort = 'wrong_desc';
+
+function getSelectedClassIdsForForm(kind) {
+  const isCustom = kind === 'custom';
+  const mode = isCustom ? customScopeMode : matrixScopeMode;
+  if (mode === 'free') return [];
+  if (mode === 'single') {
+    const sel = /** @type {HTMLSelectElement|null} */ (document.getElementById(isCustom ? 'custom-exam-class' : 'exam-class-select'));
+    return sel?.value ? [sel.value] : [];
+  }
+  const wrap = document.getElementById(isCustom ? 'custom-exam-multi-class-wrap' : 'exam-multi-class-wrap');
+  if (!wrap) return [];
+  return [...wrap.querySelectorAll('input[type="checkbox"]:checked')]
+    .map((el) => /** @type {HTMLInputElement} */ (el).value)
+    .filter(Boolean);
+}
+
+function setScopePickerMode(kind, nextMode) {
+  const isCustom = kind === 'custom';
+  const mode = ['free', 'single', 'multi'].includes(nextMode) ? nextMode : 'free';
+  if (isCustom) customScopeMode = mode;
+  else matrixScopeMode = mode;
+  const picker = document.querySelector(`[data-scope-picker="${kind}"]`);
+  picker?.querySelectorAll('[data-scope-val]').forEach((btn) => {
+    const active = /** @type {HTMLElement} */ (btn).dataset.scopeVal === mode;
+    btn.classList.toggle('btn--primary', active);
+    btn.classList.toggle('btn--ghost', !active);
+  });
+  const sel = document.getElementById(isCustom ? 'custom-exam-class' : 'exam-class-select');
+  const multiWrap = document.getElementById(isCustom ? 'custom-exam-multi-class-wrap' : 'exam-multi-class-wrap');
+  if (sel) sel.hidden = mode !== 'single';
+  if (multiWrap) multiWrap.hidden = mode !== 'multi';
+}
 
 function syncPrivacyModeControls(nextMode) {
   csvPrivacyMode = nextMode === 'named' ? 'named' : 'anonymous';
@@ -92,6 +154,9 @@ function syncPrivacyModeControls(nextMode) {
   const gbWrap = document.getElementById('teacher-multi-exam-gradebook');
   if (gbWrap && lastMultiGradebook) {
     gbWrap.innerHTML = renderMultiExamGradebookHtml(lastMultiGradebook, { includeNames: csvPrivacyMode === 'named' });
+  }
+  if (analyticsViewMode === 'class' && lastClassGradebookData) {
+    paintClassGradebookPanel();
   }
 }
 
@@ -268,10 +333,21 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
       const shuffleOptEl = /** @type {HTMLInputElement|null} */ (document.getElementById('exam-force-shuffle-opt'));
       const allowRetakeEl = /** @type {HTMLInputElement|null} */ (document.getElementById('exam-allow-retake'));
 
+      const chosenClassIds = getSelectedClassIdsForForm('matrix');
+      if (matrixScopeMode === 'multi' && chosenClassIds.length === 0) {
+        toastFn('Vui lòng chọn ít nhất 1 lớp học ở chế độ giao nhiều lớp.', 'warning');
+        return;
+      }
+      if (matrixScopeMode === 'single' && chosenClassIds.length === 0) {
+        toastFn('Vui lòng chọn 1 lớp học hoặc chuyển sang chế độ Tự do.', 'warning');
+        return;
+      }
+
       const exam = await createOnlineAssignment({
         title: titleEl?.value || '',
         subjectId: subjEl?.value || 'toan',
-        classId: classEl?.value || null,
+        classId: chosenClassIds.length === 1 ? chosenClassIds[0] : null,
+        classIds: chosenClassIds,
         durationMin: Number(durEl?.value) || 90,
         requireApproval: approvalEl ? approvalEl.checked : false,
         scoreVisibility: scoreVisEl?.value || 'immediate',
@@ -295,12 +371,44 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     }
   });
 
-  // 10) Giáo viên: Xuất dữ liệu thực nghiệm KHKT / Sổ điểm GV ra file CSV (2 chế độ Giấu tên / Công bố tên)
+  // 9b) Bộ chọn phạm vi giao đề 3 chế độ (Tự do / 1 lớp / Nhiều lớp)
+  ['matrix', 'custom'].forEach((kind) => {
+    const picker = document.querySelector(`[data-scope-picker="${kind}"]`);
+    picker?.addEventListener('click', (e) => {
+      const btn = /** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-scope-val]');
+      if (!btn) return;
+      setScopePickerMode(kind, btn.dataset.scopeVal || 'free');
+    });
+  });
+
+  // 10) Giáo viên: Xuất dữ liệu đa kịch bản (Menu Xuất CSV + 2 chế độ Giấu tên / Công bố tên)
   document.getElementById('csv-privacy-mode-select')?.addEventListener('change', (e) => {
     syncPrivacyModeControls(/** @type {HTMLSelectElement} */ (e.target).value);
   });
-  document.getElementById('btn-export-khkt-csv')?.addEventListener('click', () => {
-    exportClassReportCsv();
+  const exportBtn = document.getElementById('btn-export-khkt-csv');
+  const exportMenu = document.getElementById('export-csv-menu');
+  exportBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!exportMenu) {
+      exportClassReportCsv('exam_all');
+      return;
+    }
+    const nextHidden = !exportMenu.hidden;
+    exportMenu.hidden = nextHidden;
+    exportBtn.setAttribute('aria-expanded', String(!nextHidden));
+  });
+  exportMenu?.addEventListener('click', (e) => {
+    const item = /** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-export-action]');
+    if (!item) return;
+    exportMenu.hidden = true;
+    exportBtn?.setAttribute('aria-expanded', 'false');
+    exportClassReportCsv(item.dataset.exportAction || 'exam_all');
+  });
+  document.addEventListener('click', () => {
+    if (exportMenu && !exportMenu.hidden) {
+      exportMenu.hidden = true;
+      exportBtn?.setAttribute('aria-expanded', 'false');
+    }
   });
 
   // 11) Giáo viên: Bóc tách đề riêng từ văn bản Word / .docx (Offline 0 token hoặc AI chữ siêu nhẹ)
@@ -449,12 +557,54 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
   });
   initQuestionEditorEvents();
 
-  // 11e) Thanh chọn đề, tìm kiếm, lọc & sắp xếp trên Tab Thống kê
+  // 11e) Thanh chuyển 2 góc nhìn (Theo Đề thi / Theo Lớp học), chọn đề, lọc & sắp xếp trên Tab Thống kê
+  document.querySelectorAll('[data-analytics-view]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextView = /** @type {HTMLElement} */ (btn).dataset.analyticsView === 'class' ? 'class' : 'exam';
+      if (analyticsViewMode === nextView) return;
+      analyticsViewMode = nextView;
+      document.querySelectorAll('[data-analytics-view]').forEach((b) => {
+        const active = /** @type {HTMLElement} */ (b).dataset.analyticsView === analyticsViewMode;
+        b.classList.toggle('btn--primary', active);
+        b.classList.toggle('btn--ghost', !active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      const examTb = document.getElementById('analytics-exam-toolbar');
+      const classTb = document.getElementById('analytics-class-toolbar');
+      if (examTb) examTb.hidden = analyticsViewMode !== 'exam';
+      if (classTb) classTb.hidden = analyticsViewMode !== 'class';
+      if (analyticsViewMode === 'class') {
+        await renderTeacherClassGradebookView();
+      } else {
+        const exam = cachedTeacherAssignments.find((a) => a.id === activeTeacherExamId) || cachedTeacherAssignments[0] || null;
+        await renderTeacherExamAnalytics(exam);
+      }
+    });
+  });
+
   document.getElementById('analytics-exam-select')?.addEventListener('change', async (e) => {
     const sel = /** @type {HTMLSelectElement} */ (e.target);
     activeTeacherExamId = sel.value || null;
+    analyticsClassFilter = 'all';
     const exam = cachedTeacherAssignments.find((a) => a.id === activeTeacherExamId) || null;
     await renderTeacherExamAnalytics(exam);
+  });
+  document.getElementById('analytics-class-filter-select')?.addEventListener('change', (e) => {
+    analyticsClassFilter = /** @type {HTMLSelectElement} */ (e.target).value || 'all';
+    rerenderAnalyticsExamCurrentView();
+  });
+  document.getElementById('analytics-score-mode-select')?.addEventListener('change', (e) => {
+    analyticsScoreMode = /** @type {HTMLSelectElement} */ (e.target).value || 'latest';
+    rerenderAnalyticsExamCurrentView();
+  });
+  document.getElementById('analytics-gradebook-class-select')?.addEventListener('change', async (e) => {
+    activeGradebookClassId = /** @type {HTMLSelectElement} */ (e.target).value || null;
+    selectedGradebookExamIds = [];
+    await renderTeacherClassGradebookView();
+  });
+  document.getElementById('analytics-class-score-mode-select')?.addEventListener('change', async (e) => {
+    analyticsClassScoreMode = /** @type {HTMLSelectElement} */ (e.target).value || 'first';
+    await renderTeacherClassGradebookView();
   });
   let analyticsSearchTimer = null;
   ['analytics-search-input', 'analytics-filter-select', 'analytics-sort-select'].forEach((id) => {
@@ -934,7 +1084,7 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
     }
     await populateTeacherScopeSelects();
   }
-  const needClasses = scope === 'all' || scope === 'classes';
+  const needClasses = scope === 'all' || scope === 'classes' || scope === 'analytics';
   const needAssignments = scope === 'all' || scope === 'assignments' || scope === 'analytics';
 
   const [classes, assignments] = await Promise.all([
@@ -943,6 +1093,10 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
   ]);
   if (needAssignments) {
     cachedTeacherAssignments = assignments;
+  }
+  if (classes) {
+    cachedTeacherClasses = classes;
+    cachedTeacherClassesMap = new Map(classes.map((c) => [c.id, c]));
   }
 
   // Cập nhật dropdown chọn đề trên Tab Thống kê
@@ -955,20 +1109,52 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
         activeTeacherExamId = assignments[0].id;
       }
       analyticsExamSel.innerHTML = assignments
-        .map((a) => `<option value="${escapeHtml(a.id)}">📋 ${escapeHtml(a.title)} (Mã: ${escapeHtml(a.code)})</option>`)
+        .map((a) => {
+          const cids = getAssignmentClassIds(a);
+          const scopeTag = cids.length === 0 ? '🌐' : cids.length === 1 ? '🏫' : `🏫×${cids.length}`;
+          return `<option value="${escapeHtml(a.id)}">${scopeTag} ${escapeHtml(a.title)} (Mã: ${escapeHtml(a.code)})</option>`;
+        })
         .join('');
       analyticsExamSel.value = activeTeacherExamId;
     }
   }
 
-  // 1) Cập nhật dropdown chọn Lớp khi giao đề (chỉ khi vừa nạp `classes`)
+  // 1) Cập nhật dropdown & checkbox chọn Lớp khi giao đề + chọn lớp ở Sổ điểm
   if (classes) {
-    const classOptionsHtml = '<option value="">🌐 Mở tự do theo Mã Đề 6 số (Mọi học sinh có mã)</option>' +
-      classes.map((c) => `<option value="${escapeHtml(c.id)}">🏫 Lớp ${escapeHtml(c.name)} (Mã: ${escapeHtml(c.code)} — Chỉ HS đã duyệt)</option>`).join('');
+    const classOptionsHtml = '<option value="">-- Chọn 1 lớp học --</option>' +
+      classes.map((c) => `<option value="${escapeHtml(c.id)}">🏫 Lớp ${escapeHtml(c.name)} (Mã: ${escapeHtml(c.code)})</option>`).join('');
     const classSelect = /** @type {HTMLSelectElement} */ (document.getElementById('exam-class-select'));
     const customClassSelect = /** @type {HTMLSelectElement} */ (document.getElementById('custom-exam-class'));
     if (classSelect) classSelect.innerHTML = classOptionsHtml;
     if (customClassSelect) customClassSelect.innerHTML = classOptionsHtml;
+
+    const multiCheckboxHtml = classes.length > 0
+      ? classes.map((c) => `
+          <label class="multi-class-item">
+            <input type="checkbox" value="${escapeHtml(c.id)}" />
+            <span><strong>${escapeHtml(c.name)}</strong> <small class="muted">(${escapeHtml(c.code)})</small></span>
+          </label>
+        `).join('')
+      : '<span class="muted small">Chưa có lớp học nào. Hãy tạo lớp ở tab Lớp học trước.</span>';
+    const matrixMultiWrap = document.getElementById('exam-multi-class-wrap');
+    const customMultiWrap = document.getElementById('custom-exam-multi-class-wrap');
+    if (matrixMultiWrap) matrixMultiWrap.innerHTML = multiCheckboxHtml;
+    if (customMultiWrap) customMultiWrap.innerHTML = multiCheckboxHtml;
+
+    const gbClassSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-gradebook-class-select'));
+    if (gbClassSel) {
+      if (!classes.length) {
+        gbClassSel.innerHTML = '<option value="">Chưa có lớp học nào</option>';
+      } else {
+        if (!activeGradebookClassId || !classes.some((c) => c.id === activeGradebookClassId)) {
+          activeGradebookClassId = classes[0].id;
+        }
+        gbClassSel.innerHTML = classes
+          .map((c) => `<option value="${escapeHtml(c.id)}">🏫 Lớp ${escapeHtml(c.name)} (Mã: ${escapeHtml(c.code)})</option>`)
+          .join('');
+        gbClassSel.value = activeGradebookClassId;
+      }
+    }
 
     // 1b) Cập nhật bộ đếm giới hạn tối đa 5 lớp học / giáo viên
     const isAtClassLimit = classes.length >= MAX_CLASSES_PER_TEACHER;
@@ -1223,9 +1409,13 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
     }
   }
 
-  // 4) Nếu đang chọn 1 đề thi -> Hiển thị Bảng điểm & Báo cáo AI Sư phạm toàn lớp (kèm kích hoạt Harvester nếu >=10 bài)
-  const activeExam = assignments.find((a) => a.id === activeTeacherExamId) || assignments[0] || null;
-  await renderTeacherExamAnalytics(activeExam);
+  // 4) Hiển thị Tab Thống kê theo chế độ đang chọn (Theo Đề thi hoặc Sổ điểm theo Lớp)
+  if (analyticsViewMode === 'class') {
+    await renderTeacherClassGradebookView();
+  } else {
+    const activeExam = assignments.find((a) => a.id === activeTeacherExamId) || assignments[0] || null;
+    await renderTeacherExamAnalytics(activeExam);
+  }
 
   // 5) Render Kho ứng viên thu nhận chọn lọc & Bảng xử lý báo lỗi câu hỏi (chỉ khi scope = all | analytics)
   if (scope === 'all' || scope === 'analytics') {
@@ -1352,12 +1542,23 @@ async function handleSaveAndPublishCustomExam() {
     const shuffleOptEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-force-shuffle-opt'));
     const allowRetakeEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-allow-retake'));
 
+    const chosenCustomClassIds = getSelectedClassIdsForForm('custom');
+    if (customScopeMode === 'multi' && chosenCustomClassIds.length === 0) {
+      toastFn('Vui lòng chọn ít nhất 1 lớp học ở chế độ giao nhiều lớp.', 'warning');
+      return;
+    }
+    if (customScopeMode === 'single' && chosenCustomClassIds.length === 0) {
+      toastFn('Vui lòng chọn 1 lớp học hoặc chuyển sang chế độ Tự do.', 'warning');
+      return;
+    }
+
     const { saveTeacherCustomExam } = await loadExamIngest();
     const { teacherExamDoc, preparedQuestions } = await saveTeacherCustomExam({
       title: titleEl?.value || 'Đề riêng của Giáo viên',
       subjectId: subjEl?.value || 'toan',
       durationMin: Number(durEl?.value) || 45,
-      classId: clsEl?.value || null,
+      classId: chosenCustomClassIds.length === 1 ? chosenCustomClassIds[0] : null,
+      classIds: chosenCustomClassIds,
       requireApproval: false,
       allowSelectiveHarvest: harvestEl ? harvestEl.checked : true,
       scoreVisibility: scoreVisEl?.value || 'immediate',
@@ -1570,78 +1771,129 @@ function buildScoreDistributionSvg(submissions) {
   `;
 }
 
+function getFilteredSubmissionsByClass() {
+  const all = [...(lastAnalyzedSubmissions || [])];
+  if (analyticsClassFilter === 'all') return all;
+  return all.filter((s) => resolveSubmissionClass(s, lastAnalyzedExam, cachedTeacherClassesMap).classId === analyticsClassFilter);
+}
+
+function getMissingRosterForCurrentFilter() {
+  const targetDocs = analyticsClassFilter !== 'all'
+    ? [cachedTeacherClassesMap.get(analyticsClassFilter)].filter(Boolean)
+    : lastExamClassDocs;
+  if (!targetDocs.length) return [];
+  const subsByClass = getFilteredSubmissionsByClass();
+  const missing = [];
+  targetDocs.forEach((clsDoc) => {
+    const clsSubs = subsByClass.filter((s) => resolveSubmissionClass(s, lastAnalyzedExam, cachedTeacherClassesMap).classId === clsDoc.id);
+    const analysis = analyzeRosterSubmissionStatus(clsDoc, clsSubs);
+    analysis.missingRoster.forEach((m) => {
+      missing.push({
+        isMissing: true,
+        studentCode: m.studentCode,
+        studentName: m.studentName,
+        studentEmail: '',
+        classId: clsDoc.id,
+        className: clsDoc.name || '',
+      });
+    });
+  });
+  return missing;
+}
+
 function getFilteredSortedSubmissions() {
   const search = (/** @type {HTMLInputElement|null} */ (document.getElementById('analytics-search-input'))?.value || '').trim().toLowerCase();
   const filter = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-filter-select'))?.value || 'all';
   const sort = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-sort-select'))?.value || 'score_desc';
 
-  let list = [...(lastAnalyzedSubmissions || [])];
+  if (filter === 'missing') {
+    let miss = getMissingRosterForCurrentFilter();
+    if (search) {
+      miss = miss.filter((m) =>
+        String(m.studentName || '').toLowerCase().includes(search) ||
+        String(m.studentCode || '').toLowerCase().includes(search)
+      );
+    }
+    return miss;
+  }
+
+  let list = getFilteredSubmissionsByClass();
   if (search) {
     list = list.filter((s) =>
       String(s.studentName || '').toLowerCase().includes(search) ||
-      String(s.studentEmail || '').toLowerCase().includes(search)
+      String(s.studentEmail || '').toLowerCase().includes(search) ||
+      String(s.studentCode || '').toLowerCase().includes(search)
     );
   }
-  if (filter === 'good') list = list.filter((s) => (Number(s.score) || 0) >= 8);
-  else if (filter === 'mid') list = list.filter((s) => (Number(s.score) || 0) >= 5 && (Number(s.score) || 0) < 8);
-  else if (filter === 'low') list = list.filter((s) => (Number(s.score) || 0) < 5);
+  if (filter === 'good') list = list.filter((s) => resolveSubmissionScore(s, analyticsScoreMode) >= 8);
+  else if (filter === 'mid') list = list.filter((s) => { const sc = resolveSubmissionScore(s, analyticsScoreMode); return sc >= 5 && sc < 8; });
+  else if (filter === 'low') list = list.filter((s) => resolveSubmissionScore(s, analyticsScoreMode) < 5);
   else if (filter === 'warn') list = list.filter((s) => (Number(s.tabSwitches) || 0) > 0);
 
-  if (sort === 'score_asc') list.sort((a, b) => (a.score || 0) - (b.score || 0));
+  if (sort === 'score_asc') list.sort((a, b) => resolveSubmissionScore(a, analyticsScoreMode) - resolveSubmissionScore(b, analyticsScoreMode));
   else if (sort === 'time_asc') list.sort((a, b) => (a.durationSec || 0) - (b.durationSec || 0));
   else if (sort === 'name_asc') list.sort((a, b) => String(a.studentName || '').localeCompare(String(b.studentName || ''), 'vi'));
-  else list.sort((a, b) => (b.score || 0) - (a.score || 0));
+  else list.sort((a, b) => resolveSubmissionScore(b, analyticsScoreMode) - resolveSubmissionScore(a, analyticsScoreMode));
+
+  if (filter === 'with_missing') {
+    let miss = getMissingRosterForCurrentFilter();
+    if (search) {
+      miss = miss.filter((m) =>
+        String(m.studentName || '').toLowerCase().includes(search) ||
+        String(m.studentCode || '').toLowerCase().includes(search)
+      );
+    }
+    return [...list, ...miss];
+  }
 
   return list;
 }
 
-function openStudentSubmissionDetail(sub) {
+async function openStudentSubmissionDetail(sub, overrideExam = null) {
   const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('student-detail-dialog'));
   const titleEl = document.getElementById('student-detail-title');
   const subEl = document.getElementById('student-detail-sub');
   const bodyEl = document.getElementById('student-detail-body');
   if (!dialog || !bodyEl) return;
 
-  if (titleEl) titleEl.textContent = sub.studentName || 'Học sinh';
-  if (subEl) subEl.textContent = `${sub.studentEmail || ''} · Đề: ${lastAnalyzedExam?.title || ''}`;
+  const targetExam = overrideExam || lastAnalyzedExam;
+  const clsInfo = resolveSubmissionClass(sub, targetExam, cachedTeacherClassesMap);
+  if (titleEl) titleEl.textContent = `📝 Bài làm: ${sub.studentName || 'Học sinh'}`;
+  if (subEl) subEl.textContent = `${sub.studentEmail || ''}${clsInfo.className ? ` · Lớp: ${clsInfo.className}` : ''} · Đề: ${targetExam?.title || ''}`;
 
-  const durStr = `${Math.floor((sub.durationSec || 0) / 60)} phút ${(sub.durationSec || 0) % 60} giây`;
-  const wrongIds = Array.isArray(sub.wrongIds) ? sub.wrongIds : [];
-  const wrongListHtml = wrongIds.length
-    ? `<div class="chip-list" style="margin-top:6px">${wrongIds.map((id) => `<span class="badge badge--bad">${escapeHtml(String(id).split('-').pop() || id)}</span>`).join('')}</div>`
-    : '<p class="small text-ok" style="margin-top:6px">✓ Không có câu sai!</p>';
-
-  const isBasicExam = lastAnalyzedExam?.analyticsTier === 'basic'
-    || (lastAnalyzedExam?.isCustomTeacherExam && lastAnalyzedExam?.allowSelectiveHarvest === false);
-
-  const aiInsightBoxHtml = isBasicExam
-    ? ''
-    : `
-    <div class="lms-box">
-      <strong class="small">🧠 Nhận xét AI</strong>
-      <p class="small muted">${escapeHtml(sub.aiHeadline || 'Học sinh đã hoàn thành bài kiểm tra.')}</p>
-    </div>`;
-
-  bodyEl.innerHTML = `
-    <div class="analytics-kpi-grid">
-      <div class="analytics-kpi-card"><small>Điểm số</small><strong>${Number(sub.score) || 0} đ</strong></div>
-      <div class="analytics-kpi-card"><small>Đúng / Tổng</small><strong>${Number(sub.correct) || 0}/${Number(sub.total) || 0}</strong></div>
-      <div class="analytics-kpi-card"><small>Thời gian làm</small><strong>${durStr}</strong></div>
-      <div class="analytics-kpi-card"><small>Rời màn hình</small><strong>${Number(sub.tabSwitches) || 0} lần</strong></div>
-    </div>
-    ${aiInsightBoxHtml}
-    <div class="lms-box">
-      <strong class="small">❌ Các câu làm sai (${wrongIds.length} câu)</strong>
-      ${wrongListHtml}
-    </div>
-  `;
-
+  bodyEl.innerHTML = '<p class="muted small" style="padding:12px">⏳ Đang tải chi tiết từng câu hỏi của bài làm...</p>';
   if (typeof dialog.showModal === 'function') {
     if (!dialog.open) dialog.showModal();
   } else {
     dialog.setAttribute('open', '');
   }
   document.body.classList.add('is-locked');
+
+  let questions = [];
+  if (targetExam) {
+    try {
+      questions = await loadAssignmentQuestionsWithAnswersForTeacher(targetExam);
+    } catch { /* ignore */ }
+  }
+
+  let currentFilter = 'all';
+  const paintSheet = () => {
+    bodyEl.innerHTML = renderStudentAttemptSheetHtml({
+      sub,
+      exam: targetExam,
+      questions,
+      filterMode: currentFilter,
+      scoreMode: analyticsViewMode === 'class' ? analyticsClassScoreMode : analyticsScoreMode,
+    });
+    renderKaTeXSafe(bodyEl);
+    bodyEl.querySelectorAll('[data-azota-sheet-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentFilter = /** @type {HTMLElement} */ (btn).dataset.azotaSheetFilter || 'all';
+        paintSheet();
+      });
+    });
+  };
+  paintSheet();
 }
 
 function rerenderAnalyticsTableOnly() {
@@ -1653,31 +1905,47 @@ function rerenderAnalyticsTableOnly() {
     const emptyMsg = lastAnalyzedSubmissions.length === 0
       ? 'Chưa có học sinh nào nộp bài cho đề thi này.'
       : 'Không có học sinh nào khớp bộ lọc.';
-    tbody.innerHTML = `<tr><td colspan="7" class="muted small" style="text-align:center;padding:14px">${emptyMsg}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="muted small" style="text-align:center;padding:14px">${emptyMsg}</td></tr>`;
     return;
   }
 
   tbody.innerHTML = '';
   list.forEach((s, idx) => {
-    const sc = Number(s.score) || 0;
+    const tr = document.createElement('tr');
+    if (s.isMissing) {
+      tr.innerHTML = `
+        <td>${idx + 1}</td>
+        <td><strong>${escapeHtml(s.studentCode)} · ${escapeHtml(s.studentName || 'Học sinh')}</strong><br><small class="muted">Trong danh sách lớp</small></td>
+        <td><span class="badge">${escapeHtml(s.className || '—')}</span></td>
+        <td><span class="badge badge--warn">⏳ Chưa nộp</span></td>
+        <td>—</td>
+        <td>—</td>
+        <td>—</td>
+        <td>—</td>
+      `;
+      tbody.appendChild(tr);
+      return;
+    }
+    const sc = resolveSubmissionScore(s, analyticsScoreMode);
     const tabs = Number(s.tabSwitches) || 0;
     const isRejected = s.approvalStatus === 'rejected';
+    const clsInfo = resolveSubmissionClass(s, lastAnalyzedExam, cachedTeacherClassesMap);
     const badgeCls = isRejected ? 'status-badge--low' : (sc >= 8 ? 'status-badge--good' : sc >= 5 ? 'status-badge--mid' : 'status-badge--low');
     const cheatWarn = isRejected
       ? '<span class="badge badge--bad">Đã hủy bài</span>'
       : tabs > 0
         ? `<span class="badge badge--warn">⚠️ ${tabs} lần</span>`
         : '<span class="small muted">Ổn định</span>';
-    const tr = document.createElement('tr');
     tr.innerHTML = `
       <td>${idx + 1}</td>
-      <td><strong>${escapeHtml(s.studentName)}</strong><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
+      <td><strong>${s.studentCode ? `${escapeHtml(s.studentCode)} · ` : ''}${escapeHtml(s.studentName)}</strong><br><small class="muted">${escapeHtml(s.studentEmail)}</small></td>
+      <td><span class="badge">${escapeHtml(clsInfo.className)}</span></td>
       <td><span class="status-badge ${badgeCls}">${isRejected ? '0 đ (Hủy)' : `${sc} đ`}</span></td>
       <td>${Number(s.correct) || 0}/${Number(s.total) || 0}</td>
       <td>${Math.floor((Number(s.durationSec) || 0) / 60)}p ${(Number(s.durationSec) || 0) % 60}s</td>
       <td>${cheatWarn}</td>
       <td style="display:flex;gap:4px;flex-wrap:wrap">
-        <button type="button" class="btn btn--ghost btn--sm btn-student-detail">👁️ Chi tiết</button>
+        <button type="button" class="btn btn--ghost btn--sm btn-student-detail">👁️ Xem bài</button>
         ${(tabs >= 3 || isRejected) ? `<button type="button" class="btn btn--ghost btn--sm btn-toggle-sub-approval">${isRejected ? 'Khôi phục' : 'Hủy bài'}</button>` : ''}
       </td>
     `;
@@ -1695,6 +1963,15 @@ function rerenderAnalyticsTableOnly() {
     });
     tbody.appendChild(tr);
   });
+}
+
+function rerenderAnalyticsExamCurrentView() {
+  if (!lastAnalyzedExam) return;
+  if (analyticsSubTab === 'students') {
+    rerenderAnalyticsTableOnly();
+  } else {
+    renderTeacherExamAnalytics(lastAnalyzedExam);
+  }
 }
 
 let analyticsReqSeq = 0;
@@ -1716,17 +1993,53 @@ async function renderTeacherExamAnalytics(exam) {
   }
 
   const reqId = ++analyticsReqSeq;
-  const [{ submissions, report }, classDoc] = await Promise.all([
+  const examClassIds = getAssignmentClassIds(exam);
+  const [{ submissions, report }, fetchedClassDocs] = await Promise.all([
     fetchSubmissionsAndAnalyzeClass(exam.id, exam),
-    exam.classId ? fetchClassByIdForStudent(exam.classId).catch(() => null) : Promise.resolve(null),
+    Promise.all(
+      examClassIds.map((cid) =>
+        cachedTeacherClassesMap.has(cid)
+          ? Promise.resolve(cachedTeacherClassesMap.get(cid))
+          : fetchClassByIdForStudent(cid).catch(() => null)
+      )
+    ),
   ]);
   if (reqId !== analyticsReqSeq) return;
+  const validClassDocs = fetchedClassDocs.filter(Boolean);
+  validClassDocs.forEach((c) => cachedTeacherClassesMap.set(c.id, c));
+  lastExamClassDocs = validClassDocs;
+  const classDoc = analyticsClassFilter !== 'all'
+    ? (cachedTeacherClassesMap.get(analyticsClassFilter) || validClassDocs[0] || null)
+    : (validClassDocs.length === 1 ? validClassDocs[0] : null);
+
   lastAnalyzedExam = exam;
   lastAnalyzedReport = report;
   lastAnalyzedSubmissions = submissions;
-  const rosterAnalysis = analyzeRosterSubmissionStatus(classDoc, submissions);
 
-  const scores = submissions.map((s) => Number(s.score) || 0);
+  // Xây dựng so sánh liên lớp & cập nhật dropdown lọc lớp
+  const classCompareStats = buildClassComparisonStats(exam, submissions, cachedTeacherClassesMap, analyticsScoreMode);
+  const clsFilterEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-class-filter-select'));
+  if (clsFilterEl) {
+    if (classCompareStats.length >= 2) {
+      clsFilterEl.hidden = false;
+      clsFilterEl.innerHTML = '<option value="all">🏫 Tất cả các lớp</option>' +
+        classCompareStats.map((st) => `<option value="${escapeHtml(st.classId)}">${escapeHtml(st.className)} (${st.submittedCount})</option>`).join('');
+      if (analyticsClassFilter !== 'all' && !classCompareStats.some((st) => st.classId === analyticsClassFilter)) {
+        analyticsClassFilter = 'all';
+      }
+      clsFilterEl.value = analyticsClassFilter;
+    } else {
+      clsFilterEl.hidden = true;
+      analyticsClassFilter = 'all';
+    }
+  }
+
+  const scopedSubs = getFilteredSubmissionsByClass();
+  const rosterAnalysis = analyzeRosterSubmissionStatus(classDoc, scopedSubs);
+  lastExamRosterAnalysis = rosterAnalysis;
+
+  const scores = scopedSubs.map((s) => resolveSubmissionScore(s, analyticsScoreMode));
+  const avgScore = scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(2) : '0.00';
   const maxScore = scores.length ? Math.max(...scores).toFixed(2) : '—';
   const minScore = scores.length ? Math.min(...scores).toFixed(2) : '—';
   const passCount = scores.filter((sc) => sc >= 5).length;
@@ -1774,48 +2087,109 @@ async function renderTeacherExamAnalytics(exam) {
       </div>
     </div>`;
 
+  const subTabNavHtml = `
+    <div class="analytics-subtabs" role="tablist" aria-label="Chi tiết thống kê đề thi">
+      <button type="button" class="btn btn--sm ${analyticsSubTab === 'students' ? 'btn--primary' : 'btn--ghost'}" data-azota-subtab="students">👥 Bảng kết quả HS (${scopedSubs.length})</button>
+      <button type="button" class="btn btn--sm ${analyticsSubTab === 'questions' ? 'btn--primary' : 'btn--ghost'}" data-azota-subtab="questions">🧩 Ma trận câu hỏi &amp; % Đáp án</button>
+      <button type="button" class="btn btn--sm ${analyticsSubTab === 'distribution' ? 'btn--primary' : 'btn--ghost'}" data-azota-subtab="distribution">📊 Phổ điểm &amp; Phân loại</button>
+    </div>
+  `;
+
+  let subTabBodyHtml = '';
+  if (analyticsSubTab === 'students') {
+    subTabBodyHtml = `
+      ${renderExamRosterAndControlsHtml({ exam, rosterAnalysis, classDoc, privacyMode: csvPrivacyMode })}
+      ${deepAnalyticsBlockHtml}
+      <div class="lms-table-wrap">
+        <table class="lms-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Học sinh</th>
+              <th>Lớp</th>
+              <th>Điểm</th>
+              <th>Đúng</th>
+              <th>Thời gian</th>
+              <th>Giám sát</th>
+              <th>Xem bài</th>
+            </tr>
+          </thead>
+          <tbody id="teacher-analytics-tbody"></tbody>
+        </table>
+      </div>
+      <div id="teacher-multi-exam-gradebook"></div>
+    `;
+  } else if (analyticsSubTab === 'questions') {
+    subTabBodyHtml = '<div id="azota-question-matrix-host"><p class="muted small" style="padding:12px">⏳ Đang tải ma trận câu hỏi &amp; tỷ lệ chọn đáp án...</p></div>';
+  } else {
+    subTabBodyHtml = `
+      <div class="analytics-charts-grid">
+        <div class="analytics-chart-card">
+          <strong class="small">📊 Phổ điểm lớp học</strong>
+          ${buildScoreDistributionSvg(scopedSubs)}
+        </div>
+        <div class="analytics-chart-card">
+          <strong class="small" style="display:block;margin-bottom:8px">🔥 Top câu học sinh sai nhiều nhất</strong>
+          ${topWrongBarsHtml}
+        </div>
+      </div>
+      ${renderGradeDistributionSummaryHtml(scopedSubs, analyticsScoreMode)}
+    `;
+  }
+
   wrap.innerHTML = `
     <div class="analytics-kpi-grid">
-      <div class="analytics-kpi-card"><small>Số học sinh nộp bài</small><strong>${report.count} HS</strong></div>
-      <div class="analytics-kpi-card"><small>Điểm trung bình</small><strong>${report.avgScore} đ</strong></div>
+      <div class="analytics-kpi-card"><small>Số học sinh nộp bài</small><strong>${scopedSubs.length} HS</strong></div>
+      <div class="analytics-kpi-card"><small>Điểm trung bình</small><strong>${avgScore} đ</strong></div>
       <div class="analytics-kpi-card"><small>Cao nhất / Thấp nhất</small><strong>${maxScore} / ${minScore}</strong></div>
       <div class="analytics-kpi-card"><small>Tỷ lệ đạt (≥ 5.0đ)</small><strong>${passRate}%</strong></div>
     </div>
 
-    <div class="analytics-charts-grid">
-      <div class="analytics-chart-card">
-        <strong class="small">📊 Phổ điểm lớp học</strong>
-        ${buildScoreDistributionSvg(submissions)}
-      </div>
-      <div class="analytics-chart-card">
-        <strong class="small" style="display:block;margin-bottom:8px">🔥 Top câu học sinh sai nhiều nhất</strong>
-        ${topWrongBarsHtml}
-      </div>
-    </div>
-
-    ${renderExamRosterAndControlsHtml({ exam, rosterAnalysis, classDoc, privacyMode: csvPrivacyMode })}
-    ${deepAnalyticsBlockHtml}
-
-    <div class="lms-table-wrap">
-      <table class="lms-table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Học sinh</th>
-            <th>Điểm</th>
-            <th>Đúng</th>
-            <th>Thời gian</th>
-            <th>Giám sát</th>
-            <th>Xem nhanh</th>
-          </tr>
-        </thead>
-        <tbody id="teacher-analytics-tbody"></tbody>
-      </table>
-    </div>
-    <div id="teacher-multi-exam-gradebook"></div>
+    ${renderClassComparisonHtml(classCompareStats, analyticsClassFilter)}
+    ${subTabNavHtml}
+    ${subTabBodyHtml}
   `;
 
-  rerenderAnalyticsTableOnly();
+  wrap.querySelectorAll('[data-azota-subtab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTab = /** @type {HTMLElement} */ (btn).dataset.azotaSubtab || 'students';
+      if (analyticsSubTab === nextTab) return;
+      analyticsSubTab = nextTab;
+      renderTeacherExamAnalytics(exam);
+    });
+  });
+
+  wrap.querySelectorAll('[data-azota-filter-class]').forEach((rowEl) => {
+    rowEl.addEventListener('click', () => {
+      const cid = /** @type {HTMLElement} */ (rowEl).dataset.azotaFilterClass || 'all';
+      analyticsClassFilter = analyticsClassFilter === cid ? 'all' : cid;
+      if (clsFilterEl) clsFilterEl.value = analyticsClassFilter;
+      renderTeacherExamAnalytics(exam);
+    });
+  });
+
+  if (analyticsSubTab === 'students') {
+    rerenderAnalyticsTableOnly();
+  } else if (analyticsSubTab === 'questions') {
+    const host = document.getElementById('azota-question-matrix-host');
+    loadAssignmentQuestionsWithAnswersForTeacher(exam)
+      .then((qs) => {
+        if (reqId !== analyticsReqSeq || !host) return;
+        const matrix = analyzeQuestionMatrix(qs, scopedSubs, exam.subjectId);
+        const paintMatrix = () => {
+          host.innerHTML = renderQuestionMatrixHtml(matrix, { sortMode: lastQuestionMatrixSort });
+          renderKaTeXSafe(host);
+          host.querySelector('[data-azota-q-sort]')?.addEventListener('change', (ev) => {
+            lastQuestionMatrixSort = /** @type {HTMLSelectElement} */ (ev.target).value || 'wrong_desc';
+            paintMatrix();
+          });
+        };
+        paintMatrix();
+      })
+      .catch(() => {
+        if (host) host.innerHTML = '<p class="muted small" style="padding:12px">Không tải được chi tiết câu hỏi của đề này.</p>';
+      });
+  }
 
   const triggerDownloadCsv = (csvContent, filePrefix) => {
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1831,22 +2205,28 @@ async function renderTeacherExamAnalytics(exam) {
 
   const buildClassMultiGradebook = async () => {
     const allExams = await fetchTeacherAssignments();
-    const classExams = exam.classId
-      ? allExams.filter((e) => e.classId === exam.classId)
+    const targetClsId = classDoc?.id || exam.classId || null;
+    const classExams = targetClsId
+      ? allExams.filter((e) => getAssignmentClassIds(e).includes(targetClsId))
       : [exam];
     const targetExams = classExams.length > 0 ? classExams : [exam];
     const submissionsByExam = {};
     await Promise.all(
       targetExams.map(async (ex) => {
         if (ex.id === exam.id) {
-          submissionsByExam[ex.id] = submissions;
+          submissionsByExam[ex.id] = targetClsId
+            ? submissions.filter((s) => resolveSubmissionClass(s, ex, cachedTeacherClassesMap).classId === targetClsId)
+            : submissions;
         } else {
           const res = await fetchSubmissionsAndAnalyzeClass(ex.id, ex).catch(() => ({ submissions: [] }));
-          submissionsByExam[ex.id] = res.submissions || [];
+          const rawSubs = res.submissions || [];
+          submissionsByExam[ex.id] = targetClsId
+            ? rawSubs.filter((s) => resolveSubmissionClass(s, ex, cachedTeacherClassesMap).classId === targetClsId)
+            : rawSubs;
         }
       })
     );
-    return buildMultiExamClassGradebook({ classDoc, assignments: targetExams, submissionsByExam });
+    return buildMultiExamClassGradebook({ classDoc, assignments: targetExams, submissionsByExam, scoreMode: analyticsScoreMode });
   };
 
   wrap.querySelector('[data-gb-action="toggle-release"]')?.addEventListener('click', async () => {
@@ -1940,36 +2320,236 @@ async function renderTeacherExamAnalytics(exam) {
 }
 
 /**
- * Xuất bảng số liệu thực nghiệm sư phạm KHKT / Sổ điểm GV ra file CSV (theo chế độ Giấu tên hoặc Công bố tên).
+ * Chế độ xem 2: Sổ Điểm Trực Tuyến Theo Lớp Học (kiểu Azota) + Hồ sơ học tập cá nhân HS.
  */
-async function exportClassReportCsv() {
-  if (!lastAnalyzedSubmissions || lastAnalyzedSubmissions.length === 0 || !lastAnalyzedExam) {
-    toastFn('Chưa có dữ liệu bài nộp nào để xuất CSV.', 'warning');
+async function renderTeacherClassGradebookView() {
+  const wrap = document.getElementById('teacher-ai-analytics-panel');
+  if (!wrap) return;
+
+  if (!cachedTeacherClasses.length) {
+    cachedTeacherClasses = await fetchTeacherClasses().catch(() => []);
+    cachedTeacherClassesMap = new Map(cachedTeacherClasses.map((c) => [c.id, c]));
+  }
+  const classDoc = cachedTeacherClasses.find((c) => c.id === activeGradebookClassId) || cachedTeacherClasses[0] || null;
+  if (!classDoc) {
+    wrap.innerHTML = '<p class="muted small" style="padding:12px">Bạn chưa tạo lớp học nào. Hãy tạo lớp ở tab Lớp học để xem Sổ điểm theo lớp.</p>';
+    lastClassGradebookData = null;
     return;
   }
-  const classDoc = lastAnalyzedExam.classId
-    ? await fetchClassByIdForStudent(lastAnalyzedExam.classId).catch(() => null)
-    : null;
+  activeGradebookClassId = classDoc.id;
+
+  wrap.innerHTML = `<p class="muted small" style="padding:12px">⏳ Đang tổng hợp sổ điểm trực tuyến cho lớp ${escapeHtml(classDoc.name)}...</p>`;
+  const reqId = ++analyticsReqSeq;
+  const allExams = cachedTeacherAssignments.length ? cachedTeacherAssignments : await fetchTeacherAssignments();
+  const allClassExams = allExams
+    .filter((e) => getAssignmentClassIds(e).includes(classDoc.id))
+    .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+
+  if (!selectedGradebookExamIds.length) {
+    selectedGradebookExamIds = allClassExams.map((e) => e.id);
+  } else {
+    selectedGradebookExamIds = selectedGradebookExamIds.filter((id) => allClassExams.some((e) => e.id === id));
+    if (!selectedGradebookExamIds.length && allClassExams.length) {
+      selectedGradebookExamIds = allClassExams.map((e) => e.id);
+    }
+  }
+
+  const chosenExams = allClassExams.filter((e) => selectedGradebookExamIds.includes(e.id));
+  const submissionsByExam = {};
+  await Promise.all(
+    chosenExams.map(async (ex) => {
+      const res = await fetchSubmissionsAndAnalyzeClass(ex.id, ex).catch(() => ({ submissions: [] }));
+      submissionsByExam[ex.id] = (res.submissions || []).filter((s) => {
+        const cls = resolveSubmissionClass(s, ex, cachedTeacherClassesMap);
+        return cls.classId === classDoc.id || getAssignmentClassIds(ex).length === 1;
+      });
+    })
+  );
+  if (reqId !== analyticsReqSeq) return;
+
   const gradebook = buildMultiExamClassGradebook({
     classDoc,
-    assignments: [lastAnalyzedExam],
-    submissionsByExam: { [lastAnalyzedExam.id]: lastAnalyzedSubmissions },
+    assignments: chosenExams,
+    submissionsByExam,
+    scoreMode: analyticsClassScoreMode,
   });
+
+  lastClassGradebookData = {
+    classDoc,
+    allClassExams,
+    selectedExamIds: [...selectedGradebookExamIds],
+    gradebook,
+    submissionsByExam,
+  };
+  paintClassGradebookPanel();
+}
+
+function paintClassGradebookPanel() {
+  const wrap = document.getElementById('teacher-ai-analytics-panel');
+  if (!wrap || !lastClassGradebookData) return;
+  const { classDoc, allClassExams, selectedExamIds, gradebook, submissionsByExam } = lastClassGradebookData;
+
+  wrap.innerHTML = renderClassOnlineGradebookHtml({
+    classDoc,
+    allClassExams,
+    selectedExamIds,
+    gradebook,
+    scoreMode: analyticsClassScoreMode,
+    includeNames: csvPrivacyMode === 'named' || true,
+  });
+
+  wrap.querySelectorAll('[data-azota-gb-exam]').forEach((cb) => {
+    cb.addEventListener('change', async () => {
+      const checkedIds = [...wrap.querySelectorAll('[data-azota-gb-exam]:checked')]
+        .map((el) => /** @type {HTMLInputElement} */ (el).dataset.azotaGbExam)
+        .filter(Boolean);
+      selectedGradebookExamIds = checkedIds;
+      await renderTeacherClassGradebookView();
+    });
+  });
+
+  wrap.querySelectorAll('[data-azota-gb-select]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const mode = /** @type {HTMLElement} */ (btn).dataset.azotaGbSelect;
+      if (mode === 'latest5') {
+        selectedGradebookExamIds = allClassExams.slice(-5).map((e) => e.id);
+      } else {
+        selectedGradebookExamIds = allClassExams.map((e) => e.id);
+      }
+      await renderTeacherClassGradebookView();
+    });
+  });
+
+  wrap.querySelectorAll('[data-azota-open-profile]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const code = /** @type {HTMLElement} */ (btn).dataset.azotaOpenProfile || '';
+      openStudentProfileDialog(code);
+    });
+  });
+
+  wrap.querySelectorAll('[data-azota-open-attempt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const el = /** @type {HTMLElement} */ (btn);
+      const examId = el.dataset.azotaOpenAttempt || '';
+      const uid = el.dataset.azotaStudentUid || '';
+      const code = el.dataset.azotaStudentCode || '';
+      const ex = gradebook.exams.find((e) => e.id === examId);
+      const subs = submissionsByExam[examId] || [];
+      const sub = subs.find((s) => (uid && (s.studentUid === uid || s.id === uid)) || (code && String(s.studentCode || '').toUpperCase() === code));
+      if (sub && ex) openStudentSubmissionDetail(sub, ex);
+    });
+  });
+}
+
+function openStudentProfileDialog(studentCode) {
+  if (!lastClassGradebookData) return;
+  const { classDoc, gradebook, submissionsByExam } = lastClassGradebookData;
+  const studentRow = gradebook.rows.find((r) => r.studentCode === studentCode);
+  if (!studentRow) return;
+
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('student-detail-dialog'));
+  const titleEl = document.getElementById('student-detail-title');
+  const subEl = document.getElementById('student-detail-sub');
+  const bodyEl = document.getElementById('student-detail-body');
+  if (!dialog || !bodyEl) return;
+
+  const classAvgByExam = {};
+  gradebook.exams.forEach((ex, idx) => {
+    const vals = gradebook.rows.map((r) => r.cells?.[idx]?.score).filter((v) => Number.isFinite(v));
+    if (vals.length) {
+      classAvgByExam[ex.id] = Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100;
+    }
+  });
+
+  if (titleEl) titleEl.textContent = `👤 Hồ sơ học tập: ${studentRow.studentName || studentRow.studentCode}`;
+  if (subEl) subEl.textContent = `Mã HS: ${studentRow.studentCode} · Lớp: ${classDoc?.name || ''}`;
+  bodyEl.innerHTML = renderStudentProfileModalHtml({
+    studentRow,
+    classDoc,
+    exams: gradebook.exams,
+    classAvgByExam,
+  });
+
+  bodyEl.querySelectorAll('[data-azota-open-attempt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const el = /** @type {HTMLElement} */ (btn);
+      const examId = el.dataset.azotaOpenAttempt || '';
+      const uid = el.dataset.azotaStudentUid || '';
+      const code = el.dataset.azotaStudentCode || '';
+      const ex = gradebook.exams.find((e) => e.id === examId);
+      const subs = submissionsByExam[examId] || [];
+      const sub = subs.find((s) => (uid && (s.studentUid === uid || s.id === uid)) || (code && String(s.studentCode || '').toUpperCase() === code));
+      if (sub && ex) openStudentSubmissionDetail(sub, ex);
+    });
+  });
+
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+  document.body.classList.add('is-locked');
+}
+
+/**
+ * Trung tâm Xuất CSV đa kịch bản (1 đề / kèm HS chưa nộp / lọc theo lớp / sổ điểm đa đề theo lớp).
+ */
+async function exportClassReportCsv(action = 'exam_all') {
   const includeNames = csvPrivacyMode === 'named';
-  const csvContent = formatGradebookCsv(gradebook, { includeNames });
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${includeNames ? 'GV_BangDiem_CoTen' : 'KHKT_ThucNghiem_AnDanh'}_${Date.now()}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  const downloadFile = (csvContent, prefix) => {
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${prefix}_${Date.now()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  if (action === 'class_gradebook') {
+    let gb = lastClassGradebookData?.gradebook || lastMultiGradebook;
+    if (!gb && activeGradebookClassId) {
+      await renderTeacherClassGradebookView();
+      gb = lastClassGradebookData?.gradebook;
+    }
+    if (!gb || !gb.rows?.length) {
+      toastFn('Chưa có dữ liệu sổ điểm lớp. Hãy chuyển sang "Sổ điểm theo Lớp học" và chọn lớp trước.', 'warning');
+      return;
+    }
+    const csv = formatGradebookCsv(gb, { includeNames });
+    downloadFile(csv, includeNames ? 'GV_SoDiemLop_CoTen' : 'KHKT_SoDiemLop_AnDanh');
+    toastFn('📒 Đã xuất CSV Sổ điểm đa đề theo lớp!', 'success');
+    return;
+  }
+
+  if (!lastAnalyzedExam) {
+    toastFn('Chưa có đề thi nào đang được chọn để xuất CSV.', 'warning');
+    return;
+  }
+  const includeMissingRoster = action === 'exam_with_missing';
+  const filterClassId = action === 'exam_filtered_class' ? analyticsClassFilter : 'all';
+  if (!includeMissingRoster && (!lastAnalyzedSubmissions || lastAnalyzedSubmissions.length === 0)) {
+    toastFn('Chưa có bài nộp nào để xuất CSV.', 'warning');
+    return;
+  }
+
+  const csvContent = formatSingleExamCsv({
+    exam: lastAnalyzedExam,
+    submissions: lastAnalyzedSubmissions,
+    classDocsMap: cachedTeacherClassesMap,
+    includeNames,
+    includeMissingRoster,
+    scoreMode: analyticsScoreMode,
+    filterClassId,
+  });
+  const suffix = includeMissingRoster ? 'KemChuaNop' : (filterClassId !== 'all' ? 'TheoLop' : 'ToanDe');
+  downloadFile(csvContent, `${includeNames ? 'GV_BangDiem_CoTen' : 'KHKT_AnDanh'}_${suffix}`);
   toastFn(
     includeNames
-      ? '📊 Đã xuất file CSV bảng điểm (kèm Họ tên học sinh)!'
-      : '📊 Đã xuất file CSV thực nghiệm KHKT ẩn danh thành công!',
+      ? `📊 Đã xuất file CSV (${suffix} · kèm Họ tên HS)!`
+      : `📊 Đã xuất file CSV (${suffix} · ẩn danh HS01..)!`,
     'success'
   );
 }

@@ -25,6 +25,7 @@ import {
   collection,
   query,
   where,
+  arrayUnion,
   serverTimestamp,
 } from '../core/firebase.js';
 import { getState } from '../core/state.js';
@@ -799,6 +800,7 @@ export async function saveTeacherCustomExam({
   subjectId = 'toan',
   durationMin = 45,
   classId = null,
+  classIds = null,
   requireApproval = false,
   allowSelectiveHarvest = true,
   analyticsTier = 'deep',
@@ -892,6 +894,21 @@ export async function saveTeacherCustomExam({
     : 'after_release';
   const initialReleased = safeScoreVis === 'immediate' && safeAnswerVis === 'immediate';
 
+  const normalizedClassIds = [];
+  if (Array.isArray(classIds)) {
+    classIds.forEach((id) => {
+      const clean = String(id || '').trim();
+      if (clean && !normalizedClassIds.includes(clean)) normalizedClassIds.push(clean);
+    });
+  }
+  const singleClass = String(classId || '').trim();
+  if (singleClass && !normalizedClassIds.includes(singleClass)) normalizedClassIds.push(singleClass);
+  const limitedClassIds = normalizedClassIds.slice(0, 20);
+  const effectiveClassId = limitedClassIds.length === 1 ? limitedClassIds[0] : null;
+  const assignmentScope = limitedClassIds.length === 0
+    ? 'free'
+    : (limitedClassIds.length === 1 ? 'single_class' : 'multi_class');
+
   const teacherExamDoc = {
     id: examId,
     code,
@@ -899,7 +916,9 @@ export async function saveTeacherCustomExam({
     title: cleanTitle,
     subjectId,
     durationMin: Math.max(5, Number(durationMin) || 45),
-    classId: classId || null,
+    classId: effectiveClassId,
+    classIds: limitedClassIds,
+    assignmentScope,
     requireApproval: Boolean(requireApproval),
     allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
     analyticsTier: effectiveAnalyticsTier,
@@ -985,7 +1004,9 @@ export async function saveTeacherCustomExam({
       analyticsTier: effectiveAnalyticsTier,
       title: cleanTitle,
       subjectId,
-      classId: classId || null,
+      classId: effectiveClassId,
+      classIds: limitedClassIds,
+      assignmentScope,
       teacherId: user.uid,
       teacherName: teacherExamDoc.teacherName,
       durationMin: teacherExamDoc.durationMin,
@@ -1007,6 +1028,12 @@ export async function saveTeacherCustomExam({
       examId,
       teacherId: user.uid,
       createdAt: now,
+    });
+    limitedClassIds.forEach((cid) => {
+      batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
+        assignmentIds: arrayUnion(examId),
+        updatedAt: serverTimestamp(),
+      });
     });
     await batch.commit();
   } catch (err) {

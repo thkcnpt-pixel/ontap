@@ -47,7 +47,7 @@ let teacherLmsPromise = null;
  * @param {Object} exam
  * @param {Array<Object>} questions
  */
-async function openExamEntryConfirmation(exam, questions) {
+async function openExamEntryConfirmation(exam, questions, matchedClass = null) {
   const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('exam-entry-dialog'));
   const titleEl = document.getElementById('exam-entry-title');
   const metaEl = document.getElementById('exam-entry-meta');
@@ -58,10 +58,11 @@ async function openExamEntryConfirmation(exam, questions) {
   let rosterEntries = [];
   let classDoc = null;
 
-  if (exam.classId) {
+  const targetClassId = matchedClass?.id || exam.classId || (Array.isArray(exam.classIds) && exam.classIds.length === 1 ? exam.classIds[0] : null);
+  if (targetClassId) {
     try {
       const { fetchClassByIdForStudent } = await ensureClassroomService();
-      classDoc = await fetchClassByIdForStudent(exam.classId);
+      classDoc = await fetchClassByIdForStudent(targetClassId);
       const rosterMap = classDoc?.rosterMap && typeof classDoc.rosterMap === 'object' ? classDoc.rosterMap : {};
       rosterEntries = Object.entries(rosterMap).sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }));
     } catch { /* ignore */ }
@@ -123,7 +124,7 @@ async function openExamEntryConfirmation(exam, questions) {
       }
       try {
         const { claimClassRosterStudent } = await ensureClassroomService();
-        await claimClassRosterStudent(exam.classId, {
+        await claimClassRosterStudent(targetClassId, {
           studentCode: chosenStudentCode,
           studentName: classDoc?.rosterMap?.[chosenStudentCode] || '',
         });
@@ -147,6 +148,8 @@ async function openExamEntryConfirmation(exam, questions) {
     forceShuffleOptions: Boolean(exam.forceShuffleOptions),
     allowRetake: exam.allowRetake !== false,
     studentCode: chosenStudentCode || existingCode || '',
+    assignedClassId: classDoc?.id || matchedClass?.id || targetClassId || null,
+    assignedClassName: classDoc?.name || matchedClass?.name || '',
     questions,
   });
 }
@@ -316,12 +319,12 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
     if (btn) btn.disabled = true;
     try {
       const { findAssignmentByCode } = await ensureClassroomService();
-      const { exam, questions } = await findAssignmentByCode(code);
+      const { exam, questions, matchedClass } = await findAssignmentByCode(code);
       if (!questions.length) {
         toastFn('Không tải được câu hỏi của đề thi này.', 'error');
         return;
       }
-      await openExamEntryConfirmation(exam, questions);
+      await openExamEntryConfirmation(exam, questions, matchedClass);
     } catch (err) {
       toastFn(err.message || 'Không tìm thấy mã đề thi.', 'error');
     } finally {
@@ -487,7 +490,12 @@ export async function refreshStudentClassroomWidget() {
           toastFn('Không tải được câu hỏi của đề này.', 'error');
           return;
         }
-        await openExamEntryConfirmation(ex, questions);
+        const exClassIds = [
+          ...(Array.isArray(ex.classIds) ? ex.classIds : []),
+          ...(ex.classId ? [ex.classId] : []),
+        ];
+        const matchedCls = myClasses.find((c) => c.myStatus === 'approved' && exClassIds.includes(c.id)) || null;
+        await openExamEntryConfirmation(ex, questions, matchedCls);
       });
       examsWrap.appendChild(row);
     });
