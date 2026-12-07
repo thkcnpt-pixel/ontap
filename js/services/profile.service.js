@@ -98,19 +98,22 @@ export async function loadUserProfile(user) {
   setState('settings', loadCachedSettings(uid) || { ...DEFAULT_SETTINGS });
   let cachedRole = null;
   let cachedName = '';
+  let cachedViewRole = null;
   try {
     const rawRole = localStorage.getItem(`${ROLE_CACHE_PREFIX}${uid}`);
     if (rawRole) {
       const parsed = JSON.parse(rawRole);
       cachedRole = parsed.role || null;
       cachedName = parsed.displayName || '';
+      cachedViewRole = parsed.viewRole === 'teacher' || parsed.viewRole === 'student' ? parsed.viewRole : null;
     }
   } catch { /* ignore */ }
 
   const initialRole = resolveUserRole(user.email, cachedRole);
+  const initialViewRole = cachedViewRole || (initialRole === 'admin' || initialRole === 'teacher' ? 'teacher' : 'student');
   patchState('user', {
     role: initialRole,
-    viewRole: initialRole === 'admin' || initialRole === 'teacher' ? 'teacher' : 'student',
+    viewRole: initialViewRole,
     displayName: cachedName || String(user.displayName || '').trim() || (user.email ? user.email.split('@')[0] : 'Học sinh'),
   });
 
@@ -131,6 +134,7 @@ export async function loadUserProfile(user) {
   try {
     const snap = await withTimeout(getDoc(userDoc(uid)), READ_TIMEOUT_MS, 'Tải hồ sơ');
     const hasPendingLocal = getQueue(uid, 'settings').length > 0;
+    const hasPendingProfilePatch = getQueue(uid, 'profile_patch').length > 0;
 
     if (snap.exists()) {
       const data = snap.data() || {};
@@ -141,10 +145,13 @@ export async function loadUserProfile(user) {
       }
 
       const role = resolveUserRole(user.email, data.role);
-      const displayName = String(data.displayName || cachedName || user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh')).trim();
-      const savedViewRole = data.viewRole === 'teacher' || data.viewRole === 'student'
+      const displayName = hasPendingProfilePatch && cachedName
+        ? cachedName
+        : String(data.displayName || cachedName || user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh')).trim();
+      const remoteViewRole = data.viewRole === 'teacher' || data.viewRole === 'student'
         ? data.viewRole
         : (role === 'admin' || role === 'teacher' ? 'teacher' : 'student');
+      const savedViewRole = hasPendingProfilePatch && cachedViewRole ? cachedViewRole : remoteViewRole;
 
       patchState('user', { role, displayName, viewRole: savedViewRole });
       try {

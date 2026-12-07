@@ -206,6 +206,7 @@ export async function createClassroom({
         teacherId: user.uid,
         teacherName: classDoc.teacherName,
         requireApproval: Boolean(requireApproval),
+        rosterMap: normalizedRoster,
         createdAt: now,
       });
       await withTimeout(batch.commit(), TIMEOUT_MS, 'Tạo lớp học');
@@ -262,23 +263,28 @@ export async function deleteClassroom(classId) {
   if (!cleanId) throw new Error('Thiếu mã định danh lớp học.');
 
   const localList = readLocalCache(LOCAL_CLASSES_KEY, []);
-  const deletedTarget = localList.find((c) => c.id === cleanId);
-  const nextLocal = localList.filter((c) => c.id !== cleanId);
-  writeLocalCache(LOCAL_CLASSES_KEY, nextLocal);
+  let deletedTarget = localList.find((c) => c.id === cleanId) || null;
 
   if (isOnline()) {
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, COLLECTIONS.CLASSES, cleanId));
-      if (deletedTarget?.code) {
-        batch.delete(doc(db, COLLECTIONS.CLASS_CODES, String(deletedTarget.code).toUpperCase()));
+      if (!deletedTarget?.code) {
+        const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.CLASSES, cleanId)), 4000, 'Đọc lớp học').catch(() => null);
+        if (snap?.exists?.()) deletedTarget = { ...snap.data(), id: snap.id };
       }
-      await withTimeout(batch.commit(), TIMEOUT_MS, 'Xóa lớp học');
+      await withTimeout(deleteDoc(doc(db, COLLECTIONS.CLASSES, cleanId)), TIMEOUT_MS, 'Xóa lớp học');
+      if (deletedTarget?.code) {
+        await Promise.allSettled([
+          withTimeout(deleteDoc(doc(db, COLLECTIONS.CLASS_CODES, String(deletedTarget.code).toUpperCase())), 4000, 'Xóa mã lớp'),
+        ]);
+      }
     } catch (err) {
       console.warn('[classroom] Xóa lớp trên Firestore lỗi:', err);
       throw new Error('Không thể xóa lớp trên máy chủ lúc này. Vui lòng thử lại khi có mạng.');
     }
   }
+
+  const nextLocal = readLocalCache(LOCAL_CLASSES_KEY, []).filter((c) => c.id !== cleanId);
+  writeLocalCache(LOCAL_CLASSES_KEY, nextLocal);
 
   return { deletedId: cleanId, remaining: nextLocal.filter((c) => c.teacherId === user.uid).length };
 }
@@ -310,6 +316,19 @@ export async function updateClassroomRoster(classId, rosterMapOrText) {
       TIMEOUT_MS,
       'Cập nhật danh sách lớp'
     );
+    if (target?.code) {
+      await Promise.allSettled([
+        withTimeout(
+          setDoc(
+            doc(db, COLLECTIONS.CLASS_CODES, String(target.code).toUpperCase()),
+            { rosterMap: normalized, updatedAt: serverTimestamp() },
+            { merge: true }
+          ),
+          4000,
+          'Đồng bộ danh sách lớp công khai'
+        ),
+      ]);
+    }
   }
   return normalized;
 }
@@ -490,18 +509,39 @@ export async function requestJoinClassByCode({ classCode, studentName, studentCl
 
   let targetClass = null;
 
-  // 1) Tìm trên Firestore qua `class_codes/{code}` (không cần quyền list toàn trường)
+  // 1) Tìm trên Firestore qua `class_codes/{code}` (không cần quyền list hay lộ PII `membersMap` cả lớp)
   if (isOnline()) {
     try {
       const codeSnap = await withTimeout(getDoc(doc(db, COLLECTIONS.CLASS_CODES, cleanCode)), TIMEOUT_MS, 'Tìm mã lớp');
       if (codeSnap.exists() && codeSnap.data()?.classId) {
-        const clsSnap = await withTimeout(
-          getDoc(doc(db, COLLECTIONS.CLASSES, codeSnap.data().classId)),
-          TIMEOUT_MS,
-          'Tải thông tin lớp'
-        );
-        if (clsSnap.exists()) {
-          targetClass = { ...clsSnap.data(), id: clsSnap.id };
+        const codeData = codeSnap.data();
+        try {
+          const clsSnap = await withTimeout(
+            getDoc(doc(db, COLLECTIONS.CLASSES, codeData.classId)),
+            TIMEOUT_MS,
+            'Tải thông tin lớp'
+          );
+          if (clsSnap.exists()) {
+            targetClass = { ...clsSnap.data(), id: clsSnap.id };
+          }
+        } catch {
+          // Học sinh mới chưa nằm trong lớp không có quyền đọc membersMap -> dùng metadata công khai từ class_codes
+        }
+        if (!targetClass) {
+          targetClass = {
+            id: codeData.classId,
+            code: codeData.code || cleanCode,
+            name: codeData.name || 'Lớp học',
+            subjectId: codeData.subjectId || 'toan',
+            grade: codeData.grade || '12',
+            teacherId: codeData.teacherId || '',
+            teacherName: codeData.teacherName || 'Giáo viên',
+            requireApproval: Boolean(codeData.requireApproval),
+            rosterMap: codeData.rosterMap && typeof codeData.rosterMap === 'object' ? codeData.rosterMap : {},
+            approvedStudentIds: [],
+            pendingStudentIds: [],
+            membersMap: {},
+          };
         }
       }
     } catch (err) {
@@ -1153,9 +1193,7 @@ export async function deleteAssignment(assignmentId) {
   if (!cleanId) throw new Error('Thiếu mã định danh đề thi.');
 
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
-  const deletedTarget = localExams.find((e) => e.id === cleanId);
-  const nextLocal = localExams.filter((e) => e.id !== cleanId);
-  writeLocalCache(LOCAL_ASSIGNMENTS_KEY, nextLocal);
+  let deletedTarget = localExams.find((e) => e.id === cleanId) || null;
 
   // Hủy ngay lịch chấm AI ngầm nếu đây là đề nháp giáo viên vừa xóa (tiết kiệm 100% token)
   try {
@@ -1165,28 +1203,71 @@ export async function deleteAssignment(assignmentId) {
 
   if (isOnline()) {
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId));
+      if (!deletedTarget) {
+        const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId)), 4000, 'Đọc đề thi').catch(() => null);
+        if (snap?.exists?.()) deletedTarget = { ...snap.data(), id: snap.id };
+      }
+
+      // Xóa sạch sub-collection `submissions/*` TRƯỚC khi xóa document cha `assignments/{cleanId}`
+      // (firestore.rules kiểm tra `exists(assignments/{examId})` để xác nhận quyền teacherId)
+      try {
+        const subSnap = await withTimeout(
+          getDocs(collection(db, COLLECTIONS.ASSIGNMENTS, cleanId, COLLECTIONS.SUBMISSIONS)),
+          6000,
+          'Tải bài nộp cần dọn'
+        );
+        if (!subSnap.empty) {
+          const docs = subSnap.docs;
+          for (let i = 0; i < docs.length; i += 400) {
+            const batch = writeBatch(db);
+            docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+            await withTimeout(batch.commit(), TIMEOUT_MS, 'Xóa bài nộp của đề');
+          }
+        }
+      } catch (subErr) {
+        console.warn('[classroom] Dọn submissions con khi xóa đề bị bỏ qua:', subErr);
+      }
+
+      await withTimeout(deleteDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId)), TIMEOUT_MS, 'Xóa đề thi');
+
+      const cleanupTasks = [];
       if (deletedTarget?.code) {
-        batch.delete(doc(db, COLLECTIONS.EXAM_CODES, String(deletedTarget.code)));
+        cleanupTasks.push(
+          withTimeout(deleteDoc(doc(db, COLLECTIONS.EXAM_CODES, String(deletedTarget.code))), 4000, 'Xóa mã đề')
+        );
       }
       if (cleanId.startsWith('texam_') || deletedTarget?.isCustomTeacherExam) {
-        batch.delete(doc(db, COLLECTIONS.TEACHER_EXAMS, cleanId));
-        batch.delete(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, cleanId));
+        cleanupTasks.push(
+          withTimeout(deleteDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, cleanId)), 4000, 'Xóa đề riêng'),
+          withTimeout(deleteDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, cleanId)), 4000, 'Xóa đáp án đề riêng')
+        );
       }
       const linkedClassIds = getAssignmentClassIds(deletedTarget);
       linkedClassIds.forEach((cid) => {
-        batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
-          assignmentIds: arrayRemove(cleanId),
-          updatedAt: serverTimestamp(),
-        });
+        cleanupTasks.push(
+          withTimeout(
+            updateDoc(doc(db, COLLECTIONS.CLASSES, cid), {
+              assignmentIds: arrayRemove(cleanId),
+              updatedAt: serverTimestamp(),
+            }),
+            4000,
+            'Gỡ đề khỏi lớp'
+          )
+        );
       });
-      await withTimeout(batch.commit(), TIMEOUT_MS, 'Xóa đề thi');
+      if (cleanupTasks.length > 0) {
+        await Promise.allSettled(cleanupTasks);
+      }
     } catch (err) {
       console.warn('[classroom] Xóa đề thi trên Firestore lỗi:', err);
       throw new Error('Không thể xóa đề thi trên máy chủ lúc này. Vui lòng thử lại khi có mạng.');
     }
   }
+
+  const nextLocal = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []).filter((e) => e.id !== cleanId);
+  writeLocalCache(LOCAL_ASSIGNMENTS_KEY, nextLocal);
+  teacherQuestionsCache.delete(cleanId);
+  examSecretKeysCache.delete(cleanId);
 
   return { deletedId: cleanId };
 }
@@ -1293,6 +1374,13 @@ export async function releaseAssignmentResults(assignmentId, released = true) {
   const flag = Boolean(released);
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
   const target = localExams.find((e) => e.id === assignmentId);
+  if (flag) {
+    try {
+      await regradeAssignmentSubmissions(assignmentId, target || null);
+    } catch (err) {
+      console.warn('[classroom] Chấm bù các bài chờ chấm trước khi công bố lỗi:', err);
+    }
+  }
   if (target) {
     target.resultsReleased = flag;
     writeLocalCache(LOCAL_ASSIGNMENTS_KEY, localExams);
@@ -1551,13 +1639,21 @@ export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses =
 
   if (isOnline()) {
     try {
-      const q = query(
-        collection(db, COLLECTIONS.ASSIGNMENTS),
-        where('classId', 'in', approvedClassIds.slice(0, 10)),
-        limit(30)
+      const classChunks = [];
+      for (let i = 0; i < approvedClassIds.length; i += 10) {
+        classChunks.push(approvedClassIds.slice(i, i + 10));
+      }
+      await Promise.all(
+        classChunks.map(async (chunk) => {
+          const q = query(
+            collection(db, COLLECTIONS.ASSIGNMENTS),
+            where('classId', 'in', chunk),
+            limit(30)
+          );
+          const snap = await withTimeout(getDocs(q), TIMEOUT_MS, 'Tải bài tập lớp');
+          snap.forEach((d) => byId.set(d.id, { ...d.data(), id: d.id }));
+        })
       );
-      const snap = await withTimeout(getDocs(q), TIMEOUT_MS, 'Tải bài tập lớp');
-      snap.forEach((d) => byId.set(d.id, { ...d.data(), id: d.id }));
     } catch (err) {
       console.warn('[classroom] Tải danh sách đề của lớp lỗi:', err);
     }
@@ -1655,6 +1751,7 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
             rawAnswers,
             durationSec: Number(meta.durationSec) || 0,
             tabSwitches: Number(meta.tabSwitches) || 0,
+            focusLossCount: Number(meta.focusLossCount) || 0,
             approvalStatus: 'approved',
             submittedAt: Date.now(),
             syncedAt: serverTimestamp(),
@@ -1669,18 +1766,29 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
     }
   }
 
-  if (examSecretKeysCache.has(assignmentId)) {
-    return mergeExamAnswerKey(questions, { keys: examSecretKeysCache.get(assignmentId) });
+  const ansVis = meta.answerVisibility || 'immediate';
+  const scoreVis = meta.scoreVisibility || 'immediate';
+  const released = Boolean(meta.resultsReleased);
+  const allowRetake = meta.allowRetake !== false;
+  const canStudentRevealKeyNow =
+    ansVis !== 'never' &&
+    (released || (ansVis === 'immediate' && scoreVis === 'immediate' && !allowRetake));
+
+  if (canStudentRevealKeyNow) {
+    if (examSecretKeysCache.has(assignmentId)) {
+      return mergeExamAnswerKey(questions, { keys: examSecretKeysCache.get(assignmentId) });
+    }
+    const { loadCustomTeacherExamAnswerKey } = await import('./exam-ingest.service.js');
+    const keyDoc = await loadCustomTeacherExamAnswerKey(assignmentId);
+    if (keyDoc) return mergeExamAnswerKey(questions, keyDoc);
   }
 
-  const { loadCustomTeacherExamAnswerKey } = await import('./exam-ingest.service.js');
-  const keyDoc = await loadCustomTeacherExamAnswerKey(assignmentId);
-  if (keyDoc) return mergeExamAnswerKey(questions, keyDoc);
-
-  // Fallback cho đề ngân hàng tĩnh nếu người dùng vừa F5 trang
-  const bankQuestions = await loadQuestionsByKeys(questions.map((q) => q.key || q.id));
-  if (bankQuestions.length > 0) {
-    return mergeExamAnswerKey(questions, { keys: buildExamAnswerKeyMap(bankQuestions) });
+  // Fallback cho đề ngân hàng tĩnh (không áp dụng cho đề riêng texam_ đang khóa đáp án)
+  if (!String(assignmentId).startsWith('texam_')) {
+    const bankQuestions = await loadQuestionsByKeys(questions.map((q) => q.key || q.id));
+    if (bankQuestions.length > 0) {
+      return mergeExamAnswerKey(questions, { keys: buildExamAnswerKeyMap(bankQuestions) });
+    }
   }
   return questions;
 }
@@ -1703,6 +1811,7 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
   }
 
   const now = Date.now();
+  const isDeferred = Boolean(fullResult.deferredGrading);
   const currScore = Number(fullResult.score) || 0;
   const prevFirst = Number(prevSub?.firstScore);
   const prevScore = Number(prevSub?.score);
@@ -1715,46 +1824,70 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
     currScore
   );
   const prevHistory = Array.isArray(prevSub?.attemptHistory) ? prevSub.attemptHistory : [];
-  const attemptHistory = [
-    ...prevHistory,
-    {
-      score: currScore,
-      earnedPoints: Number(fullResult.earnedPoints) || 0,
-      durationSec: Number(fullResult.durationSec) || 0,
-      submittedAt: now,
-    },
-  ].slice(-10);
+  const attemptHistory = isDeferred
+    ? prevHistory
+    : [
+        ...prevHistory,
+        {
+          score: currScore,
+          earnedPoints: Number(fullResult.earnedPoints) || 0,
+          durationSec: Number(fullResult.durationSec) || 0,
+          submittedAt: now,
+        },
+      ].slice(-10);
 
-  const submission = {
-    id: user.uid,
-    assignmentId,
-    studentUid: user.uid,
-    studentEmail: user.email || '',
-    studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
-    ...(fullResult.studentCode ? { studentCode: String(fullResult.studentCode).trim().toUpperCase() } : {}),
-    ...(fullResult.classId ? { classId: String(fullResult.classId).trim() } : {}),
-    ...(fullResult.className ? { className: String(fullResult.className).trim() } : {}),
-    gradingStatus: 'graded',
-    rawAnswers: fullResult.answers || {},
-    score: currScore,
-    firstScore,
-    bestScore,
-    attemptHistory,
-    earnedPoints: Number(fullResult.earnedPoints) || 0,
-    total: Number(fullResult.total) || 0,
-    correct: Number(fullResult.correct) || 0,
-    wrong: Number(fullResult.wrong) || 0,
-    unanswered: Number(fullResult.unanswered) || 0,
-    durationSec: Number(fullResult.durationSec) || 0,
-    tabSwitches: Number(fullResult.tabSwitches) || 0,
-    wrongIds: Array.isArray(fullResult.wrongIds) ? fullResult.wrongIds : [],
-    timePerQuestion: fullResult.timePerQuestion || {},
-    aiHeadline: sessionDiagnosis?.headline || '',
-    aiArchetypes: (sessionDiagnosis?.topArchetypes || []).map((a) => a.id),
-    predictedScore10: sessionDiagnosis?.predictedScore10 || currScore,
-    approvalStatus: 'approved', // Giáo viên có thể hậu kiểm / hủy kết quả nếu phát hiện gian lận
-    submittedAt: now,
-  };
+  const submission = isDeferred
+    ? {
+        id: user.uid,
+        assignmentId,
+        studentUid: user.uid,
+        studentEmail: user.email || '',
+        studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
+        ...(fullResult.studentCode ? { studentCode: String(fullResult.studentCode).trim().toUpperCase() } : {}),
+        ...(fullResult.classId ? { classId: String(fullResult.classId).trim() } : {}),
+        ...(fullResult.className ? { className: String(fullResult.className).trim() } : {}),
+        gradingStatus: 'submitted',
+        rawAnswers: fullResult.answers || {},
+        total: Number(fullResult.total) || 0,
+        unanswered: Number(fullResult.unanswered) || 0,
+        durationSec: Number(fullResult.durationSec) || 0,
+        tabSwitches: Number(fullResult.tabSwitches) || 0,
+        focusLossCount: Number(fullResult.focusLossCount) || 0,
+        timePerQuestion: fullResult.timePerQuestion || {},
+        approvalStatus: 'approved',
+        submittedAt: now,
+      }
+    : {
+        id: user.uid,
+        assignmentId,
+        studentUid: user.uid,
+        studentEmail: user.email || '',
+        studentName: user.displayName || (user.email ? user.email.split('@')[0] : 'Học sinh'),
+        ...(fullResult.studentCode ? { studentCode: String(fullResult.studentCode).trim().toUpperCase() } : {}),
+        ...(fullResult.classId ? { classId: String(fullResult.classId).trim() } : {}),
+        ...(fullResult.className ? { className: String(fullResult.className).trim() } : {}),
+        gradingStatus: 'graded',
+        rawAnswers: fullResult.answers || {},
+        score: currScore,
+        firstScore,
+        bestScore,
+        attemptHistory,
+        earnedPoints: Number(fullResult.earnedPoints) || 0,
+        total: Number(fullResult.total) || 0,
+        correct: Number(fullResult.correct) || 0,
+        wrong: Number(fullResult.wrong) || 0,
+        unanswered: Number(fullResult.unanswered) || 0,
+        durationSec: Number(fullResult.durationSec) || 0,
+        tabSwitches: Number(fullResult.tabSwitches) || 0,
+        focusLossCount: Number(fullResult.focusLossCount) || 0,
+        wrongIds: Array.isArray(fullResult.wrongIds) ? fullResult.wrongIds : [],
+        timePerQuestion: fullResult.timePerQuestion || {},
+        aiHeadline: sessionDiagnosis?.headline || '',
+        aiArchetypes: (sessionDiagnosis?.topArchetypes || []).map((a) => a.id),
+        predictedScore10: sessionDiagnosis?.predictedScore10 || currScore,
+        approvalStatus: 'approved', // Giáo viên có thể hậu kiểm / hủy kết quả nếu phát hiện gian lận
+        submittedAt: now,
+      };
 
   // Lưu local cache
   allSubs[assignmentId] = allSubs[assignmentId] || {};

@@ -254,13 +254,18 @@ export function parseAnswerTableSection(answerSectionText) {
   const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
 
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
+    let line = lines[i];
     if (/^(?:[-–=*#\s]*)(?:bảng\s+đáp\s+án|đáp\s+án|hướng\s+dẫn\s+chấm)\b/i.test(line) && !/\d/.test(line)) {
       continue;
     }
-    if (/^phần\s*(?:iii|3)\b/i.test(line)) { partCtx = 3; continue; }
-    if (/^phần\s*(?:ii|2)\b/i.test(line)) { partCtx = 2; continue; }
-    if (/^phần\s*(?:i|1)\b/i.test(line)) { partCtx = 1; continue; }
+    const partHeaderMatch = /^(?:phần|part)\s*(iii|ii|i|3|2|1)\b\s*[:.\-–)]*\s*(.*)$/i.exec(line);
+    if (partHeaderMatch) {
+      const pTok = partHeaderMatch[1].toLowerCase();
+      partCtx = (pTok === 'iii' || pTok === '3') ? 3 : ((pTok === 'ii' || pTok === '2') ? 2 : 1);
+      const rest = (partHeaderMatch[2] || '').trim();
+      if (!rest || !/\d/.test(rest)) continue;
+      line = rest;
+    }
 
     // 1) Dạng bảng Word 2 hàng ngang: hàng i là "1   2   3   4", hàng i+1 là "A   B   C   D" hoặc "1/2   -3,5"
     const cleanNumRow = line.replace(/^câu\s*/i, '');
@@ -321,6 +326,8 @@ export function parseAnswerTableSection(answerSectionText) {
         if (!valStr) return;
         if (/^[A-Da-d]$/.test(valStr) && partCtx !== 3) {
           setEntry(partCtx || 1, num, valStr.toUpperCase().charCodeAt(0) - 65);
+        } else if (partCtx === 3) {
+          setEntry(3, num, valStr);
         } else {
           const tf = parseTfList(valStr);
           if (tf) setEntry(partCtx || 2, num, tf);
@@ -525,7 +532,7 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
         if (m[1] === '*') correctIdx = idx;
         const optText = sanitizeQuestionText(m[3]);
         const lockOrder = /cả\s+[a-d]|tất cả đều/i.test(optText);
-        return { text: optText, shuffle: !lockOrder };
+        return { index: idx, text: optText, shuffle: !lockOrder };
       });
 
       if (correctIdx === null) {
@@ -875,6 +882,15 @@ export async function saveTeacherCustomExam({
       evalSource,
       question: sanitizeQuestionText(q.question || ''),
       explanation: sanitizeQuestionText(q.explanation || ''),
+      ...(Array.isArray(q.options)
+        ? {
+            options: q.options.map((opt, optIdx) => (
+              typeof opt === 'string'
+                ? { index: optIdx, text: sanitizeQuestionText(opt), shuffle: true }
+                : { ...opt, index: Number.isInteger(opt?.index) ? opt.index : optIdx }
+            )),
+          }
+        : {}),
       contributorUid: user.uid,
       contributorName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     };

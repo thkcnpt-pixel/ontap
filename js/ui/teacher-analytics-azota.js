@@ -847,7 +847,7 @@ export function renderClassWorkspaceHtml({
           <thead>
             <tr>
               <th>Mã HS</th>
-              <th>Họ và tên</th>
+              ${includeNames ? '<th>Họ và tên</th>' : ''}
               <th>Đã nộp</th>
               <th>Nợ bài</th>
               <th>Điểm TB</th>
@@ -859,7 +859,7 @@ export function renderClassWorkspaceHtml({
             ${filteredRows.length > 0 ? filteredRows.map((r) => `
               <tr>
                 <td><strong>${escapeHtml(r.studentCode)}</strong></td>
-                <td><button type="button" class="azota-link-btn" data-azota-open-profile="${escapeHtml(r.studentCode)}">${escapeHtml(r.studentName || 'Học sinh')}</button></td>
+                ${includeNames ? `<td><button type="button" class="azota-link-btn" data-azota-open-profile="${escapeHtml(r.studentCode)}">${escapeHtml(r.studentName || 'Học sinh')}</button></td>` : ''}
                 <td>${r.submittedCount || 0}/${gradebook?.exams?.length || 0}</td>
                 <td>${r.missingCount > 0 ? `<span class="badge badge--warn">${r.missingCount}</span>` : '<span class="small text-ok">0</span>'}</td>
                 <td><strong>${Number.isFinite(r.avgScore) ? `${r.avgScore}đ` : '—'}</strong></td>
@@ -868,7 +868,7 @@ export function renderClassWorkspaceHtml({
                   <button type="button" class="btn btn--primary btn--sm" data-azota-open-profile="${escapeHtml(r.studentCode)}">👤 Hồ sơ 360°</button>
                 </td>
               </tr>
-            `).join('') : '<tr><td colspan="7" class="muted small" style="text-align:center;padding:12px">Không có học sinh nào khớp bộ lọc.</td></tr>'}
+            `).join('') : `<tr><td colspan="${includeNames ? 7 : 6}" class="muted small" style="text-align:center;padding:12px">Không có học sinh nào khớp bộ lọc.</td></tr>`}
           </tbody>
         </table>
       </div>

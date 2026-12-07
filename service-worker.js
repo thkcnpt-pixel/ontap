@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.6.1';
+const CACHE_VERSION = 'thkc-quiz-v5.8.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -223,7 +223,7 @@ self.addEventListener('fetch', (event) => {
 });
 
 /**
- * Pack câu hỏi: khớp chính xác URL (kèm `?v=hash`). Chưa có -> tải mạng rồi lưu vào `STATIC_CACHE`.
+ * Pack câu hỏi: khớp chính xác URL (kèm `?v=hash`). Chưa có -> tải mạng rồi lưu vào `BANK_CACHE`.
  * @param {Request} request
  * @returns {Promise<Response>}
  */

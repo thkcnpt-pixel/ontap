@@ -1264,8 +1264,9 @@ export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
     lines.push(`• Bạn điền "${userPickedText}" trong khi đáp án chuẩn là "${gradeDetail?.correctDisplay || ''}".`);
     lines.push('• Nhận xét AI: Với câu Trả lời ngắn Phần III (c_i = 0), lỗi phổ biến nhất là quên đổi đơn vị, làm tròn sai hàng thập phân hoặc thiếu dấu âm/dương.');
   } else {
+    const cleanCorrect = String(gradeDetail?.correctDisplay || '').trim().replace(/\.+$/, '');
     lines.push(`• Phương án bạn chọn ("${userPickedText}") là phương án nhiễu thường gặp.`);
-    lines.push(`• Đáp án đúng là: ${gradeDetail?.correctDisplay || ''}.`);
+    lines.push(`• Đáp án đúng là: ${cleanCorrect}.`);
   }
 
   if (question.geogebra) {

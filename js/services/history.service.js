@@ -186,7 +186,7 @@ function buildRecord(result, uid) {
   return {
     id: doc(historyCol(uid)).id, // sinh ID offline được
     subjectId: String(result.subjectId || ''),
-    subjectName: String(result.subjectName || ''),
+    subjectName: String(result.subjectName || '').trim().slice(0, 100),
     topicId: result.topicId ? String(result.topicId) : null,
     levelId: result.levelId ? String(result.levelId) : null,
     assignmentId: result.assignmentId ? String(result.assignmentId) : null,

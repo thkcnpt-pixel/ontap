@@ -93,6 +93,7 @@ import {
 let explicitLoginPending = false;
 /** Chống race condition khi đổi tài khoản nhanh trong `handleAuthStateChange` */
 let authEpoch = 0;
+let historyRenderSeq = 0;
 /** Hoãn reload bản cập nhật SW nếu người dùng đang làm bài hoặc soạn đề */
 let pendingSwReload = false;
 let pendingSwRegistration = null;
@@ -358,6 +359,11 @@ async function handleAuthStateChange(fbUser) {
     resetSession();
     const joinNameInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-student-fullname'));
     if (joinNameInput) joinNameInput.value = '';
+    const examCodeInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-exam-code'));
+    if (examCodeInput) examCodeInput.value = '';
+    const classCodeInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-class-code'));
+    if (classCodeInput) classCodeInput.value = '';
+    setStudentHomeTab('classroom');
     await navigate('login', { replace: true, force: true });
     hideLoader(loader);
     return;
@@ -526,6 +532,12 @@ function bindAuthEvents() {
 
   forgotBtn?.addEventListener('click', async () => {
     if (errorEl) errorEl.hidden = true;
+    passInput?.removeAttribute('aria-invalid');
+    if (isRegisterMode) {
+      isRegisterMode = false;
+      if (loginBtnText) loginBtnText.textContent = 'Đăng nhập';
+      if (toggleRegBtn) toggleRegBtn.textContent = 'Chưa có tài khoản? Đăng ký';
+    }
     try {
       await resetPassword(emailInput?.value || '');
       showToast('Đã gửi liên kết đặt lại mật khẩu vào Email của bạn (kiểm tra cả hộp thư Spam).', 'success');
@@ -534,6 +546,7 @@ function bindAuthEvents() {
         errorEl.textContent = err.message || 'Không gửi được email khôi phục mật khẩu.';
         errorEl.hidden = false;
       }
+      emailInput?.setAttribute('aria-invalid', 'true');
       emailInput?.focus();
     }
   });
@@ -1228,11 +1241,20 @@ async function refreshHomeHistory() {
   const listEl = document.getElementById('history-list');
   const tpl = /** @type {HTMLTemplateElement} */ (document.getElementById('tpl-history-item'));
   if (!listEl || !tpl || !getState('user')) return;
+  const mySeq = ++historyRenderSeq;
 
-  const records = await fetchRecentHistory(5);
-  listEl.innerHTML = '';
+  const rawRecords = await fetchRecentHistory(5);
+  if (mySeq !== historyRenderSeq) return;
+  const seenRecIds = new Set();
+  const records = rawRecords.filter((rec) => {
+    const key = rec?.id || `${rec?.assignmentId || rec?.subjectId}_${rec?.createdAt}`;
+    if (seenRecIds.has(key)) return false;
+    seenRecIds.add(key);
+    return true;
+  });
 
   if (!records.length) {
+    listEl.innerHTML = '';
     const empty = document.createElement('li');
     empty.className = 'muted small';
     empty.textContent = 'Chưa có lịch sử làm bài.';
@@ -1246,6 +1268,8 @@ async function refreshHomeHistory() {
       .then((m) => m.fetchAssignmentVisibilityMap(assignmentIds))
       .catch(() => ({}))
     : {};
+  if (mySeq !== historyRenderSeq) return;
+  listEl.innerHTML = '';
 
   const frag = document.createDocumentFragment();
   records.forEach((rec) => {
@@ -1369,6 +1393,17 @@ function bindNetworkIndicators() {
     showToast(`Đã đồng bộ ${synced} mục lên đám mây.`, 'success');
     if (currentScreen() === 'home') refreshHomeHistory();
     if (currentScreen() === 'result') updateResultSyncBadge('synced');
+  });
+
+  window.addEventListener('thkc:sync-dead-letter', (e) => {
+    const isExam = e.detail?.type === 'assignment_submission';
+    showToast(
+      isExam
+        ? '⚠️ Bài nộp đề thi chưa thể ghi lên máy chủ (đề đã đóng hoặc hết quyền). Đã lưu bản dự phòng trên máy.'
+        : '⚠️ Một mục dữ liệu không thể đồng bộ lên đám mây (đã lưu bản dự phòng trên máy).',
+      'warning'
+    );
+    if (currentScreen() === 'result') updateResultSyncBadge('error');
   });
 }
 

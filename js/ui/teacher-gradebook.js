@@ -249,10 +249,32 @@ export function buildMultiExamClassGradebook({
  * @param {{includeNames?: boolean}} [options]
  * @returns {string}
  */
+/**
+ * Trung hòa ký tự công thức nguy hiểm khi mở CSV bằng Excel (CSV Formula Injection).
+ * Giữ nguyên số âm hợp lệ (VD: `-1.5`), chỉ thêm `'` cho chuỗi bắt đầu bằng `=`, `+`, `@`, `\t`, `\r` hoặc `-` phi số.
+ * @param {any} val
+ * @returns {string}
+ */
+export function sanitizeCsvFormula(val) {
+  const str = String(val ?? '');
+  const trimmed = str.trimStart();
+  if (!trimmed) return str;
+  const ch = trimmed[0];
+  if (ch === '=' || ch === '+' || ch === '@' || ch === '\t' || ch === '\r') {
+    return `'${str}`;
+  }
+  if (ch === '-' && !/^-\d+(\.\d+)?$/.test(trimmed)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+const csvSafeQuote = (val) => `"${sanitizeCsvFormula(val).replace(/"/g, '""')}"`;
+
 export function formatGradebookCsv(gradebook, { includeNames = false } = {}) {
   const exams = Array.isArray(gradebook?.exams) ? gradebook.exams : [];
   const rows = Array.isArray(gradebook?.rows) ? gradebook.rows : [];
-  const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const csvQuote = csvSafeQuote;
 
   const headers = includeNames ? ['MaHS', 'HoVaTen', 'Lop'] : ['MaHS_AnDanh', 'Lop'];
   exams.forEach((_, idx) => {
@@ -295,7 +317,7 @@ export function formatSingleExamCsv({
   scoreMode = 'latest',
   filterClassId = 'all',
 } = {}) {
-  const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const csvQuote = csvSafeQuote;
   const headers = includeNames
     ? ['MaHS', 'HoVaTen', 'Email', 'Lop', 'TrangThai', 'Diem', 'SoCauDung', 'TongCau', 'ThoiGianGiay', 'RoiTab']
     : ['MaHS_AnDanh', 'Lop', 'TrangThai', 'Diem', 'SoCauDung', 'TongCau', 'ThoiGianGiay', 'RoiTab'];
@@ -494,7 +516,7 @@ export function formatQuestionMatrixCsv({
   binaryMode = false,
   filterClassId = 'all',
 } = {}) {
-  const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const csvQuote = csvSafeQuote;
   const headers = includeNames
     ? ['MaHS', 'HoVaTen', 'Lop', 'TongDiem']
     : ['MaHS_AnDanh', 'Lop', 'TongDiem'];
@@ -582,7 +604,7 @@ export function formatStudentPersonalReportCsv({
   className = '',
   items = [],
 } = {}) {
-  const csvQuote = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+  const csvQuote = csvSafeQuote;
   const headers = ['MaHS', 'HoVaTen', 'Lop', 'TenDe', 'PhamVi', 'TrangThai', 'DiemLan1', 'DiemCaoNhat', 'DiemGanNhat', 'DiemTB_Lop', 'ThoiGianGiay', 'RoiTab'];
   const lines = (Array.isArray(items) ? items : []).map((it) => [
     csvQuote(studentCode),
@@ -716,10 +738,15 @@ export function renderMultiExamGradebookHtml(gradebook, { includeNames = false }
   if (!exams.length || !rows.length) {
     return '<p class="muted small" style="margin:8px 0">Chưa có dữ liệu đa đề của lớp để tổng hợp.</p>';
   }
+  const modeLabel = gradebook?.scoreMode === 'best'
+    ? 'Điểm Cao nhất'
+    : gradebook?.scoreMode === 'latest'
+      ? 'Điểm Mới nhất'
+      : 'Điểm Lần 1';
 
   return `
     <div class="lms-box" style="margin-top:12px">
-      <strong class="small" style="display:block;margin-bottom:8px">📒 Sổ Điểm Tổng Hợp Đa Đề Theo Lớp (Điểm Lần 1 · ${includeNames ? 'Chế độ 2: Kèm Họ tên HS' : 'Chế độ 1: Ẩn danh HS01..'})</strong>
+      <strong class="small" style="display:block;margin-bottom:8px">📒 Sổ Điểm Tổng Hợp Đa Đề Theo Lớp (${modeLabel} · ${includeNames ? 'Chế độ 2: Kèm Họ tên HS' : 'Chế độ 1: Ẩn danh HS01..'})</strong>
       <div class="lms-table-wrap">
         <table class="lms-table">
           <thead>
@@ -736,7 +763,7 @@ export function renderMultiExamGradebookHtml(gradebook, { includeNames = false }
               <tr>
                 <td><strong>${escapeHtml(r.studentCode)}</strong></td>
                 ${includeNames ? `<td>${escapeHtml(r.studentName || '—')}</td>` : ''}
-                ${r.cells.map((c) => `<td>${c ? `<strong>${c.firstScore}đ</strong><br><small class="muted">${c.carelessSlips} ẩu · ${c.durationSec}s</small>` : '<span class="muted">—</span>'}</td>`).join('')}
+                ${r.cells.map((c) => `<td>${c ? `<strong>${c.score ?? c.firstScore}đ</strong><br><small class="muted">${c.carelessSlips} ẩu · ${c.durationSec}s</small>` : '<span class="muted">—</span>'}</td>`).join('')}
                 <td>${r.deltaScore !== null ? `<span class="status-badge ${r.deltaScore >= 0 ? 'status-badge--good' : 'status-badge--low'}">${r.deltaScore >= 0 ? `+${r.deltaScore}` : r.deltaScore}đ</span>` : '<span class="muted">—</span>'}</td>
                 <td>${r.didRemedial ? '✅ Có' : '—'}</td>
               </tr>

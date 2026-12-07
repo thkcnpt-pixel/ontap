@@ -80,9 +80,9 @@ export function initStudentAiOnce({ toast } = {}) {
 }
 
 async function triggerAdaptiveRemedialQuiz(subjectId = 'toan') {
-  toastFn('🧠 Đang phân tích lỗ hổng kiến thức và rút trích bài ôn bù ngắn 6–8 câu...', 'info');
+  toastFn('🧠 Đang phân tích lỗ hổng kiến thức và rút trích đề ôn bù 12 câu...', 'info');
   try {
-    const remedial = await generateAdaptiveRemedialQuiz(subjectId, 7);
+    const remedial = await generateAdaptiveRemedialQuiz(subjectId, 12);
     if (!remedial?.questions?.length) {
       toastFn('Chưa có câu hỏi nào trong môn này.', 'warning');
       return;

@@ -38,7 +38,7 @@ export function normalizeShortAnswer(input) {
  * @param {string} str
  * @returns {number}
  */
-function parseMathNumeric(str) {
+export function parseMathNumeric(str) {
   const s = String(str || '').trim();
   if (!s) return Number.NaN;
   if (/^[+-]?\d+(\.\d+)?$/.test(s)) return Number(s);
@@ -383,21 +383,25 @@ export function gradeQuiz(questions, answers = {}, opts = {}) {
   /** @type {Object<string, any>} */
   const details = {};
 
+  let idx = 0;
   for (const q of questions || []) {
-    const userAnswer = answers[q.key];
+    const qKey = q.key ?? q.id ?? `q_${idx}`;
+    const userAnswer = answers[qKey];
     const res = gradeQuestion(q, userAnswer, opts);
-    details[q.key] = { ...res, userAnswer };
+    const detailKey = Object.prototype.hasOwnProperty.call(details, qKey) ? `${qKey}#${idx}` : qKey;
+    details[detailKey] = { ...res, userAnswer };
+    idx += 1;
     rawPoints += res.points;
     totalMaxPoints += res.maxPoints;
 
     if (!res.answered) {
       unanswered += 1;
-      wrongIds.push(q.key);
+      wrongIds.push(qKey);
     } else if (res.isCorrect) {
       correct += 1;
     } else {
       wrong += 1;
-      wrongIds.push(q.key);
+      wrongIds.push(qKey);
     }
   }
 

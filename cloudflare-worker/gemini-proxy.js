@@ -1,9 +1,11 @@
 /**
  * cloudflare-worker/gemini-proxy.js
- * Proxy tối ưu trên Cloudflare Workers cho quy mô Lớp học / Nhà trường (P0 Hardened):
- * 1. Chỉ sử dụng 1 Google Gemini Free API Key duy nhất (`env.GEMINI_API_KEY`).
- * 2. Cơ chế Simple Retry (đợi 3.2s -> 6s nếu chạm giới hạn 15 RPM / HTTP 429) + tự động fallback
- *    sang `DEFAULT_MODEL` nếu client cũ gửi model đã ngừng hỗ trợ (HTTP 404).
+ * Proxy tối ưu trên Cloudflare Workers cho quy mô Lớp học / Nhà trường (Dual-Key Hardened):
+ * 1. Hỗ trợ Cụm 2+ Google Gemini API Keys (`env.GEMINI_API_KEY`, `env.GEMINI_API_KEY_2`, hoặc `env.GEMINI_API_KEYS`):
+ *    - Chia tải xoay vòng (Round-Robin) nâng gấp đôi hạn mức RPM thực tế.
+ *    - Tự động chuyển dự phòng tức thì (Zero-Downtime Failover) sang khóa còn lại ngay trong
+ *      cùng request nếu 1 khóa gặp HTTP 401/403 (cooldown 10 phút) hoặc 429/503 (cooldown 15 giây).
+ * 2. Tự động fallback sang `FALLBACK_MODEL` / `SECONDARY_FALLBACK_MODEL` nếu gặp HTTP 404/503.
  * 3. Bảo vệ Quota & Bảo mật lớp ứng dụng:
  *    - Giới hạn Origin hợp lệ (production domain + localhost/127.0.0.1 khi phát triển).
  *    - Rate Limit theo `CF-Connecting-IP` CHỈ áp dụng cho lượt `MISS` gọi lên Gemini
@@ -19,8 +21,8 @@
  */
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
-const SECONDARY_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+const FALLBACK_MODEL = 'gemini-3.5-flash';
+const SECONDARY_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const FIREBASE_PROJECT_ID = 'thkc-project';
 const FIREBASE_JWK_URL = 'https://www.googleapis.com/robot/v1/metadata/jwk/securetoken@system.gserviceaccount.com';
 const ALLOWED_MODELS = new Set([
@@ -41,7 +43,14 @@ const ALLOWED_ORIGINS = new Set([
   'https://onluyendevbythkc.click',
   'https://www.onluyendevbythkc.click',
 ]);
-const MAX_BODY_BYTES = 64 * 1024; // 64 KB
+const MAX_RAW_BODY_BYTES = 512 * 1024; // 512 KB trần bảo vệ bộ nhớ Worker
+const ACTION_MAX_BODY_BYTES = Object.freeze({
+  'explain-question': 96 * 1024,
+  'analyze-progress': 96 * 1024,
+  'parse-exam': 512 * 1024,
+  'evaluate-rubric': 512 * 1024,
+  general: 64 * 1024,
+});
 const CACHE_KEY_RE = /^(?:explain|rubric):[A-Za-z0-9_.:-]{1,120}$/;
 
 // Trần maxOutputTokens theo tác vụ để rút ngắn thời gian sinh chữ & tiết kiệm token
@@ -59,6 +68,54 @@ const MAX_MISS_PER_MIN_PER_IP = 90;
 const MAX_MISS_PER_MIN_PER_UID = 8;
 const MAX_PARSE_EXAM_PER_MIN_PER_UID = 3;
 const missBuckets = new Map();
+
+// Quản lý cụm API Key (Round-Robin + Cooldown trong bộ nhớ Isolate)
+const KEY_COOLDOWN_AUTH_MS = 10 * 60_000;
+const KEY_COOLDOWN_RATE_MS = 15_000;
+let keyRoundRobinCursor = 0;
+const keyCooldownUntil = new Map();
+
+function resolveApiKeyPool(env) {
+  const pool = [];
+  const pushClean = (val) => {
+    const clean = typeof val === 'string' ? val.trim() : '';
+    if (clean && !pool.includes(clean)) pool.push(clean);
+  };
+  pushClean(env?.GEMINI_API_KEY);
+  pushClean(env?.GEMINI_API_KEY_2);
+  if (typeof env?.GEMINI_API_KEYS === 'string') {
+    env.GEMINI_API_KEYS.split(',').forEach(pushClean);
+  }
+  return pool;
+}
+
+function pickOrderedKeySlots(poolLength) {
+  if (poolLength <= 0) return [];
+  const start = keyRoundRobinCursor % poolLength;
+  keyRoundRobinCursor = (keyRoundRobinCursor + 1) % poolLength;
+  const now = Date.now();
+  const rotated = [];
+  for (let i = 0; i < poolLength; i += 1) {
+    const idx = (start + i) % poolLength;
+    const until = keyCooldownUntil.get(idx) || 0;
+    rotated.push({ idx, ready: until <= now, until });
+  }
+  const readySlots = rotated.filter((s) => s.ready).map((s) => s.idx);
+  const coolingSlots = rotated
+    .filter((s) => !s.ready)
+    .sort((a, b) => a.until - b.until)
+    .map((s) => s.idx);
+  return [...readySlots, ...coolingSlots];
+}
+
+function markKeySlotFailure(slotIdx, status) {
+  const now = Date.now();
+  if (status === 401 || status === 403) {
+    keyCooldownUntil.set(slotIdx, now + KEY_COOLDOWN_AUTH_MS);
+  } else if (status === 429 || status === 503 || status === 500) {
+    keyCooldownUntil.set(slotIdx, now + KEY_COOLDOWN_RATE_MS);
+  }
+}
 
 function checkRateLimit(bucketKey, maxPerMin) {
   const key = bucketKey || 'unknown';
@@ -90,16 +147,18 @@ function base64UrlToUint8Array(str) {
   return out;
 }
 
-async function getFirebaseJwks() {
+let lastJwkForceRefreshAt = 0;
+
+async function getFirebaseJwks(forceRefresh = false) {
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   const cacheReq = new Request(FIREBASE_JWK_URL, { method: 'GET' });
-  if (cache) {
+  if (cache && !forceRefresh) {
     try {
       const hit = await cache.match(cacheReq);
       if (hit) return await hit.json();
     } catch { /* ignore */ }
   }
-  const res = await fetch(FIREBASE_JWK_URL);
+  const res = await fetch(FIREBASE_JWK_URL, forceRefresh ? { cf: { cacheTtl: 0 } } : undefined);
   if (!res.ok) throw new Error('Không tải được Firebase JWK');
   const data = await res.json();
   if (cache) {
@@ -133,8 +192,13 @@ async function verifyFirebaseIdToken(authHeader, projectId = FIREBASE_PROJECT_ID
     if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
     if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
 
-    const jwks = await getFirebaseJwks();
-    const jwk = Array.isArray(jwks?.keys) ? jwks.keys.find((k) => k.kid === header.kid) : null;
+    let jwks = await getFirebaseJwks(false);
+    let jwk = Array.isArray(jwks?.keys) ? jwks.keys.find((k) => k.kid === header.kid) : null;
+    if (!jwk && Date.now() - lastJwkForceRefreshAt >= 60_000) {
+      lastJwkForceRefreshAt = Date.now();
+      jwks = await getFirebaseJwks(true);
+      jwk = Array.isArray(jwks?.keys) ? jwks.keys.find((k) => k.kid === header.kid) : null;
+    }
     if (!jwk) return null;
 
     const cryptoKey = await crypto.subtle.importKey(
@@ -168,9 +232,9 @@ function isAllowedOrigin(origin, env) {
 function buildCorsHeaders(origin, allowed) {
   return {
     'Access-Control-Allow-Origin': allowed ? origin : 'https://onluyendevbythkc.click',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Expose-Headers': 'X-AI-Cache',
+    'Access-Control-Expose-Headers': 'X-AI-Cache, Retry-After',
     'Vary': 'Origin',
   };
 }
@@ -224,10 +288,10 @@ async function computePromptDigest(payload) {
 }
 
 /**
- * Gọi Gemini API với cơ chế Simple Retry (tối đa 1 lần thử lại khi gặp HTTP 429 / 503).
+ * Gọi Gemini API với 1 khóa cụ thể (cho phép tắt sleep retry khi còn khóa dự phòng để failover tức thì).
  */
-async function callGeminiWithSimpleRetry(geminiUrl, payload, apiKey) {
-  const retryDelays = [2500];
+async function callGeminiSingleAttempt(geminiUrl, payload, apiKey, allowRetryOnRateLimit = false) {
+  const retryDelays = allowRetryOnRateLimit ? [2000] : [];
   let lastResponse = null;
 
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
@@ -252,6 +316,62 @@ async function callGeminiWithSimpleRetry(geminiUrl, payload, apiKey) {
   return lastResponse;
 }
 
+/**
+ * Gọi cụm Gemini API Keys với Round-Robin + Failover tức thì giữa các khóa và fallback model.
+ */
+async function callGeminiAcrossKeyPool(model, cappedPayload, apiKeyPool) {
+  const buildGeminiUrl = (m) =>
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
+  const modelsToTry = [model];
+  if (model !== FALLBACK_MODEL) modelsToTry.push(FALLBACK_MODEL);
+  if (model !== SECONDARY_FALLBACK_MODEL && !modelsToTry.includes(SECONDARY_FALLBACK_MODEL)) {
+    modelsToTry.push(SECONDARY_FALLBACK_MODEL);
+  }
+
+  const orderedSlots = pickOrderedKeySlots(apiKeyPool.length);
+  let lastResponse = null;
+  let usedSlot = orderedSlots[0] ?? 0;
+
+  for (let sPos = 0; sPos < orderedSlots.length; sPos += 1) {
+    const slotIdx = orderedSlots[sPos];
+    const apiKey = apiKeyPool[slotIdx];
+    const isLastKey = sPos === orderedSlots.length - 1;
+    usedSlot = slotIdx;
+
+    let keyFailedWithAuthOrQuota = false;
+    for (let mPos = 0; mPos < modelsToTry.length; mPos += 1) {
+      const mName = modelsToTry[mPos];
+      const res = await callGeminiSingleAttempt(buildGeminiUrl(mName), cappedPayload, apiKey, isLastKey);
+      lastResponse = res;
+
+      if (res.ok) {
+        keyCooldownUntil.delete(slotIdx);
+        return { response: res, keySlot: slotIdx + 1 };
+      }
+
+      if (res.status === 401 || res.status === 403 || res.status === 429) {
+        markKeySlotFailure(slotIdx, res.status);
+        keyFailedWithAuthOrQuota = true;
+        break;
+      }
+
+      if (res.status === 404 || res.status === 503) {
+        if (res.status === 503) markKeySlotFailure(slotIdx, res.status);
+        continue;
+      }
+
+      // Lỗi 400 / 413... từ payload -> trả về ngay, không thử lại vô ích
+      return { response: res, keySlot: slotIdx + 1 };
+    }
+
+    if (!keyFailedWithAuthOrQuota && lastResponse && lastResponse.status !== 503) {
+      break;
+    }
+  }
+
+  return { response: lastResponse, keySlot: usedSlot + 1 };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -261,15 +381,6 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: originOk ? 204 : 403, headers: corsHeaders });
-    }
-
-    // Route siêu nhẹ GET /ip thay thế api.ipify.org (< 40ms, không bị AdBlock chặn)
-    if (request.method === 'GET' && url.pathname === '/ip') {
-      if (!originOk) {
-        return jsonResponse({ error: 'Origin không được phép.' }, 403, corsHeaders);
-      }
-      const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
-      return jsonResponse({ ip: clientIp }, 200, corsHeaders, { 'Cache-Control': 'no-store' });
     }
 
     if (request.method !== 'POST') {
@@ -285,26 +396,32 @@ export default {
       return jsonResponse({ error: 'Vui lòng đăng nhập hợp lệ để sử dụng AI.' }, 401, corsHeaders);
     }
 
-    const apiKey = env.GEMINI_API_KEY;
-    if (!apiKey) {
+    const apiKeyPool = resolveApiKeyPool(env);
+    if (apiKeyPool.length === 0) {
       return jsonResponse({ error: 'Chưa cấu hình GEMINI_API_KEY trên Worker.' }, 500, corsHeaders);
     }
 
     try {
       const contentLength = Number(request.headers.get('content-length') || 0);
-      if (contentLength > MAX_BODY_BYTES) {
-        return jsonResponse({ error: 'Payload vượt quá giới hạn cho phép (64 KB).' }, 413, corsHeaders);
+      if (contentLength > MAX_RAW_BODY_BYTES) {
+        return jsonResponse({ error: 'Payload vượt quá giới hạn tối đa cho phép (512 KB).' }, 413, corsHeaders);
       }
 
       const rawText = await request.text();
-      if (new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES) {
-        return jsonResponse({ error: 'Payload vượt quá giới hạn cho phép (64 KB).' }, 413, corsHeaders);
+      const rawByteLength = new TextEncoder().encode(rawText).byteLength;
+      if (rawByteLength > MAX_RAW_BODY_BYTES) {
+        return jsonResponse({ error: 'Payload vượt quá giới hạn tối đa cho phép (512 KB).' }, 413, corsHeaders);
       }
 
       const body = JSON.parse(rawText);
       const action = typeof body.action === 'string' && ALLOWED_ACTIONS.has(body.action)
         ? body.action
         : 'general';
+      const actionLimitBytes = ACTION_MAX_BODY_BYTES[action] || 64 * 1024;
+      if (rawByteLength > actionLimitBytes) {
+        const limitKb = Math.round(actionLimitBytes / 1024);
+        return jsonResponse({ error: `Payload vượt quá giới hạn cho tác vụ ${action} (${limitKb} KB).` }, 413, corsHeaders);
+      }
       const cacheKey = typeof body.cacheKey === 'string' ? body.cacheKey.trim() : '';
       const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
       const model = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
@@ -398,17 +515,9 @@ export default {
         );
       }
 
-      // 3) Gọi 1 Gemini Free Key duy nhất qua header `x-goog-api-key`
+      // 3) Gọi cụm Gemini API Keys (Round-Robin + Failover tự động) qua header `x-goog-api-key`
       const cappedPayload = applyTokenCap(rawPayload, action);
-      const buildGeminiUrl = (m) =>
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
-      let upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(model), cappedPayload, apiKey);
-      if ((upstream.status === 404 || upstream.status === 503) && model !== FALLBACK_MODEL) {
-        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(FALLBACK_MODEL), cappedPayload, apiKey);
-      }
-      if ((upstream.status === 404 || upstream.status === 503) && model !== SECONDARY_FALLBACK_MODEL) {
-        upstream = await callGeminiWithSimpleRetry(buildGeminiUrl(SECONDARY_FALLBACK_MODEL), cappedPayload, apiKey);
-      }
+      const { response: upstream, keySlot } = await callGeminiAcrossKeyPool(model, cappedPayload, apiKeyPool);
       const responseText = await upstream.text();
 
       if (!upstream.ok) {
@@ -416,7 +525,7 @@ export default {
           { error: `Dịch vụ AI tạm thời gián đoạn (HTTP ${upstream.status}). Vui lòng thử lại sau.` },
           upstream.status,
           corsHeaders,
-          { 'X-AI-Cache': 'MISS' }
+          { 'X-AI-Cache': 'MISS', 'X-AI-Key-Slot': String(keySlot) }
         );
       }
 
@@ -458,6 +567,7 @@ export default {
           ...corsHeaders,
           'Content-Type': 'application/json',
           'X-AI-Cache': 'MISS',
+          'X-AI-Key-Slot': String(keySlot),
         },
       });
     } catch {

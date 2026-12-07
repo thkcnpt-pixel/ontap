@@ -154,8 +154,43 @@ function removeItem(id) {
   writeQueue(readQueue().filter((i) => i.id !== id));
 }
 
+const DEAD_LETTER_PREFIX = 'thkc_dead_letter_';
+const MAX_DEAD_LETTERS = 20;
+
+function archiveDeadLetterItem(item, err) {
+  try {
+    const key = `${DEAD_LETTER_PREFIX}${item.uid || 'anon'}`;
+    const raw = localStorage.getItem(key);
+    const list = raw ? JSON.parse(raw) : [];
+    const safeList = Array.isArray(list) ? list : [];
+    safeList.unshift({
+      ...item,
+      failedAt: Date.now(),
+      lastError: err?.message || String(err || 'unknown'),
+      errorCode: err?.code || null,
+    });
+    localStorage.setItem(key, JSON.stringify(safeList.slice(0, MAX_DEAD_LETTERS)));
+  } catch { /* ignore storage quota error */ }
+}
+
 /**
- * Tăng số lần thất bại; quá MAX_ATTEMPTS thì loại bỏ.
+ * Đọc danh sách các mục bị từ chối đồng bộ vĩnh viễn (để cứu hộ dữ liệu nếu cần).
+ * @param {string} uid
+ * @returns {Array<Object>}
+ */
+export function getDeadLetterItems(uid) {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(`${DEAD_LETTER_PREFIX}${uid}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Tăng số lần thất bại; quá MAX_ATTEMPTS thì lưu vào kho dự phòng dead-letter và phát cảnh báo UI.
  * @param {string} id
  * @param {any} err
  */
@@ -165,8 +200,22 @@ function bumpAttempts(id, err) {
   if (!item) return;
   item.attempts = (item.attempts || 0) + 1;
   if (item.attempts >= MAX_ATTEMPTS) {
-    console.error(`[offline] Bỏ item "${item.type}" sau ${MAX_ATTEMPTS} lần lỗi:`, err, item);
+    console.error(`[offline] Chuyển item "${item.type}" sang dead-letter sau ${MAX_ATTEMPTS} lần lỗi:`, err, item);
+    archiveDeadLetterItem(item, err);
     writeQueue(queue.filter((i) => i.id !== id));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('thkc:sync-dead-letter', {
+          detail: {
+            id: item.id,
+            type: item.type,
+            uid: item.uid,
+            error: err?.message || String(err || ''),
+            code: err?.code || null,
+          },
+        })
+      );
+    }
   } else {
     writeQueue(queue);
   }

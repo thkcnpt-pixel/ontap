@@ -88,3 +88,6 @@ jobs:
             }
             console.log(`Validated ${targets.length} JSON files.`);
           '
+
+      - name: Run full QA & Regression Test Suite
+        run: node scripts/qa-check.mjs

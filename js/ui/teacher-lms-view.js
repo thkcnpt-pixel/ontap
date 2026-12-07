@@ -1468,8 +1468,10 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
         });
         item.querySelector('.btn-view-analytics')?.addEventListener('click', async () => {
           activeTeacherExamId = ex.id;
-          await renderTeacherLmsScreen();
+          switchAnalyticsViewMode('exam');
           activateTeacherTab('analytics');
+          await renderTeacherLmsScreen({ scope: 'analytics' });
+          document.querySelector('[data-teacher-pane="analytics"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
         });
         item.querySelector('.btn-delete-assignment')?.addEventListener('click', async () => {
           const ok = await confirmFn({
@@ -1647,7 +1649,7 @@ async function handleSaveAndPublishCustomExam() {
       requireApproval: false,
       allowSelectiveHarvest: harvestEl ? harvestEl.checked : true,
       scoreVisibility: scoreVisEl?.value || 'immediate',
-      answerVisibility: answerVisEl?.value || 'after_release',
+      answerVisibility: answerVisEl?.value || (scoreVisEl?.value === 'after_release' ? 'after_release' : 'immediate'),
       forceShuffleQuestions: shuffleQEl ? shuffleQEl.checked : true,
       forceShuffleOptions: shuffleOptEl ? shuffleOptEl.checked : true,
       allowRetake: allowRetakeEl ? allowRetakeEl.checked : false,
@@ -2013,13 +2015,15 @@ function rerenderAnalyticsTableOnly() {
     }
     const sc = resolveSubmissionScore(s, analyticsScoreMode);
     const tabs = Number(s.tabSwitches) || 0;
+    const focusLoss = Number(s.focusLossCount) || 0;
+    const totalAlerts = tabs + focusLoss;
     const isRejected = s.approvalStatus === 'rejected';
     const clsInfo = resolveSubmissionClass(s, lastAnalyzedExam, cachedTeacherClassesMap);
     const badgeCls = isRejected ? 'status-badge--low' : (sc >= 8 ? 'status-badge--good' : sc >= 5 ? 'status-badge--mid' : 'status-badge--low');
     const cheatWarn = isRejected
       ? '<span class="badge badge--bad">Đã hủy bài</span>'
-      : tabs > 0
-        ? `<span class="badge badge--warn">⚠️ ${tabs} lần</span>`
+      : totalAlerts > 0
+        ? `<span class="badge badge--warn" title="Chuyển tab: ${tabs} lần · Mất tiêu điểm cửa sổ: ${focusLoss} lần">⚠️ ${tabs} tab${focusLoss > 0 ? ` · ${focusLoss} blur` : ''}</span>`
         : '<span class="small muted">Ổn định</span>';
     tr.innerHTML = `
       <td>${idx + 1}</td>
@@ -2104,7 +2108,7 @@ async function renderTeacherExamAnalytics(exam) {
 
   const reqId = ++analyticsReqSeq;
   const examClassIds = getAssignmentClassIds(exam);
-  const [{ submissions, report }, fetchedClassDocs] = await Promise.all([
+  let [{ submissions, report }, fetchedClassDocs] = await Promise.all([
     fetchSubmissionsAndAnalyzeClass(exam.id, exam),
     Promise.all(
       examClassIds.map((cid) =>
@@ -2115,6 +2119,19 @@ async function renderTeacherExamAnalytics(exam) {
     ),
   ]);
   if (reqId !== analyticsReqSeq) return;
+
+  // Tự động chấm ngầm các bài làm đang chờ chấm (`gradingStatus === 'submitted'`) ngay khi Giáo viên mở Bảng điểm
+  if (Array.isArray(submissions) && submissions.some((s) => s.gradingStatus === 'submitted')) {
+    try {
+      await regradeAssignmentSubmissions(exam.id, exam);
+      if (reqId !== analyticsReqSeq) return;
+      const refreshed = await fetchSubmissionsAndAnalyzeClass(exam.id, exam);
+      submissions = refreshed.submissions;
+      report = refreshed.report;
+    } catch (err) {
+      console.warn('[teacher-ui] Tự động chấm bù bài chờ chấm lỗi:', err);
+    }
+  }
   const validClassDocs = fetchedClassDocs.filter(Boolean);
   validClassDocs.forEach((c) => cachedTeacherClassesMap.set(c.id, c));
   lastExamClassDocs = validClassDocs;
@@ -2418,8 +2435,13 @@ async function renderTeacherExamAnalytics(exam) {
       if (!uid || !nextCode) return;
       btn.disabled = true;
       try {
+        const resolvedClassId =
+          (analyticsClassFilter !== 'all' ? analyticsClassFilter : null) ||
+          classDoc?.id ||
+          exam.classId ||
+          null;
         await reassignStudentRosterCode({
-          classId: exam.classId || null,
+          classId: resolvedClassId,
           assignmentId: exam.id,
           studentUid: uid,
           newStudentCode: nextCode,
@@ -2545,7 +2567,7 @@ function paintClassGradebookPanel() {
     gradebook,
     submissionsByExam,
     scoreMode: analyticsClassScoreMode,
-    includeNames: true,
+    includeNames: csvPrivacyMode === 'named',
     studentFilter: activeClassStudentFilter,
   });
 
@@ -3494,7 +3516,8 @@ function initQuestionEditorEvents() {
     if (!qeQuestionImage) delete nextQ.image;
 
     if (part === 1) {
-      nextQ.options = qeOptionsState.map((o) => ({
+      nextQ.options = qeOptionsState.map((o, idx) => ({
+        index: idx,
         text: (o.text || '').trim(),
         shuffle: true,
         ...(o.image ? { image: o.image } : {}),
@@ -3512,10 +3535,16 @@ function initQuestionEditorEvents() {
     } else {
       const rawShort = (/** @type {HTMLInputElement|null} */ (document.getElementById('qe-short-answer'))?.value || '').trim();
       const ansList = rawShort.split(/\s*;\s*/).map((s) => s.trim()).filter(Boolean);
-      nextQ.answer = ansList.length ? ansList : ['0'];
+      if (!ansList.length) {
+        toastFn('Vui lòng nhập ít nhất 1 đáp án cho câu Trả lời ngắn.', 'warning');
+        return;
+      }
+      nextQ.answer = ansList;
       delete nextQ.options;
       delete nextQ.statements;
     }
+    delete nextQ.missingAnswer;
+    delete nextQ.answerWarning;
 
     if (qeEditingIndex >= 0) {
       customIngestQuestions[qeEditingIndex] = nextQ;

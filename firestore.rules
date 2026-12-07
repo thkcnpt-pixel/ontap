@@ -287,7 +287,7 @@ service cloud.firestore {
     function isValidClassCode(data, code) {
       return hasOnlyAllowedFields([
           'code', 'classId', 'name', 'subjectId', 'grade',
-          'teacherId', 'teacherName', 'requireApproval',
+          'teacherId', 'teacherName', 'requireApproval', 'rosterMap',
           'createdAt', 'updatedAt'
         ])
         && hasRequiredFields(['code', 'classId', 'teacherId'])
@@ -299,7 +299,9 @@ service cloud.firestore {
         && isValidOptionalString(data, 'grade', 20)
         && isValidOptionalString(data, 'teacherName', 100)
         && (!('requireApproval' in data) || data.requireApproval is bool)
-        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+        && (!('rosterMap' in data) || (data.rosterMap is map && data.rosterMap.size() <= 150))
+        && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is number || data.updatedAt is timestamp);
     }
 
     function isValidExamCode(data, code) {
@@ -318,6 +320,23 @@ service cloud.firestore {
         && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
         && data.keys is map && data.keys.size() <= 300
         && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp);
+    }
+
+    function canStudentReadTeacherExamKeys(examId) {
+      let examRef = /databases/$(database)/documents/assignments/$(examId);
+      let subRef = /databases/$(database)/documents/assignments/$(examId)/submissions/$(request.auth.uid);
+      return isSignedIn()
+        && exists(examRef)
+        && exists(subRef)
+        && get(examRef).data.get('answerVisibility', 'immediate') != 'never'
+        && (
+          get(examRef).data.get('resultsReleased', false) == true
+          || (
+            get(examRef).data.get('answerVisibility', 'immediate') == 'immediate'
+            && get(examRef).data.get('scoreVisibility', 'immediate') == 'immediate'
+            && get(examRef).data.get('allowRetake', true) == false
+          )
+        );
     }
 
     function isValidAssignment(data) {
@@ -370,7 +389,7 @@ service cloud.firestore {
           'gradingStatus', 'rawAnswers',
           'score', 'firstScore', 'bestScore', 'attemptHistory',
           'earnedPoints', 'total', 'correct', 'wrong', 'unanswered',
-          'durationSec', 'tabSwitches', 'wrongIds', 'timePerQuestion',
+          'durationSec', 'tabSwitches', 'focusLossCount', 'wrongIds', 'timePerQuestion',
           'aiHeadline', 'aiArchetypes', 'predictedScore10',
           'approvalStatus', 'reviewedBy', 'reviewedAt', 'submittedAt', 'syncedAt'
         ])
@@ -397,6 +416,7 @@ service cloud.firestore {
         && (!('unanswered' in data) || (data.unanswered is number && data.unanswered >= 0 && data.unanswered <= 500))
         && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
         && (!('tabSwitches' in data) || (data.tabSwitches is number && data.tabSwitches >= 0 && data.tabSwitches <= 10000))
+        && (!('focusLossCount' in data) || (data.focusLossCount is number && data.focusLossCount >= 0 && data.focusLossCount <= 10000))
         && (!('wrongIds' in data) || isValidList(data.wrongIds, 300))
         && (!('timePerQuestion' in data) || (data.timePerQuestion is map && data.timePerQuestion.size() <= 300))
         && isValidOptionalString(data, 'aiHeadline', 500)
@@ -634,7 +654,8 @@ service cloud.firestore {
 
     // ------------------------------------------------------------------------
     // 3. Collection `classes/{classId}` (Quản lý lớp học & Kiểm duyệt học sinh)
-    //    - READ: Người dùng đã đăng nhập (để tra cứu lớp theo Mã Lớp 6 ký tự).
+    //    - GET: Chỉ Admin, Giáo viên chủ nhiệm lớp, hoặc thành viên đang chờ duyệt/đã duyệt
+    //      (tra cứu trước khi xin vào lớp dùng `class_codes/{code}` để bảo vệ PII trong `membersMap`).
     //    - CREATE: Giáo viên tạo lớp với `teacherId == request.auth.uid`.
     //    - UPDATE:
     //      + Giáo viên chủ nhiệm (giữ nguyên `teacherId`) hoặc Admin.
@@ -644,7 +665,14 @@ service cloud.firestore {
     //    - DELETE: Giáo viên chủ nhiệm lớp hoặc Admin.
     // ------------------------------------------------------------------------
     match /classes/{classId} {
-      allow get: if isSignedIn();
+      allow get: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.teacherId == request.auth.uid
+          || request.auth.uid in resource.data.get('approvedStudentIds', [])
+          || request.auth.uid in resource.data.get('pendingStudentIds', [])
+          || request.auth.uid in resource.data.get('membersMap', {})
+        )
+      );
       allow list: if isAdmin() || (
         isSignedIn() && (
           resource.data.teacherId == request.auth.uid
@@ -845,13 +873,14 @@ service cloud.firestore {
 
     // ------------------------------------------------------------------------
     // 6b. Đáp án Đề riêng Giáo viên (`teacher_exam_keys/{examId}`) — Commit-then-Reveal
-    //     - Chỉ mở khóa GET cho học sinh sau khi đã ghi `submissions/{uid}` lên Firestore.
+    //     - Chỉ mở khóa GET cho học sinh sau khi đã nộp `submissions/{uid}` VÀ thỏa cấu hình
+    //       `answerVisibility` / `scoreVisibility` / `resultsReleased` / `allowRetake`.
     //     - LIST: Cấm hoàn toàn.
     // ------------------------------------------------------------------------
     match /teacher_exam_keys/{examId} {
       allow get: if isAdmin()
         || (isSignedIn() && resource.data.teacherId == request.auth.uid)
-        || (isSignedIn() && exists(/databases/$(database)/documents/assignments/$(examId)/submissions/$(request.auth.uid)));
+        || canStudentReadTeacherExamKeys(examId);
       allow list: if false;
 
       allow create: if isTeacher()

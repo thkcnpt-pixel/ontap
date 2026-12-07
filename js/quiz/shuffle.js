@@ -67,7 +67,13 @@ export function prepareQuizQuestions(questions, settings = {}) {
 
   const cloned = questions.map((q) => ({
     ...q,
-    options: Array.isArray(q.options) ? q.options.map((opt) => ({ ...opt })) : [],
+    options: Array.isArray(q.options)
+      ? q.options.map((opt, idx) => (
+          typeof opt === 'string'
+            ? { text: opt, shuffle: true, index: idx }
+            : { ...opt, index: typeof opt?.index === 'number' ? opt.index : idx }
+        ))
+      : [],
     statements: Array.isArray(q.statements) ? q.statements.map((s) => ({ ...s })) : undefined,
   }));
 

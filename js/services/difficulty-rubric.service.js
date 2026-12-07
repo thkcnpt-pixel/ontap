@@ -18,12 +18,14 @@
 import { invokeGeminiSingleKeyWithRetry } from '../core/ai-config.js';
 import { getSubjectTopicsMeta, loadTopics } from './data.service.js';
 import { buildQuestionSignatures } from './question-harvester.service.js';
+import { parseMathNumeric } from '../quiz/grader.js';
 
 const LOCAL_RUBRIC_CACHE_KEY = 'thkc_item_rubric_cache_v1';
 const MAX_LOCAL_CACHE_ITEMS = 600;
 const TEXT_BATCH_MAX_ITEMS = 18;
 const TEXT_BATCH_MAX_CHARS = 22000;
 const VISION_BATCH_MAX_ITEMS = 2;
+const VISION_BATCH_MAX_CHARS = 380 * 1024;
 const INTER_BATCH_DELAY_MS = 1200;
 
 export const VALID_COGNITIVE_LEVELS = Object.freeze(['NB', 'TH', 'VD', 'VDC']);
@@ -232,8 +234,8 @@ export function verifyTeacherKeyAgainstAi(q, aiAns, confidence = 0.8) {
 
     const matched = aiCandidates.some((aStr) => teacherList.some((tStr) => {
       if (aStr === tStr) return true;
-      const aNum = Number(aStr);
-      const tNum = Number(tStr);
+      const aNum = parseMathNumeric(aStr);
+      const tNum = parseMathNumeric(tStr);
       if (Number.isFinite(aNum) && Number.isFinite(tNum)) {
         const tol = Math.max(1e-2, Math.abs(tNum) * 0.015);
         return Math.abs(aNum - tNum) <= tol;
@@ -457,10 +459,23 @@ export async function evaluateQuestionsBatchWithRubric(questions = [], subjectId
   });
   if (currentBatch.length) batches.push({ items: currentBatch, vision: false });
 
-  // Đóng gói riêng các lô có ảnh đính kèm (tối đa 2 câu/lô để an toàn dưới 64KB)
-  for (let i = 0; i < uncachedVision.length; i += VISION_BATCH_MAX_ITEMS) {
-    batches.push({ items: uncachedVision.slice(i, i + VISION_BATCH_MAX_ITEMS), vision: true });
-  }
+  // Đóng gói riêng các lô có ảnh đính kèm (kiểm soát đồng thời <= 2 câu/lô và tổng dung lượng <= 380KB)
+  let currentVisionBatch = [];
+  let currentVisionChars = 0;
+  uncachedVision.forEach((entry) => {
+    const estVisionLen = (entry.q?.image?.length || 0) + (entry.q?.question?.length || 0) + 512;
+    if (
+      currentVisionBatch.length >= VISION_BATCH_MAX_ITEMS
+      || (currentVisionBatch.length > 0 && currentVisionChars + estVisionLen > VISION_BATCH_MAX_CHARS)
+    ) {
+      batches.push({ items: currentVisionBatch, vision: true });
+      currentVisionBatch = [];
+      currentVisionChars = 0;
+    }
+    currentVisionBatch.push(entry);
+    currentVisionChars += estVisionLen;
+  });
+  if (currentVisionBatch.length) batches.push({ items: currentVisionBatch, vision: true });
 
   for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
     if (bIdx > 0) await sleep(INTER_BATCH_DELAY_MS);

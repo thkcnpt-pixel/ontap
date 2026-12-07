@@ -41,6 +41,7 @@ let toastFn = () => {};
 let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận thao tác?');
 let studentAiPromise = null;
 let teacherLmsPromise = null;
+let classroomWidgetRenderSeq = 0;
 
 /**
  * Hiển thị Thẻ xác nhận thông tin đề & chọn tên `HS01..HS30` từ `rosterMap` trước khi vào thi.
@@ -135,7 +136,7 @@ async function openExamEntryConfirmation(exam, questions, matchedClass = null) {
   toastFn(`🚀 Bắt đầu đề thi: ${exam.title} (${exam.durationMin} phút)`, 'success');
   await startQuiz({
     subjectId: exam.subjectId,
-    subjectName: `📋 ${exam.title}`,
+    subjectName: `📋 ${String(exam.title || '').trim()}`.slice(0, 100),
     assignmentId: exam.id,
     analyticsTier: (exam.isCustomTeacherExam && exam.allowSelectiveHarvest === false)
       ? 'basic'
@@ -270,6 +271,8 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
         });
         if (cancelOk) {
           await cancelMyTeacherRequest();
+          const reqLabel = document.getElementById('btn-request-teacher-label');
+          if (reqLabel) reqLabel.textContent = 'Xin quyền GV';
           syncRoleModeUI();
           toastFn('Đã hủy yêu cầu xin quyền Giáo viên.', 'info');
         }
@@ -423,10 +426,14 @@ export function refreshHomeAiSummaryBar() {
 export async function refreshStudentClassroomWidget() {
   const user = getState('user');
   if (!user?.uid) return;
+  const mySeq = ++classroomWidgetRenderSeq;
 
   const nameInput = /** @type {HTMLInputElement} */ (document.getElementById('input-student-fullname'));
   if (nameInput && !nameInput.value && user.displayName) {
-    nameInput.value = user.displayName;
+    const emailPrefix = user.email ? user.email.split('@')[0] : '';
+    if (user.displayName !== emailPrefix) {
+      nameInput.value = user.displayName;
+    }
   }
 
   const classesWrap = document.getElementById('student-my-classes-list');
@@ -439,7 +446,11 @@ export async function refreshStudentClassroomWidget() {
     loadQuestionsForAssignment,
     hasStudentSubmittedAssignment,
   } = await ensureClassroomService();
+  if (mySeq !== classroomWidgetRenderSeq) return;
+
   const myClasses = await fetchStudentClasses();
+  if (mySeq !== classroomWidgetRenderSeq) return;
+
   if (myClasses.length === 0) {
     classesWrap.innerHTML = '<span class="muted small">Bạn chưa tham gia lớp học nào. Nhập Mã Lớp 6 ký tự ở trên để gửi yêu cầu duyệt.</span>';
   } else {
@@ -461,14 +472,24 @@ export async function refreshStudentClassroomWidget() {
       .join('');
   }
 
-  const assignedExams = await fetchApprovedClassAssignmentsForStudent(myClasses);
+  const rawAssignedExams = await fetchApprovedClassAssignmentsForStudent(myClasses);
+  if (mySeq !== classroomWidgetRenderSeq) return;
+  const seenExamIds = new Set();
+  const assignedExams = rawAssignedExams.filter((ex) => {
+    const key = ex?.id || ex?.code;
+    if (!key || seenExamIds.has(key)) return false;
+    seenExamIds.add(key);
+    return true;
+  });
+
   if (assignedExams.length === 0) {
     examsWrap.innerHTML = '<p class="muted small">Chưa có đề thi nào được giao cho lớp đã duyệt của bạn (hoặc bạn có thể nhập trực tiếp Mã Đề 6 số).</p>';
   } else {
-    examsWrap.innerHTML = '';
     const subChecks = await Promise.all(
       assignedExams.map((ex) => hasStudentSubmittedAssignment(ex.id).catch(() => ({ submitted: false })))
     );
+    if (mySeq !== classroomWidgetRenderSeq) return;
+    examsWrap.innerHTML = '';
     assignedExams.forEach((ex, idx) => {
       const alreadySubmitted = Boolean(subChecks[idx]?.submitted);
       const lockedByNoRetake = ex.allowRetake === false && alreadySubmitted;
@@ -483,19 +504,32 @@ export async function refreshStudentClassroomWidget() {
           ${lockedByNoRetake ? '✓ Đã nộp bài' : 'Làm đề ngay ›'}
         </button>
       `;
-      row.querySelector('button')?.addEventListener('click', async () => {
-        if (lockedByNoRetake) return;
-        const questions = await loadQuestionsForAssignment(ex, { stripAnswersForExam: true });
-        if (!questions.length) {
-          toastFn('Không tải được câu hỏi của đề này.', 'error');
-          return;
+      const actionBtn = /** @type {HTMLButtonElement|null} */ (row.querySelector('button'));
+      actionBtn?.addEventListener('click', async () => {
+        if (lockedByNoRetake || actionBtn.disabled) return;
+        const origLabel = actionBtn.textContent;
+        actionBtn.disabled = true;
+        actionBtn.textContent = 'Đang tải đề...';
+        try {
+          const questions = await loadQuestionsForAssignment(ex, { stripAnswersForExam: true });
+          if (!questions.length) {
+            toastFn('Không tải được câu hỏi của đề này.', 'error');
+            return;
+          }
+          const exClassIds = [
+            ...(Array.isArray(ex.classIds) ? ex.classIds : []),
+            ...(ex.classId ? [ex.classId] : []),
+          ];
+          const matchedCls = myClasses.find((c) => c.myStatus === 'approved' && exClassIds.includes(c.id)) || null;
+          await openExamEntryConfirmation(ex, questions, matchedCls);
+        } catch (err) {
+          toastFn(err?.message || 'Lỗi tải đề thi. Vui lòng thử lại.', 'error');
+        } finally {
+          if (!lockedByNoRetake) {
+            actionBtn.disabled = false;
+            actionBtn.textContent = origLabel;
+          }
         }
-        const exClassIds = [
-          ...(Array.isArray(ex.classIds) ? ex.classIds : []),
-          ...(ex.classId ? [ex.classId] : []),
-        ];
-        const matchedCls = myClasses.find((c) => c.myStatus === 'approved' && exClassIds.includes(c.id)) || null;
-        await openExamEntryConfirmation(ex, questions, matchedCls);
       });
       examsWrap.appendChild(row);
     });

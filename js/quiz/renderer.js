@@ -127,7 +127,8 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
 
     question.options.forEach((opt, pos) => {
       const btn = /** @type {HTMLButtonElement} */ (optTpl.content.firstElementChild.cloneNode(true));
-      btn.dataset.index = String(opt.index); // chỉ số gốc để chấm điểm
+      const optIndex = Number.isInteger(opt?.index) ? opt.index : pos;
+      btn.dataset.index = String(optIndex); // chỉ số gốc để chấm điểm
 
       const labelEl = btn.querySelector('.option__label');
       const textEl = btn.querySelector('.option__text');
@@ -145,7 +146,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
 
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
-        onAnswer?.(question.key, opt.index, card);
+        onAnswer?.(question.key, optIndex, card);
       });
 
       optionsWrap.appendChild(btn);

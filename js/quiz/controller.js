@@ -163,18 +163,22 @@ export function initQuizController({ confirm, toast } = {}) {
 
   // Giám sát chuyển tab / rời cửa sổ khi đang làm đề thi (chỉ tính khi khuất >= 4 giây)
   let tabHiddenAtMs = 0;
+  let windowBlurredAtMs = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.body.dataset.screen !== 'quiz') {
       tabHiddenAtMs = 0;
+      windowBlurredAtMs = 0;
       return;
     }
     const quiz = getState('quiz');
     if (!quiz || quiz.submitted) {
       tabHiddenAtMs = 0;
+      windowBlurredAtMs = 0;
       return;
     }
     if (document.visibilityState === 'hidden') {
       tabHiddenAtMs = Date.now();
+      windowBlurredAtMs = 0; // Tránh đếm trùng với window.blur khi ẩn cả tab
     } else if (document.visibilityState === 'visible' && tabHiddenAtMs > 0) {
       const awayMs = Date.now() - tabHiddenAtMs;
       tabHiddenAtMs = 0;
@@ -183,6 +187,29 @@ export function initQuizController({ confirm, toast } = {}) {
         if (quiz.assignmentId) {
           toastFn?.(`⚠️ Cảnh báo giám sát thi: Bạn đã rời màn hình làm bài ${Math.round(awayMs / 1000)}s (${quiz.tabSwitches} lần).`, 'warning');
         }
+      }
+    }
+  });
+
+  // Giám sát mất tiêu điểm cửa sổ (chia đôi màn hình / mở cửa sổ nổi >= 5 giây khi tab vẫn hiển thị)
+  window.addEventListener('blur', () => {
+    if (document.body.dataset.screen !== 'quiz' || document.visibilityState === 'hidden') return;
+    const quiz = getState('quiz');
+    if (!quiz || quiz.submitted) return;
+    windowBlurredAtMs = Date.now();
+  });
+
+  window.addEventListener('focus', () => {
+    if (windowBlurredAtMs <= 0) return;
+    const blurMs = Date.now() - windowBlurredAtMs;
+    windowBlurredAtMs = 0;
+    if (document.body.dataset.screen !== 'quiz' || document.visibilityState === 'hidden') return;
+    const quiz = getState('quiz');
+    if (!quiz || quiz.submitted) return;
+    if (blurMs >= 5000) {
+      quiz.focusLossCount = (Number(quiz.focusLossCount) || 0) + 1;
+      if (quiz.assignmentId) {
+        toastFn?.(`⚠️ Cảnh báo giám sát thi: Cửa sổ bài thi mất tiêu điểm ${Math.round(blurMs / 1000)}s (${quiz.focusLossCount} lần).`, 'warning');
       }
     }
   });
@@ -308,6 +335,7 @@ export async function startQuiz({
   let restoredFlagged = {};
   let restoredTimeMap = {};
   let restoredTabSwitches = 0;
+  let restoredFocusLossCount = 0;
   let restoredStartedAt = Date.now();
   let restoredCount = 0;
   let forceAutoSubmit = false;
@@ -332,6 +360,7 @@ export async function startQuiz({
       if (restoredCount > 0) {
         restoredTimeMap = draft.timePerQuestion && typeof draft.timePerQuestion === 'object' ? { ...draft.timePerQuestion } : {};
         restoredTabSwitches = Number(draft.tabSwitches) || 0;
+        restoredFocusLossCount = Number(draft.focusLossCount) || 0;
         if (draft.checked && typeof draft.checked === 'object' && !assignmentId) {
           Object.entries(draft.checked).forEach(([k, v]) => {
             if (validKeys.has(k) && v) restoredChecked[k] = true;
@@ -376,6 +405,7 @@ export async function startQuiz({
     flagged: restoredFlagged,
     timePerQuestion: restoredTimeMap,
     tabSwitches: restoredTabSwitches,
+    focusLossCount: restoredFocusLossCount,
     currentIndex: 0,
     startedAt: restoredStartedAt,
     durationSec,
@@ -848,8 +878,13 @@ export async function submitQuiz(opts = {}) {
         {
           durationSec,
           tabSwitches: Number(quiz.tabSwitches) || 0,
+          focusLossCount: Number(quiz.focusLossCount) || 0,
           classId: quiz.assignedClassId || null,
           className: quiz.assignedClassName || '',
+          scoreVisibility: quiz.scoreVisibility || 'immediate',
+          answerVisibility: quiz.answerVisibility || 'immediate',
+          resultsReleased: Boolean(quiz.resultsReleased),
+          allowRetake: quiz.allowRetake !== false,
         }
       );
       if (Array.isArray(revealed) && revealed.length) {
@@ -859,10 +894,34 @@ export async function submitQuiz(opts = {}) {
       console.warn('[controller] Commit-then-Reveal đáp án lỗi:', err);
     }
   }
-  const graded = gradeQuiz(quiz.questions, quiz.answers, { subjectId: quiz.subjectId });
+
+  const deferredGrading = Boolean(quiz.assignmentId) && quiz.questions.some(
+    (q) => q.answer === undefined && !(Array.isArray(q.statements) && q.statements.some((s) => typeof s.answer === 'boolean'))
+  );
+
+  let graded;
+  if (deferredGrading) {
+    const total = quiz.questions.length;
+    const answeredCount = quiz.questions.filter((q) => isAnswered(q, quiz.answers?.[q.key])).length;
+    graded = {
+      score: 0,
+      percent: 0,
+      earnedPoints: 0,
+      maxPoints: total,
+      total,
+      correct: 0,
+      wrong: 0,
+      unanswered: Math.max(0, total - answeredCount),
+      wrongIds: [],
+      details: {},
+    };
+  } else {
+    graded = gradeQuiz(quiz.questions, quiz.answers, { subjectId: quiz.subjectId });
+  }
 
   const fullResult = {
     ...graded,
+    deferredGrading,
     subjectId: quiz.subjectId,
     subjectName: quiz.subjectName,
     topicId: quiz.topicId || null,
@@ -878,6 +937,7 @@ export async function submitQuiz(opts = {}) {
     durationSec,
     timePerQuestion: { ...(quiz.timePerQuestion || {}) },
     tabSwitches: Number(quiz.tabSwitches) || 0,
+    focusLossCount: Number(quiz.focusLossCount) || 0,
     isRetry: quiz.isRetry,
     isRemedial: Boolean(quiz.isRemedial),
     createdAt: Date.now(),
@@ -885,10 +945,10 @@ export async function submitQuiz(opts = {}) {
     answers: { ...quiz.answers },
   };
 
-  // Chỉ chạy mô hình AI chẩn đoán năng lực chuyên sâu khi đề KHÔNG ở chế độ Cơ bản
+  // Chỉ chạy mô hình AI chẩn đoán năng lực chuyên sâu khi đề KHÔNG ở chế độ Cơ bản và đã có đáp án chấm điểm
   const isBasicOnly = quiz.analyticsTier === 'basic';
   let sessionDiagnosis = null;
-  if (!isBasicOnly) {
+  if (!isBasicOnly && !deferredGrading) {
     try {
       const aiOut = await updateAiModelAfterQuiz(fullResult);
       sessionDiagnosis = aiOut.sessionDiagnosis;
@@ -906,7 +966,9 @@ export async function submitQuiz(opts = {}) {
   const syncEl = document.getElementById('result-sync-status');
   if (syncEl) {
     syncEl.className = 'sync-status';
-    syncEl.textContent = 'Đang lưu kết quả & cập nhật mô hình AI...';
+    syncEl.textContent = deferredGrading
+      ? 'Đang gửi bài làm lên phòng thi...'
+      : 'Đang lưu kết quả & cập nhật mô hình AI...';
   }
 
   // Chặn đóng tab đột ngột trong lúc đang đẩy bài nộp lên Firestore (chống mất bài khi HS tắt tab sớm)
@@ -917,9 +979,9 @@ export async function submitQuiz(opts = {}) {
   window.addEventListener('beforeunload', preventEarlyClose);
 
   try {
-    // Chạy song song lưu lịch sử cá nhân & nộp bài vào bảng điểm lớp để giảm 50% độ trễ đồng bộ
+    // Chạy song song lưu lịch sử cá nhân (chỉ khi đã chấm điểm) & nộp bài vào bảng điểm lớp
     const [historyOutcome, submissionOutcome] = await Promise.allSettled([
-      saveResult(fullResult),
+      deferredGrading ? Promise.resolve({ status: 'synced' }) : saveResult(fullResult),
       quiz.assignmentId
         ? (classroomMod ? Promise.resolve(classroomMod) : import('../services/classroom.service.js'))
           .then((m) => m.submitAssignmentResult(quiz.assignmentId, fullResult, sessionDiagnosis))
@@ -975,8 +1037,9 @@ export function updateResultSyncBadge(status) {
 }
 
 function renderResultScreen(result) {
-  const canShowScore = !result.assignmentId || result.resultsReleased === true || (result.scoreVisibility || 'immediate') === 'immediate';
-  const canShowAnswers = !result.assignmentId || (result.answerVisibility || 'immediate') === 'immediate' || (result.answerVisibility === 'after_release' && result.resultsReleased === true);
+  const isDeferred = Boolean(result.deferredGrading);
+  const canShowScore = !isDeferred && (!result.assignmentId || result.resultsReleased === true || (result.scoreVisibility || 'immediate') === 'immediate');
+  const canShowAnswers = !isDeferred && (!result.assignmentId || (result.answerVisibility || 'immediate') === 'immediate' || (result.answerVisibility === 'after_release' && result.resultsReleased === true));
 
   // Vòng điểm
   const ringEl = /** @type {HTMLElement} */ (document.querySelector('.score-ring'));
@@ -1000,7 +1063,9 @@ function renderResultScreen(result) {
   if (percentEl) {
     percentEl.textContent = canShowScore
       ? `${result.score} điểm · ${result.correct}/${result.total} câu (${result.percent}%)`
-      : '🔒 Đã nộp bài thành công — điểm số sẽ hiển thị khi giáo viên công bố kết quả.';
+      : isDeferred
+        ? `✅ Đã ghi nhận bài nộp (${Math.max(0, (result.total || 0) - (result.unanswered || 0))}/${result.total || 0} câu đã làm) — Giáo viên sẽ chấm và công bố điểm.`
+        : '🔒 Đã nộp bài thành công — điểm số sẽ hiển thị khi giáo viên công bố kết quả.';
   }
   if (subjectEl) subjectEl.textContent = result.subjectName;
 
@@ -1301,6 +1366,7 @@ function saveQuizDraft(quiz) {
         flagged,
         timePerQuestion: quiz.timePerQuestion || {},
         tabSwitches: Number(quiz.tabSwitches) || 0,
+        focusLossCount: Number(quiz.focusLossCount) || 0,
         startedAt: quiz.startedAt || Date.now(),
         durationSec: quiz.durationSec || 0,
         savedAt: Date.now(),

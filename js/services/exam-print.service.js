@@ -312,7 +312,11 @@ function shuffleMcqOptions(q) {
   const newAnswer = finalOpts.findIndex((o) => o._isCorrect);
   return {
     ...q,
-    options: finalOpts.map(({ text, shuffle }) => ({ text, shuffle })),
+    options: finalOpts.map(({ text, image, shuffle }) => ({
+      text,
+      image: image || null,
+      shuffle,
+    })),
     answer: newAnswer >= 0 ? newAnswer : 0,
   };
 }

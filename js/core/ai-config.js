@@ -18,6 +18,22 @@ const GEMINI_KEY_STORAGE = 'thkc_gemini_api_key';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+let lastAiDiagnostic = {
+  ok: true,
+  status: 200,
+  code: null,
+  message: '',
+  retryAfterSec: 0,
+  at: 0,
+};
+
+/**
+ * Lấy thông tin chẩn đoán lần gọi AI gần nhất (hỗ trợ UI báo rõ lỗi 429 / 413 / 401 / timeout).
+ */
+export function getLastAiCallDiagnostic() {
+  return { ...lastAiDiagnostic };
+}
+
 export function getSavedAiProxyUrl() {
   try {
     return localStorage.getItem(PROXY_URL_STORAGE) || DEFAULT_AI_PROXY_URL;
@@ -121,20 +137,53 @@ export async function invokeGeminiSingleKeyWithRetry(action, geminiPayload, cach
           const data = await res.json();
           const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
           const text = parts.filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text).join('');
+          lastAiDiagnostic = { ok: true, status: res.status, code: null, message: '', retryAfterSec: 0, at: Date.now() };
           return text || null;
         }
+
+        const retryAfterSec = Math.max(0, Number(res.headers?.get?.('Retry-After')) || 0);
+        let serverErrorMsg = '';
+        try {
+          const errBody = await res.json();
+          serverErrorMsg = String(errBody?.error?.message || errBody?.error || '').trim();
+        } catch { /* ignore non-JSON error body */ }
+
+        const diagCode = res.status === 429
+          ? 'RATE_LIMITED'
+          : res.status === 413
+            ? 'PAYLOAD_TOO_LARGE'
+            : res.status === 401 || res.status === 403
+              ? 'UNAUTHORIZED'
+              : 'HTTP_ERROR';
+        lastAiDiagnostic = {
+          ok: false,
+          status: res.status,
+          code: diagCode,
+          message: serverErrorMsg,
+          retryAfterSec,
+          at: Date.now(),
+        };
 
         if (!useProxyFlag && (res.status === 404 || res.status === 503) && modelName === DEFAULT_GEMINI_MODEL) {
           return callEndpoint(false, FALLBACK_GEMINI_MODEL);
         }
 
         if ((res.status === 429 || res.status === 503) && attempt < delays.length) {
-          await sleep(delays[attempt]);
+          const waitMs = retryAfterSec > 0 ? Math.min(15000, retryAfterSec * 1000) : delays[attempt];
+          await sleep(waitMs);
           continue;
         }
         break;
-      } catch {
+      } catch (err) {
         clearTimeout(timer);
+        lastAiDiagnostic = {
+          ok: false,
+          status: 0,
+          code: err?.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+          message: err?.name === 'AbortError' ? 'Yêu cầu AI quá thời gian chờ.' : 'Lỗi kết nối mạng khi gọi AI.',
+          retryAfterSec: 0,
+          at: Date.now(),
+        };
         if (attempt < delays.length) {
           await sleep(delays[attempt]);
           continue;

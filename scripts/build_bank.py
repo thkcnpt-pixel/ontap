@@ -312,10 +312,74 @@ def clean_question(q, new_id, skill):
             continue
         if k == "image" and not v:
             continue
+        if k == "options" and isinstance(v, list):
+            norm_opts = []
+            for opt in v:
+                if isinstance(opt, str):
+                    norm_opts.append(OrderedDict([("text", opt), ("shuffle", True)]))
+                elif isinstance(opt, dict):
+                    item = OrderedDict()
+                    item["text"] = str(opt.get("text") or "")
+                    if opt.get("image"):
+                        item["image"] = opt["image"]
+                    item["shuffle"] = bool(opt.get("shuffle", True))
+                    norm_opts.append(item)
+                else:
+                    norm_opts.append(OrderedDict([("text", str(opt)), ("shuffle", True)]))
+            out[k] = norm_opts
+            continue
         out[k] = v
     if skill:
         out["skill"] = skill
     return out
+
+
+def normalize_existing_bank(out_dir):
+    """Chuẩn hóa định dạng các pack hiện có trong data/bank/** và đồng bộ mã băm SHA-1 vào data/catalog.json."""
+    catalog_path = os.path.join(out_dir, "catalog.json")
+    with open(catalog_path, "r", encoding="utf-8") as f:
+        catalog = json.load(f)
+
+    bank_root = os.path.join(out_dir, "bank")
+    packs_changed = 0
+    questions_changed = 0
+
+    for root, _dirs, files in os.walk(bank_root):
+        for fname in sorted(files):
+            if not fname.endswith(".json"):
+                continue
+            fpath = os.path.join(root, fname)
+            with open(fpath, "r", encoding="utf-8") as f:
+                raw_before = f.read()
+            payload = json.loads(raw_before, object_pairs_hook=OrderedDict)
+            qs = payload.get("questions") or []
+            new_qs = []
+            file_q_changed = 0
+            for q in qs:
+                has_str_opt = isinstance(q.get("options"), list) and any(isinstance(o, str) for o in q["options"])
+                has_extra_keys = any((k != "id" and k not in ALLOWED_QUESTION_KEYS) for k in q.keys())
+                if has_str_opt or has_extra_keys:
+                    new_qs.append(clean_question(q, q["id"], q.get("skill")))
+                    file_q_changed += 1
+                else:
+                    new_qs.append(q)
+
+            if file_q_changed > 0:
+                payload["questions"] = new_qs
+                raw_after = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                with open(fpath, "w", encoding="utf-8") as f:
+                    f.write(raw_after)
+                pack_id = payload.get("packId")
+                if pack_id and pack_id in catalog.get("packs", {}):
+                    catalog["packs"][pack_id]["v"] = hashlib.sha1(raw_after.encode("utf-8")).hexdigest()[:8]
+                packs_changed += 1
+                questions_changed += file_q_changed
+
+    if packs_changed > 0:
+        with open(catalog_path, "w", encoding="utf-8") as f:
+            json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
+
+    print(f"Đã chuẩn hóa {questions_changed} câu hỏi trên {packs_changed} pack.")
 
 
 def merge_overlay_snapshot(overlay_path, out_dir):
@@ -416,8 +480,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", help="Thư mục chứa các file JSON nguồn cũ (dùng khi build lại từ đầu)")
     ap.add_argument("--merge-overlay", help="Đường dẫn file export-overlay.json để gộp vào data/bank/ & data/catalog.json")
+    ap.add_argument("--normalize-existing", action="store_true", help="Chuẩn hóa định dạng options các pack hiện có trong data/bank/")
     ap.add_argument("--out", default="data", help="Thư mục dữ liệu đầu ra (mặc định: data)")
     args = ap.parse_args()
+
+    if args.normalize_existing:
+        normalize_existing_bank(args.out)
+        return
 
     if args.merge_overlay:
         merge_overlay_snapshot(args.merge_overlay, args.out)
