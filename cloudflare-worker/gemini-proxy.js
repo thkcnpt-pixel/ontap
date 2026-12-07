@@ -21,12 +21,13 @@
  */
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
-const FALLBACK_MODEL = 'gemini-3.5-flash';
+const FALLBACK_MODEL = 'gemini-3.6-flash';
 const SECONDARY_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const FIREBASE_PROJECT_ID = 'thkc-project';
 const FIREBASE_JWK_URL = 'https://www.googleapis.com/robot/v1/metadata/jwk/securetoken@system.gserviceaccount.com';
 const ALLOWED_MODELS = new Set([
   'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
   'gemini-3.5-flash',
   'gemini-3.1-flash-lite',
   'gemini-2.5-flash',
@@ -234,7 +235,7 @@ function buildCorsHeaders(origin, allowed) {
     'Access-Control-Allow-Origin': allowed ? origin : 'https://onluyendevbythkc.click',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-    'Access-Control-Expose-Headers': 'X-AI-Cache, Retry-After',
+    'Access-Control-Expose-Headers': 'X-AI-Cache, X-AI-Key-Slot, X-AI-Upstream-Reason, X-AI-Colo, Retry-After',
     'Vary': 'Origin',
   };
 }
@@ -258,21 +259,29 @@ function buildEdgeCacheRequest(cacheKey) {
   });
 }
 
-function applyTokenCap(payload, action) {
+function applyTokenCap(payload, action, model = DEFAULT_MODEL) {
   const cap = ACTION_MAX_TOKENS[action] || 1024;
   const existingCfg = payload.generationConfig && typeof payload.generationConfig === 'object'
-    ? payload.generationConfig
+    ? { ...payload.generationConfig }
     : {};
   const reqMax = Number(existingCfg.maxOutputTokens) || 0;
   const finalMax = reqMax > 0 ? Math.min(reqMax, cap) : cap;
+
+  // Gemini 3.5+/3.6+/4 bỏ tham số sampling cũ & không hỗ trợ thinkingBudget: 0 (gây HTTP 400)
+  if (/^gemini-(?:3\.[5-9]|4)/i.test(model)) {
+    delete existingCfg.temperature;
+    delete existingCfg.topP;
+    delete existingCfg.topK;
+  }
+  if (existingCfg.thinkingConfig && existingCfg.thinkingConfig.thinkingBudget === 0 && /^gemini-[34]/i.test(model)) {
+    delete existingCfg.thinkingConfig;
+  }
+
   return {
     ...payload,
     generationConfig: {
       ...existingCfg,
       maxOutputTokens: finalMax,
-      ...(action !== 'parse-exam' && !existingCfg.thinkingConfig
-        ? { thinkingConfig: { thinkingBudget: 0 } }
-        : {}),
     },
   };
 }
@@ -360,21 +369,30 @@ async function callGeminiAcrossKeyPool(model, cappedPayload, apiKeyPool) {
         continue;
       }
 
-      // Google Gemini trả HTTP 400 khi API key không hợp lệ / bị chặn Referrer -> failover sang khe key dự phòng ngay
+      // Google Gemini trả HTTP 400 khi API key không hợp lệ / Referrer bị chặn / project FAILED_PRECONDITION -> thử khe key dự phòng
       if (res.status === 400) {
         let isKeyError = false;
+        let isPreconditionError = false;
         try {
           const errJson = await res.clone().json();
+          const errStatus = String(errJson?.error?.status || '');
           const errMsg = String(errJson?.error?.message || '');
           const reasons = Array.isArray(errJson?.error?.details)
             ? errJson.error.details.map((d) => String(d?.reason || '')).join(' ')
             : '';
           if (/API_KEY_INVALID|API_KEY_HTTP_REFERRER_BLOCKED|API key not valid/i.test(`${reasons} ${errMsg}`)) {
             isKeyError = true;
+          } else if (errStatus === 'FAILED_PRECONDITION') {
+            isPreconditionError = true;
           }
         } catch { /* ignore */ }
         if (isKeyError) {
           markKeySlotFailure(slotIdx, 401);
+          keyFailedWithAuthOrQuota = true;
+          break;
+        }
+        if (isPreconditionError && !isLastKey) {
+          markKeySlotFailure(slotIdx, 503);
           keyFailedWithAuthOrQuota = true;
           break;
         }
@@ -536,30 +554,47 @@ export default {
       }
 
       // 3) Gọi cụm Gemini API Keys (Round-Robin + Failover tự động) qua header `x-goog-api-key`
-      const cappedPayload = applyTokenCap(rawPayload, action);
+      const cappedPayload = applyTokenCap(rawPayload, action, model);
       const { response: upstream, keySlot } = await callGeminiAcrossKeyPool(model, cappedPayload, apiKeyPool);
       const responseText = await upstream.text();
+      const cfColo = String(request.cf?.colo || '');
 
       if (!upstream.ok) {
         let upstreamReason = '';
+        let upstreamMessage = '';
         try {
           const errObj = JSON.parse(responseText)?.error;
           const detailReason = Array.isArray(errObj?.details)
             ? errObj.details.map((d) => d?.reason).filter(Boolean).join(',')
             : '';
           const statusCode = typeof errObj?.status === 'string' ? errObj.status : '';
-          upstreamReason = [statusCode, detailReason].filter(Boolean).join(':').slice(0, 80);
+          const rawMsg = typeof errObj?.message === 'string' ? errObj.message : '';
+          const safeMsg = rawMsg.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]').replace(/\s+/g, ' ').trim();
+          upstreamMessage = safeMsg.slice(0, 180);
+          const msgTag = /location is not supported/i.test(safeMsg)
+            ? 'LOCATION_UNSUPPORTED'
+            : /free tier is not available/i.test(safeMsg)
+              ? 'FREE_TIER_UNAVAILABLE'
+              : /billing/i.test(safeMsg)
+                ? 'BILLING_REQUIRED'
+                : /verif/i.test(safeMsg)
+                  ? 'VERIFICATION_REQUIRED'
+                  : '';
+          upstreamReason = [statusCode, detailReason, msgTag].filter(Boolean).join(':').slice(0, 80);
         } catch { /* ignore */ }
         return jsonResponse(
           {
             error: `Dịch vụ AI tạm thời gián đoạn (HTTP ${upstream.status}). Vui lòng thử lại sau.`,
             ...(upstreamReason ? { upstreamReason } : {}),
+            ...(upstreamMessage ? { upstreamMessage } : {}),
+            ...(cfColo ? { cfColo } : {}),
           },
           upstream.status,
           corsHeaders,
           {
             'X-AI-Cache': 'MISS',
             'X-AI-Key-Slot': String(keySlot),
+            ...(cfColo ? { 'X-AI-Colo': cfColo } : {}),
             ...(upstreamReason ? { 'X-AI-Upstream-Reason': upstreamReason } : {}),
           }
         );
@@ -604,6 +639,7 @@ export default {
           'Content-Type': 'application/json',
           'X-AI-Cache': 'MISS',
           'X-AI-Key-Slot': String(keySlot),
+          ...(cfColo ? { 'X-AI-Colo': cfColo } : {}),
         },
       });
     } catch {
