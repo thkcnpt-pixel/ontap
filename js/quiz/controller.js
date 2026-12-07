@@ -311,7 +311,7 @@ export async function startQuiz({
     shuffleQuestions: forceShuffleQuestions ? true : settings.shuffleQuestions,
     shuffleOptions: forceShuffleOptions ? true : settings.shuffleOptions,
   };
-  const prepared = prepareQuizQuestions(questions, effectiveShuffleSettings);
+  let prepared = prepareQuizQuestions(questions, effectiveShuffleSettings);
 
   if (!prepared.length) {
     toastFn?.('Không có câu hỏi nào trong phạm vi đã chọn.', 'warning');
@@ -343,6 +343,15 @@ export async function startQuiz({
   if (!isRetry && !isRemedial) {
     const draft = loadQuizDraft(draftKey);
     if (draft && typeof draft === 'object') {
+      if (
+        !assignmentId &&
+        Array.isArray(draft.questions) &&
+        draft.questions.length > 0 &&
+        draft.answers &&
+        Object.keys(draft.answers).length > 0
+      ) {
+        prepared = draft.questions;
+      }
       const validKeys = new Set(prepared.map((q) => q.key));
       if (draft.answers && typeof draft.answers === 'object') {
         Object.entries(draft.answers).forEach(([k, v]) => {
@@ -1369,6 +1378,9 @@ function saveQuizDraft(quiz) {
         focusLossCount: Number(quiz.focusLossCount) || 0,
         startedAt: quiz.startedAt || Date.now(),
         durationSec: quiz.durationSec || 0,
+        ...(!quiz.assignmentId && Array.isArray(quiz.questions) && quiz.questions.length <= 60
+          ? { questions: quiz.questions }
+          : {}),
         savedAt: Date.now(),
       })
     );

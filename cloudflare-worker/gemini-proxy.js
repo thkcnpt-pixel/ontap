@@ -360,7 +360,27 @@ async function callGeminiAcrossKeyPool(model, cappedPayload, apiKeyPool) {
         continue;
       }
 
-      // Lỗi 400 / 413... từ payload -> trả về ngay, không thử lại vô ích
+      // Google Gemini trả HTTP 400 khi API key không hợp lệ / bị chặn Referrer -> failover sang khe key dự phòng ngay
+      if (res.status === 400) {
+        let isKeyError = false;
+        try {
+          const errJson = await res.clone().json();
+          const errMsg = String(errJson?.error?.message || '');
+          const reasons = Array.isArray(errJson?.error?.details)
+            ? errJson.error.details.map((d) => String(d?.reason || '')).join(' ')
+            : '';
+          if (/API_KEY_INVALID|API_KEY_HTTP_REFERRER_BLOCKED|API key not valid/i.test(`${reasons} ${errMsg}`)) {
+            isKeyError = true;
+          }
+        } catch { /* ignore */ }
+        if (isKeyError) {
+          markKeySlotFailure(slotIdx, 401);
+          keyFailedWithAuthOrQuota = true;
+          break;
+        }
+      }
+
+      // Lỗi 400 / 413... từ payload hoặc geolocation -> trả về ngay, không thử lại vô ích
       return { response: res, keySlot: slotIdx + 1 };
     }
 
@@ -521,11 +541,27 @@ export default {
       const responseText = await upstream.text();
 
       if (!upstream.ok) {
+        let upstreamReason = '';
+        try {
+          const errObj = JSON.parse(responseText)?.error;
+          const detailReason = Array.isArray(errObj?.details)
+            ? errObj.details.map((d) => d?.reason).filter(Boolean).join(',')
+            : '';
+          const statusCode = typeof errObj?.status === 'string' ? errObj.status : '';
+          upstreamReason = [statusCode, detailReason].filter(Boolean).join(':').slice(0, 80);
+        } catch { /* ignore */ }
         return jsonResponse(
-          { error: `Dịch vụ AI tạm thời gián đoạn (HTTP ${upstream.status}). Vui lòng thử lại sau.` },
+          {
+            error: `Dịch vụ AI tạm thời gián đoạn (HTTP ${upstream.status}). Vui lòng thử lại sau.`,
+            ...(upstreamReason ? { upstreamReason } : {}),
+          },
           upstream.status,
           corsHeaders,
-          { 'X-AI-Cache': 'MISS', 'X-AI-Key-Slot': String(keySlot) }
+          {
+            'X-AI-Cache': 'MISS',
+            'X-AI-Key-Slot': String(keySlot),
+            ...(upstreamReason ? { 'X-AI-Upstream-Reason': upstreamReason } : {}),
+          }
         );
       }
 

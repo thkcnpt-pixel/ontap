@@ -950,9 +950,10 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
  * @param {{grade?: number|null, topicId?: string|null}} [opts={}]
  * @returns {Promise<{subjectId: string, subjectName: string, questions: Array<Object>, focusSummary: string, grade: number}>}
  */
-export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, targetCount = 7, opts = {}) {
+export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, targetCount = 12, opts = {}) {
   const model = getState('aiModel') || hydrateAiModel();
-  const effectiveCount = Math.min(8, Math.max(6, (Number(targetCount) >= 6 && Number(targetCount) <= 8) ? Number(targetCount) : 7));
+  const parsedCount = Number(targetCount);
+  const effectiveCount = Math.min(20, Math.max(6, Number.isFinite(parsedCount) && parsedCount >= 6 ? Math.round(parsedCount) : 12));
 
   const loadedSubjects = getState('subjects') || [];
   const availableSubjIds = new Set(loadedSubjects.map((s) => s.id));
@@ -1158,12 +1159,13 @@ export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, ta
     .map((t) => t.name);
   const focusLabel = topicLabels[0] || weakestAxis.short;
 
+  const estMinutes = Math.max(5, Math.round(finalQuestions.length * 0.8));
   return {
     subjectId,
     grade: targetGrade,
     subjectName: `${subjectNames[subjectId] || subjectId} (Lớp ${targetGrade}) · Ôn bù ${finalQuestions.length} câu (${focusLabel})`,
     questions: finalQuestions,
-    focusSummary: `Bộ ôn bù ngắn 5 phút (${finalQuestions.length} câu · Lớp ${targetGrade}) tập trung vào "${focusLabel}" và các câu vừa làm sai.`,
+    focusSummary: `Bộ ôn bù ${estMinutes} phút (${finalQuestions.length} câu · Lớp ${targetGrade}) tập trung vào "${focusLabel}" và các câu vừa làm sai.`,
   };
 }
 

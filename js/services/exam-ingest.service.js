@@ -425,13 +425,18 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
   const parsedQuestions = [];
   const partCounters = { 1: 0, 2: 0, 3: 0 };
 
+  const hasPartScopedTable = Boolean(
+    answerTable.byPart[1]?.size || answerTable.byPart[2]?.size || answerTable.byPart[3]?.size
+  );
   const lookupTableAnswer = (partNum, qNum, partSeq) => {
     const partMap = answerTable.byPart[partNum];
     if (partMap) {
       if (qNum && partMap.has(qNum)) return partMap.get(qNum);
       if (partSeq && partMap.has(partSeq)) return partMap.get(partSeq);
     }
-    if (qNum && answerTable.byNum.has(qNum)) return answerTable.byNum.get(qNum);
+    if (!hasPartScopedTable && qNum && answerTable.byNum.has(qNum)) {
+      return answerTable.byNum.get(qNum);
+    }
     return undefined;
   };
 
@@ -568,8 +573,8 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
     let rawAnsStr = explicitAnsRaw;
     if (!rawAnsStr) {
       const tableAns = lookupTableAnswer(3, blk.qNum, partCounters[3]);
-      if (typeof tableAns === 'string' || typeof tableAns === 'number') {
-        rawAnsStr = String(tableAns).trim();
+      if (typeof tableAns === 'string') {
+        rawAnsStr = tableAns.trim();
       }
     }
     const ansList = buildShortAnswerVariants(rawAnsStr);

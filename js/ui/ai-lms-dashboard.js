@@ -42,6 +42,7 @@ let confirmFn = async ({ message }) => window.confirm(message || 'Xác nhận th
 let studentAiPromise = null;
 let teacherLmsPromise = null;
 let classroomWidgetRenderSeq = 0;
+let teacherReqSyncUid = null;
 
 /**
  * Hiển thị Thẻ xác nhận thông tin đề & chọn tên `HS01..HS30` từ `rosterMap` trước khi vào thi.
@@ -380,9 +381,22 @@ export function syncRoleModeUI() {
   const reqTeacherLabel = document.getElementById('btn-request-teacher-label');
   if (reqTeacherBtn) {
     reqTeacherBtn.hidden = !user || isTeacherOrAdmin;
+    if (!user) teacherReqSyncUid = null;
     if (!reqTeacherBtn.hidden && reqTeacherLabel) {
       const cached = getCachedTeacherRequestStatus(user.uid);
       reqTeacherLabel.textContent = cached?.status === 'pending' ? '⏳ Chờ duyệt GV' : 'Xin quyền GV';
+      if (!cached && teacherReqSyncUid !== user.uid) {
+        teacherReqSyncUid = user.uid;
+        fetchMyTeacherRequest(user.uid)
+          .then((req) => {
+            if (getState('user')?.uid !== user.uid) return;
+            const liveLabel = document.getElementById('btn-request-teacher-label');
+            if (liveLabel) {
+              liveLabel.textContent = req?.status === 'pending' ? '⏳ Chờ duyệt GV' : 'Xin quyền GV';
+            }
+          })
+          .catch(() => {});
+      }
     }
   }
 
