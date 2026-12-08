@@ -5,7 +5,7 @@
    ========================================================================== */
 
 import { gradeQuestion, isAnswered } from './grader.js';
-import { scheduleMathRender, renderMathNow, isSafeResourceUrl } from '../core/dom.js';
+import { scheduleMathRender, renderMathNow, renderSafeRichText, isSafeResourceUrl } from '../core/dom.js';
 
 const TYPE_BADGES = {
   mcq: 'Phần 1 · Trắc nghiệm',
@@ -240,7 +240,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
   // Lời giải (Accordion)
   const accEl = /** @type {HTMLElement} */ (card.querySelector('.accordion'));
   const accText = /** @type {HTMLElement} */ (card.querySelector('.accordion__text') || card.querySelector('.accordion__inner'));
-  accText.textContent = question.explanation || 'Chưa có lời giải chi tiết cho câu hỏi này.';
+  renderSafeRichText(accText, question.explanation || 'Chưa có lời giải chi tiết cho câu hỏi này.');
   accEl.hidden = true;
 
   // Áp trạng thái ban đầu
@@ -384,6 +384,10 @@ export function syncQuestionCardState(card, question, state = {}) {
     accEl.hidden = false;
     if (openExplanation) {
       accTrigger.setAttribute('aria-expanded', 'true');
+    }
+    const accTextEl = /** @type {HTMLElement|null} */ (accEl.querySelector('.accordion__text') || accEl.querySelector('.accordion__inner'));
+    if (accTextEl && /\$|\\\(|\\\[/.test(accTextEl.textContent || '') && !accTextEl.querySelector('.katex')) {
+      renderMathNow(accTextEl, { force: true });
     }
   } else {
     accEl.hidden = true;

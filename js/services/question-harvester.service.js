@@ -27,6 +27,7 @@ import {
   getDoc,
   setDoc,
   updateDoc,
+  deleteDoc,
   getDocs,
   writeBatch,
   collection,
@@ -1544,6 +1545,101 @@ export async function applyHotfixFromErrataReport(report, patch = {}) {
   }
 
   return { updatedQuestion, oldPackId, newPackId };
+}
+
+/**
+ * [Admin] Xóa vĩnh viễn 1 câu hỏi ứng viên khỏi `candidate_questions` (Firestore + cache cục bộ).
+ * @param {string} candidateId
+ */
+export async function deleteCandidateQuestion(candidateId) {
+  assertAdminVerified();
+  const cleanId = String(candidateId || '').trim();
+  if (!cleanId) throw new Error('Thiếu mã câu hỏi ứng viên cần xóa.');
+
+  const local = readLocalList(LOCAL_CANDIDATES_KEY).filter((c) => c.id !== cleanId);
+  writeLocalList(LOCAL_CANDIDATES_KEY, local);
+
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    await deleteDoc(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, cleanId));
+  }
+  return { deletedId: cleanId };
+}
+
+/**
+ * [Admin] Dọn hàng loạt các câu ứng viên rác/đã bị loại khỏi `candidate_questions`.
+ * @param {string[]} [statuses]
+ * @returns {Promise<{deleted: number}>}
+ */
+export async function purgeCandidateQuestions(
+  statuses = ['rejected_duplicate', 'rejected_low_rpb', 'rejected_manual']
+) {
+  assertAdminVerified();
+  const allowSet = new Set(Array.isArray(statuses) ? statuses : []);
+  const all = await fetchCandidateQuestions({});
+  const targets = all.filter((c) => allowSet.has(c.status));
+  if (!targets.length) return { deleted: 0 };
+
+  const targetIds = new Set(targets.map((c) => c.id));
+  const nextLocal = readLocalList(LOCAL_CANDIDATES_KEY).filter((c) => !targetIds.has(c.id));
+  writeLocalList(LOCAL_CANDIDATES_KEY, nextLocal);
+
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    for (let i = 0; i < targets.length; i += 400) {
+      const batch = writeBatch(db);
+      targets.slice(i, i + 400).forEach((c) => {
+        batch.delete(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, c.id));
+      });
+      await batch.commit();
+    }
+  }
+  return { deleted: targets.length };
+}
+
+/**
+ * [Admin] Xóa vĩnh viễn 1 báo lỗi câu hỏi khỏi `question_reports` (Firestore + cache cục bộ).
+ * @param {string} reportId
+ */
+export async function deleteQuestionErrataReport(reportId) {
+  assertAdminVerified();
+  const cleanId = String(reportId || '').trim();
+  if (!cleanId) throw new Error('Thiếu mã báo lỗi cần xóa.');
+
+  const local = readLocalList(LOCAL_REPORTS_KEY).filter((r) => r.id !== cleanId);
+  writeLocalList(LOCAL_REPORTS_KEY, local);
+
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    await deleteDoc(doc(db, COLLECTIONS.QUESTION_REPORTS, cleanId));
+  }
+  return { deletedId: cleanId };
+}
+
+/**
+ * [Admin] Dọn hàng loạt các báo lỗi đã xử lý (`resolved` / `dismissed`) khỏi `question_reports`.
+ * @param {{includeOpen?: boolean}} [opts]
+ * @returns {Promise<{deleted: number}>}
+ */
+export async function purgeQuestionErrataReports({ includeOpen = false } = {}) {
+  assertAdminVerified();
+  const all = await fetchQuestionErrataReports();
+  const targets = includeOpen
+    ? all
+    : all.filter((r) => r.status === 'resolved' || r.status === 'dismissed');
+  if (!targets.length) return { deleted: 0 };
+
+  const targetIds = new Set(targets.map((r) => r.id));
+  const nextLocal = readLocalList(LOCAL_REPORTS_KEY).filter((r) => !targetIds.has(r.id));
+  writeLocalList(LOCAL_REPORTS_KEY, nextLocal);
+
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    for (let i = 0; i < targets.length; i += 400) {
+      const batch = writeBatch(db);
+      targets.slice(i, i + 400).forEach((r) => {
+        batch.delete(doc(db, COLLECTIONS.QUESTION_REPORTS, r.id));
+      });
+      await batch.commit();
+    }
+  }
+  return { deleted: targets.length };
 }
 
 /**

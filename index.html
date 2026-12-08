@@ -1064,7 +1064,11 @@
                 </label>
               </div>
 
-              <button type="button" id="btn-save-publish-custom-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-26"/></svg> Lưu Đề &amp; Phát Hành Mã Đề 6 Số</button>
+              <div class="custom-exam-actions">
+                <button type="button" id="btn-audit-custom-exam-rubric" class="btn btn--secondary btn--block">🔍 AI Kiểm tra Đáp án &amp; Phân loại</button>
+                <div id="custom-exam-audit-summary" class="rubric-audit-summary" hidden></div>
+                <button type="button" id="btn-save-publish-custom-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-26"/></svg> Lưu Đề &amp; Phát Hành Mã Đề 6 Số</button>
+              </div>
             </div>
           </section>
         </div>
@@ -1220,6 +1224,15 @@
 
         <!-- TAB 5 (CHỈ ADMIN): PHÊ DUYỆT & QUẢN LÝ TÀI KHOẢN GIÁO VIÊN -->
         <div class="teacher-tab-pane" data-teacher-pane="admin-teachers" hidden>
+          <section class="panel" id="admin-ai-health-panel" style="margin-bottom:16px">
+            <div class="panel__head">
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-24"/></svg><span>Giám Sát Cụm AI 2-Key (Cloudflare Worker)</span></h2>
+              <button type="button" id="btn-refresh-ai-health" class="btn btn--ghost btn--sm">↻ Kiểm tra ngay</button>
+            </div>
+            <div id="admin-ai-health-card" class="ai-health-card">
+              <p class="small muted" style="margin:0">Bấm "Kiểm tra ngay" để xem trạng thái 2 khe API Key &amp; KV Cache (0 tốn quota).</p>
+            </div>
+          </section>
           <section class="panel">
             <div class="panel__head">
               <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg><span>Phê Duyệt Quyền Giáo Viên (Admin)</span></h2>

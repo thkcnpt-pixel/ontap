@@ -26,6 +26,88 @@ import { startQuiz } from '../quiz/controller.js';
 
 let toastFn = () => {};
 let selectedRadarSubject = 'toan';
+
+export const DEEP_AI_MIN_FIRST_EXAMS = 5;
+export const DEEP_AI_NEXT_EXAMS_STEP = 3;
+const DEEP_AI_GATE_STORAGE_PREFIX = 'thkc_deep_ai_gate_v1_';
+
+/**
+ * Tính điều kiện mở khóa nút Chạy Phân Tích AI Chuyên Sâu theo mốc bài làm thực tế:
+ * - Lần đầu: cần tối thiểu 5 bài kiểm tra thực tế.
+ * - Các lần sau: cần làm thêm +3 bài kiểm tra mới so với lần phân tích AI thành công gần nhất.
+ * @param {number} completedExams
+ * @param {number|null|undefined} lastAnalyzedCount
+ */
+export function evaluateDeepAiGate(completedExams, lastAnalyzedCount = null) {
+  const completed = Math.max(0, Math.floor(Number(completedExams) || 0));
+  const hasPrev = lastAnalyzedCount !== null && lastAnalyzedCount !== undefined && Number.isFinite(Number(lastAnalyzedCount));
+  const requiredExams = hasPrev
+    ? Math.max(DEEP_AI_MIN_FIRST_EXAMS, Math.max(0, Math.floor(Number(lastAnalyzedCount))) + DEEP_AI_NEXT_EXAMS_STEP)
+    : DEEP_AI_MIN_FIRST_EXAMS;
+  const remaining = Math.max(0, requiredExams - completed);
+  return {
+    unlocked: remaining === 0,
+    completed,
+    requiredExams,
+    remaining,
+    isFirstRun: !hasPrev,
+  };
+}
+
+function getDeepAiGateStorageKey(subjectId = 'toan') {
+  const uid = getState('user')?.uid || 'guest';
+  const subj = String(subjectId || 'toan').trim().toLowerCase();
+  return `${DEEP_AI_GATE_STORAGE_PREFIX}${uid}_${subj}`;
+}
+
+function readLastDeepAiExamCount(subjectId = 'toan') {
+  try {
+    const raw = localStorage.getItem(getDeepAiGateStorageKey(subjectId));
+    if (raw === null || raw === '') return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLastDeepAiExamCount(subjectId = 'toan', count = 0) {
+  try {
+    localStorage.setItem(getDeepAiGateStorageKey(subjectId), String(Math.max(0, Math.floor(Number(count) || 0))));
+  } catch { /* ignore */ }
+}
+
+function getCompletedExamsForSubject(model, subjectId = 'toan') {
+  const profile = getSubjectAiProfile(model, subjectId, { createIfMissing: false });
+  return Math.max(
+    Number(profile?.totalQuizzes) || 0,
+    Number(profile?.longitudinal?.testsCompleted) || 0
+  );
+}
+
+function syncDeepAiButtonState(model, subjectId = selectedRadarSubject) {
+  const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-run-deep-ai'));
+  if (!btn) return null;
+  const completed = getCompletedExamsForSubject(model, subjectId);
+  const lastCount = readLastDeepAiExamCount(subjectId);
+  const gate = evaluateDeepAiGate(completed, lastCount);
+
+  btn.disabled = !gate.unlocked;
+  if (!gate.unlocked) {
+    btn.textContent = gate.isFirstRun
+      ? `🔒 Chạy Phân Tích AI (${gate.completed}/${gate.requiredExams} bài — thiếu ${gate.remaining})`
+      : `🔒 Phân Tích AI lại (+${gate.remaining} bài mới · ${gate.completed}/${gate.requiredExams})`;
+    btn.title = gate.isFirstRun
+      ? `Hoàn thành đủ ${DEEP_AI_MIN_FIRST_EXAMS} bài kiểm tra thực tế để mở khóa Phân tích AI lần đầu (Radar/IRT cục bộ vẫn hoạt động 0 token).`
+      : `Cần hoàn thành thêm ${gate.remaining} bài kiểm tra mới (+${DEEP_AI_NEXT_EXAMS_STEP} bài/lần) để chạy lại Phân tích AI.`;
+  } else {
+    btn.textContent = gate.isFirstRun
+      ? '✨ Chạy Phân Tích AI Chuyên Sâu'
+      : `✨ Phân Tích AI Lại (Đã đủ +${DEEP_AI_NEXT_EXAMS_STEP} bài mới)`;
+    btn.title = 'Đã đủ dữ liệu bài làm — bấm để chạy phân tích chuyên sâu bằng Gemini AI.';
+  }
+  return gate;
+}
 let studentAiInited = false;
 
 export function initStudentAiOnce({ toast } = {}) {
@@ -49,18 +131,34 @@ export function initStudentAiOnce({ toast } = {}) {
 
   document.getElementById('btn-run-deep-ai')?.addEventListener('click', async () => {
     const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-run-deep-ai'));
-    if (btn?.disabled) return;
+    const model = getState('aiModel') || hydrateAiModel();
+    const gate = syncDeepAiButtonState(model, selectedRadarSubject);
+    if (!gate?.unlocked || btn?.disabled) {
+      if (gate && !gate.unlocked) {
+        toastFn(
+          gate.isFirstRun
+            ? `Cần hoàn thành đủ ${gate.requiredExams} bài kiểm tra thực tế (hiện có ${gate.completed}/${gate.requiredExams}) để mở khóa Phân tích AI.`
+            : `Cần làm thêm ${gate.remaining} bài kiểm tra mới (${gate.completed}/${gate.requiredExams}) để đánh giá lại bằng AI.`,
+          'info'
+        );
+      }
+      return;
+    }
     if (btn) {
       btn.disabled = true;
       btn.setAttribute('aria-busy', 'true');
+      btn.textContent = '⏳ Đang chạy Phân tích AI...';
     }
     try {
-      await renderNeuroSymbolicTreeAndReasoning({ forceLlm: true });
+      const okLlm = await renderNeuroSymbolicTreeAndReasoning({ forceLlm: true });
+      if (okLlm) {
+        writeLastDeepAiExamCount(selectedRadarSubject, gate.completed);
+      }
     } finally {
       if (btn) {
-        btn.disabled = false;
         btn.removeAttribute('aria-busy');
       }
+      syncDeepAiButtonState(getState('aiModel') || hydrateAiModel(), selectedRadarSubject);
     }
   });
 
@@ -151,6 +249,7 @@ export function renderStudentAiDashboard() {
   const keyInput = /** @type {HTMLInputElement} */ (document.getElementById('input-gemini-key'));
   if (keyInput) keyInput.value = getSavedGeminiKey();
 
+  syncDeepAiButtonState(model, selectedRadarSubject);
   renderNeuroSymbolicTreeAndReasoning({ forceLlm: false });
 
   const axes = SUBJECT_SKILL_AXES[selectedRadarSubject] || SUBJECT_SKILL_AXES.toan;
@@ -328,6 +427,7 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
   const { runDeepCognitiveEvaluation } = await import('../services/knowledge-graph.service.js');
   const evalOut = await runDeepCognitiveEvaluation(model, { forceLlm, subjectId: selectedRadarSubject });
   const { tree, longProfile, sessionDiff, report, engineSource, hasCachedLlm } = evalOut;
+  const llmSucceeded = Boolean(forceLlm && (hasCachedLlm || /gemini|llm|ai/i.test(String(engineSource || ''))));
 
   const axes = longProfile?.axesEma || {
     accuracy: 0.60,
@@ -466,4 +566,5 @@ async function renderNeuroSymbolicTreeAndReasoning({ forceLlm = false } = {}) {
       </details>
     `)
     .join('');
+  return llmSucceeded;
 }

@@ -421,6 +421,8 @@ export async function evaluateQuestionsBatchWithRubric(questions = [], subjectId
       if (qualityFlag === 'key_mismatch') keyMismatches += 1;
       evaluatedMap.set(qId, {
         ...hit,
+        rubricLevel: hit.levelId,
+        aiSuggestedAnswer: hit.aiAnswer,
         qualityFlag,
         diagnosticWeight: LEVEL_DIAGNOSTIC_WEIGHTS[hit.levelId] || 1.5,
         evalSource: 'ai_rubric',
@@ -490,6 +492,8 @@ export async function evaluateQuestionsBatchWithRubric(questions = [], subjectId
 
       const enriched = {
         ...resItem,
+        rubricLevel: resItem.levelId,
+        aiSuggestedAnswer: resItem.aiAnswer,
         qualityFlag,
         diagnosticWeight: LEVEL_DIAGNOSTIC_WEIGHTS[resItem.levelId] || 1.5,
         evalSource: 'ai_rubric',
@@ -502,6 +506,45 @@ export async function evaluateQuestionsBatchWithRubric(questions = [], subjectId
 
   writeLocalRubricCache(localCache);
   return { evaluatedMap, stats: { cachedHits, aiEvaluated, keyMismatches } };
+}
+
+/**
+ * Wrapper On-Demand Rubric & Key-Check cho màn hình xem trước Đề riêng GV (`teacher-lms-view.js`).
+ * Hỗ trợ cả các câu hỏi mới bóc tách chưa có `id`/`key` và trả về kết quả chuẩn hóa theo chỉ số câu.
+ * @param {Array<Object>} questions
+ * @param {string} [subjectId='toan']
+ * @returns {Promise<{results: Array<Object|null>, evaluatedMap: Map<string, Object>, stats: {cachedHits: number, aiEvaluated: number, keyMismatches: number}}>}
+ */
+export async function evaluateQuestionsWithRubric(questions = [], subjectId = 'toan') {
+  if (!Array.isArray(questions) || !questions.length) {
+    return {
+      results: [],
+      evaluatedMap: new Map(),
+      stats: { cachedHits: 0, aiEvaluated: 0, keyMismatches: 0 },
+    };
+  }
+  const keyed = questions.map((q, idx) => {
+    const existingId = String(q?.id || q?.key || '').trim();
+    return existingId ? { q, qId: existingId } : { q: { ...q, id: `__audit_${idx}` }, qId: `__audit_${idx}` };
+  });
+  const { evaluatedMap, stats } = await evaluateQuestionsBatchWithRubric(
+    keyed.map((x) => x.q),
+    subjectId
+  );
+  const results = keyed.map(({ qId }) => {
+    const item = evaluatedMap.get(qId);
+    if (!item) return null;
+    return {
+      rubricLevel: item.rubricLevel || item.levelId || 'TH',
+      aiSuggestedAnswer: item.aiSuggestedAnswer !== undefined ? item.aiSuggestedAnswer : item.aiAnswer,
+      qualityFlag: item.qualityFlag || 'unverified',
+      microTrace: item.microTrace || '',
+      levelId: item.levelId || 'TH',
+      topicId: item.topicId || '',
+      aiConfidence: item.aiConfidence ?? 0,
+    };
+  });
+  return { results, evaluatedMap, stats };
 }
 
 /**

@@ -10,7 +10,7 @@
 
 import { getState, setState, patchState } from '../core/state.js';
 import { navigate, setLeaveGuard } from '../core/router.js';
-import { escapeHtml, renderMathNow, resetMathObserver } from '../core/dom.js';
+import { escapeHtml, renderMathNow, renderSafeRichText, resetMathObserver } from '../core/dom.js';
 import { saveResult } from '../services/history.service.js';
 import { saveSettings } from '../services/profile.service.js';
 import {
@@ -1182,10 +1182,9 @@ function renderResultScreen(result) {
         tutorBtn.textContent = '⏳ Gia sư AI đang phân tích lỗi tư duy...';
         try {
           const explanation = await explainMistakeWithAi(q, detail?.userAnswer, detail);
-          tutorOutput.textContent = explanation;
+          renderSafeRichText(tutorOutput, explanation);
           tutorOutput.hidden = false;
-          delete tutorOutput.dataset.mathRendered;
-          renderMathNow(tutorOutput);
+          renderMathNow(tutorOutput, { force: true });
         } catch (err) {
           tutorOutput.textContent = 'Không thể phân tích lúc này.';
           tutorOutput.hidden = false;

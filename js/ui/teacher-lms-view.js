@@ -256,6 +256,7 @@ function activateTeacherTab(tabKey) {
     }
   } else if (key === 'admin-teachers') {
     renderAdminTeacherRequestsPane().catch(() => {});
+    renderAdminAiHealthCard().catch(() => {});
   } else if (key === 'print-studio') {
     initTeacherPrintStudio({ toast: toastFn });
   }
@@ -275,6 +276,10 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
 
   document.getElementById('btn-refresh-teacher-requests')?.addEventListener('click', () => {
     renderAdminTeacherRequestsPane();
+  });
+
+  document.getElementById('btn-refresh-ai-health')?.addEventListener('click', () => {
+    renderAdminAiHealthCard();
   });
 
   // 1b) Chuyển Tab chuyên biệt trong Không gian Giáo viên
@@ -552,6 +557,10 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     };
     reader.readAsText(file, 'utf-8');
     input.value = '';
+  });
+
+  document.getElementById('btn-audit-custom-exam-rubric')?.addEventListener('click', async () => {
+    await handleAuditCustomExamWithRubric();
   });
 
   document.getElementById('btn-save-publish-custom-exam')?.addEventListener('click', async () => {
@@ -1518,6 +1527,11 @@ async function renderCustomIngestPreview() {
   if (!customIngestQuestions.length) {
     box.hidden = true;
     box.innerHTML = '';
+    const summaryEl = document.getElementById('custom-exam-audit-summary');
+    if (summaryEl) {
+      summaryEl.hidden = true;
+      summaryEl.textContent = '';
+    }
     return;
   }
 
@@ -1595,9 +1609,127 @@ async function renderCustomIngestPreview() {
     textEl.textContent = q.question;
 
     item.append(head, textEl);
+
+    if (q.qualityFlag) {
+      const auditWrap = document.createElement('div');
+      auditWrap.className = 'rubric-audit-row';
+
+      const badge = document.createElement('span');
+      if (q.qualityFlag === 'verified') {
+        badge.className = 'rubric-badge rubric-badge--verified';
+        badge.textContent = `✓ AI xác nhận khớp đáp án (${q.rubricLevel || q.levelId || 'TH'})`;
+      } else if (q.qualityFlag === 'key_mismatch') {
+        badge.className = 'rubric-badge rubric-badge--mismatch';
+        const aiAnsDisplay = formatRubricAnswerDisplay(q, q.aiSuggestedAnswer);
+        badge.textContent = aiAnsDisplay
+          ? `⚠️ AI nghi lệch đáp án (AI giải: ${aiAnsDisplay})`
+          : '⚠️ AI nghi lệch đáp án — hãy kiểm tra lại';
+      } else {
+        badge.className = 'rubric-badge rubric-badge--unverified';
+        badge.textContent = 'ℹ️ Chưa đủ độ tin cậy để khẳng định';
+      }
+      auditWrap.appendChild(badge);
+
+      if (q.qualityFlag === 'key_mismatch' && q.microTrace) {
+        const traceEl = document.createElement('div');
+        traceEl.className = 'rubric-trace';
+        traceEl.textContent = `Nháp AI: ${q.microTrace} — Bấm "✏️ Sửa / Ảnh" để kiểm tra lại đáp án.`;
+        auditWrap.appendChild(traceEl);
+      }
+
+      item.appendChild(auditWrap);
+    }
+
     box.appendChild(item);
   });
   renderKaTeXSafe(box);
+}
+
+function formatRubricAnswerDisplay(q, aiAns) {
+  if (aiAns === null || aiAns === undefined) return '';
+  if (q?.type === 'mcq' || q?.part === 1) {
+    const idx = Number(aiAns);
+    if (Number.isInteger(idx) && idx >= 0 && idx <= 3) return String.fromCharCode(65 + idx);
+    return String(aiAns);
+  }
+  if (q?.type === 'truefalse' || q?.part === 2) {
+    if (Array.isArray(aiAns)) return aiAns.map((v) => (v ? 'Đ' : 'S')).join('-');
+    return String(aiAns);
+  }
+  return Array.isArray(aiAns) ? aiAns.join(' / ') : String(aiAns);
+}
+
+async function handleAuditCustomExamWithRubric() {
+  const rawEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('custom-exam-raw-text'));
+  const subjEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'));
+  const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-audit-custom-exam-rubric'));
+  const summaryEl = document.getElementById('custom-exam-audit-summary');
+
+  if (!customIngestQuestions.length && rawEl?.value?.trim()) {
+    const { parseWordTextToQuestions, reattachDocxImagesToQuestions } = await loadExamIngest();
+    customIngestQuestions = reattachDocxImagesToQuestions(
+      parseWordTextToQuestions(rawEl.value, subjEl?.value || 'toan'),
+      lastDocxImagesMap
+    );
+  }
+
+  if (!customIngestQuestions.length) {
+    toastFn('Hãy dán đề hoặc tải file Word/JSON rồi bóc tách trước khi kiểm tra AI.', 'warning');
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ AI đang giải kiểm chứng ${customIngestQuestions.length} câu...`;
+  }
+  try {
+    const { evaluateQuestionsWithRubric } = await import('../services/difficulty-rubric.service.js');
+    const subjectId = subjEl?.value || 'toan';
+    const { results } = await evaluateQuestionsWithRubric(customIngestQuestions, subjectId);
+
+    let verifiedCount = 0;
+    let mismatchCount = 0;
+    let unverifiedCount = 0;
+
+    customIngestQuestions.forEach((q, idx) => {
+      const r = results[idx];
+      if (!r) {
+        q.qualityFlag = 'unverified';
+        unverifiedCount += 1;
+        return;
+      }
+      q.rubricLevel = r.rubricLevel;
+      q.levelId = r.rubricLevel;
+      q.aiSuggestedAnswer = r.aiSuggestedAnswer;
+      q.qualityFlag = r.qualityFlag;
+      q.microTrace = r.microTrace;
+      if (r.qualityFlag === 'verified') verifiedCount += 1;
+      else if (r.qualityFlag === 'key_mismatch') mismatchCount += 1;
+      else unverifiedCount += 1;
+    });
+
+    await renderCustomIngestPreview();
+
+    if (summaryEl) {
+      summaryEl.hidden = false;
+      summaryEl.className = `rubric-audit-summary${mismatchCount > 0 ? ' is-warning' : ' is-ok'}`;
+      summaryEl.textContent = `Kết quả kiểm tra AI: ✓ ${verifiedCount} khớp đáp án · ⚠️ ${mismatchCount} nghi lệch đáp án · ℹ️ ${unverifiedCount} chưa rõ`;
+    }
+
+    toastFn(
+      mismatchCount > 0
+        ? `⚠️ Phát hiện ${mismatchCount} câu nghi lệch đáp án — xem thẻ màu đỏ để kiểm tra lại!`
+        : `✓ Đã kiểm tra xong ${customIngestQuestions.length} câu, khớp đáp án & đã cập nhật mức độ NB–VDC.`,
+      mismatchCount > 0 ? 'warning' : 'success'
+    );
+  } catch (err) {
+    toastFn(`Không thể chạy AI kiểm tra đáp án: ${err?.message || err}`, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🔍 AI Kiểm tra Đáp án & Phân loại';
+    }
+  }
 }
 
 async function handleSaveAndPublishCustomExam() {
@@ -1685,9 +1817,18 @@ async function renderHarvesterAndErrataConsole() {
   const {
     fetchCandidateQuestions,
     manuallyPromoteOrRejectCandidate,
+    deleteCandidateQuestion,
+    purgeCandidateQuestions,
     fetchQuestionErrataReports,
     applyHotfixFromErrataReport,
+    deleteQuestionErrataReport,
+    purgeQuestionErrataReports,
   } = await loadHarvester();
+
+  const currentModUser = getState('user');
+  const isAdminMod = Boolean(
+    currentModUser && (currentModUser.role === 'admin' || String(currentModUser.email || '').toLowerCase() === ADMIN_EMAIL)
+  );
 
   if (candWrap) {
     const candidates = await fetchCandidateQuestions({});
@@ -1695,6 +1836,34 @@ async function renderHarvesterAndErrataConsole() {
       candWrap.innerHTML = '<p class="muted small">Chưa có câu ứng viên nào. Khi giáo viên đăng Đề riêng và bật cho phép chọn lọc, câu hỏi sẽ xuất hiện tại đây.</p>';
     } else {
       candWrap.innerHTML = '';
+      if (isAdminMod) {
+        const rejectedCount = candidates.filter((c) => String(c.status || '').startsWith('rejected_')).length;
+        if (rejectedCount > 0) {
+          const bar = document.createElement('div');
+          bar.className = 'lms-inline-form';
+          bar.style.marginBottom = '8px';
+          const purgeBtn = document.createElement('button');
+          purgeBtn.type = 'button';
+          purgeBtn.className = 'btn btn--ghost btn--sm';
+          purgeBtn.textContent = `🧹 Dọn ${rejectedCount} câu ứng viên đã loại`;
+          purgeBtn.addEventListener('click', async () => {
+            const ok = await confirmFn({
+              title: 'Dọn kho ứng viên',
+              message: `Xóa vĩnh viễn ${rejectedCount} câu ứng viên bị loại khỏi hệ thống?`,
+            });
+            if (!ok) return;
+            try {
+              const res = await purgeCandidateQuestions();
+              toastFn(`🧹 Đã dọn ${res.deleted} câu ứng viên bị loại.`, 'success');
+              await renderTeacherLmsScreen();
+            } catch (err) {
+              toastFn(err.message || 'Không thể dọn kho ứng viên.', 'error');
+            }
+          });
+          bar.appendChild(purgeBtn);
+          candWrap.appendChild(bar);
+        }
+      }
       candidates.slice(0, 20).forEach((c) => {
         const row = document.createElement('div');
         row.className = 'blueprint-draft-item';
@@ -1731,9 +1900,7 @@ async function renderHarvesterAndErrataConsole() {
         if (textDiv) textDiv.textContent = c.questionData?.question || c.decisionNote || '';
 
         const act = row.querySelector('.cand-actions');
-        const currentUser = getState('user');
-        const isAdminUser = currentUser && (currentUser.role === 'admin' || String(currentUser.email || '').toLowerCase() === ADMIN_EMAIL);
-        if (act && isAdminUser && (c.status === 'review_needed' || c.status === 'candidate')) {
+        if (act && isAdminMod && (c.status === 'review_needed' || c.status === 'candidate')) {
           const okBtn = document.createElement('button');
           okBtn.type = 'button';
           okBtn.className = 'btn btn--primary btn--sm';
@@ -1749,6 +1916,28 @@ async function renderHarvesterAndErrataConsole() {
           });
           act.appendChild(okBtn);
         }
+        if (act && isAdminMod) {
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn--ghost btn--sm';
+          delBtn.textContent = '🗑️ Xóa';
+          delBtn.title = 'Xóa vĩnh viễn câu ứng viên này (Chỉ Admin)';
+          delBtn.addEventListener('click', async () => {
+            const ok = await confirmFn({
+              title: 'Xóa câu ứng viên',
+              message: `Xóa vĩnh viễn câu ứng viên ${c.id}?`,
+            });
+            if (!ok) return;
+            try {
+              await deleteCandidateQuestion(c.id);
+              toastFn(`🗑️ Đã xóa câu ứng viên ${c.id}.`, 'success');
+              await renderTeacherLmsScreen();
+            } catch (err) {
+              toastFn(err.message || 'Không thể xóa câu ứng viên.', 'error');
+            }
+          });
+          act.appendChild(delBtn);
+        }
         candWrap.appendChild(row);
       });
     }
@@ -1757,15 +1946,44 @@ async function renderHarvesterAndErrataConsole() {
   if (errWrap) {
     const reports = await fetchQuestionErrataReports();
     const openReports = reports.filter((r) => r.status !== 'resolved');
+    const resolvedCount = reports.length - openReports.length;
+    errWrap.innerHTML = '';
+
+    if (isAdminMod && resolvedCount > 0) {
+      const bar = document.createElement('div');
+      bar.className = 'lms-inline-form';
+      bar.style.marginBottom = '8px';
+      const purgeRepBtn = document.createElement('button');
+      purgeRepBtn.type = 'button';
+      purgeRepBtn.className = 'btn btn--ghost btn--sm';
+      purgeRepBtn.textContent = `🧹 Dọn ${resolvedCount} báo lỗi đã xử lý`;
+      purgeRepBtn.addEventListener('click', async () => {
+        const ok = await confirmFn({
+          title: 'Dọn báo lỗi đã xử lý',
+          message: `Xóa vĩnh viễn ${resolvedCount} báo lỗi đã xử lý khỏi hệ thống?`,
+        });
+        if (!ok) return;
+        try {
+          const res = await purgeQuestionErrataReports({ includeOpen: false });
+          toastFn(`🧹 Đã dọn ${res.deleted} báo lỗi đã xử lý.`, 'success');
+          await renderTeacherLmsScreen();
+        } catch (err) {
+          toastFn(err.message || 'Không thể dọn báo lỗi.', 'error');
+        }
+      });
+      bar.appendChild(purgeRepBtn);
+      errWrap.appendChild(bar);
+    }
+
     if (!openReports.length) {
-      errWrap.innerHTML = '<p class="muted small">Không có báo lỗi câu hỏi nào đang chờ xử lý.</p>';
+      const emptyP = document.createElement('p');
+      emptyP.className = 'muted small';
+      emptyP.textContent = 'Không có báo lỗi câu hỏi nào đang chờ xử lý.';
+      errWrap.appendChild(emptyP);
     } else {
-      errWrap.innerHTML = '';
       openReports.slice(0, 15).forEach((rep) => {
         const card = document.createElement('div');
         card.className = 'blueprint-draft-item';
-        const currentUserForErr = getState('user');
-        const isAdminForErr = currentUserForErr && (currentUserForErr.role === 'admin' || String(currentUserForErr.email || '').toLowerCase() === ADMIN_EMAIL);
         card.innerHTML = `
           <div class="blueprint-draft-item__head">
             <div>
@@ -1774,7 +1992,7 @@ async function renderHarvesterAndErrataConsole() {
             </div>
           </div>
           <div class="small muted rep-note"></div>
-          ${isAdminForErr ? `<div class="lms-inline-form" style="margin-top:4px">
+          ${isAdminMod ? `<div class="lms-inline-form" style="margin-top:4px">
             <input type="text" class="input rep-topic" value="${escapeHtml(rep.currentTopicId || '')}" placeholder="Mã CĐ (VD: HHKG)" style="max-width:110px" />
             <select class="input rep-level" style="max-width:85px">
               <option value="NB">NB</option>
@@ -1783,6 +2001,7 @@ async function renderHarvesterAndErrataConsole() {
               <option value="VDC">VDC</option>
             </select>
             <button type="button" class="btn btn--primary btn--sm btn-apply-hotfix">⚡ Cập nhật nóng</button>
+            <button type="button" class="btn btn--ghost btn--sm btn-delete-report" title="Xóa vĩnh viễn báo lỗi này">🗑️ Xóa</button>
           </div>` : '<p class="small muted" style="margin:4px 0 0">Đang chờ Admin kiểm duyệt &amp; cập nhật kho chung.</p>'}
         `;
         const noteEl = card.querySelector('.rep-note');
@@ -1799,6 +2018,21 @@ async function renderHarvesterAndErrataConsole() {
             await renderTeacherLmsScreen();
           } catch (err) {
             toastFn(err.message || 'Lỗi cập nhật nóng.', 'error');
+          }
+        });
+
+        card.querySelector('.btn-delete-report')?.addEventListener('click', async () => {
+          const ok = await confirmFn({
+            title: 'Xóa báo lỗi câu hỏi',
+            message: `Xóa vĩnh viễn báo lỗi cho câu ${rep.questionId}?`,
+          });
+          if (!ok) return;
+          try {
+            await deleteQuestionErrataReport(rep.id);
+            toastFn(`🗑️ Đã xóa báo lỗi câu ${rep.questionId}.`, 'success');
+            await renderTeacherLmsScreen();
+          } catch (err) {
+            toastFn(err.message || 'Không thể xóa báo lỗi.', 'error');
           }
         });
 
@@ -3545,6 +3779,10 @@ function initQuestionEditorEvents() {
     }
     delete nextQ.missingAnswer;
     delete nextQ.answerWarning;
+    delete nextQ.qualityFlag;
+    delete nextQ.aiSuggestedAnswer;
+    delete nextQ.microTrace;
+    delete nextQ.rubricLevel;
 
     if (qeEditingIndex >= 0) {
       customIngestQuestions[qeEditingIndex] = nextQ;
@@ -3561,6 +3799,84 @@ function initQuestionEditorEvents() {
 /* --------------------------------------------------------------------------
    ADMIN: PHÊ DUYỆT & QUẢN LÝ YÊU CẦU CẤP QUYỀN GIÁO VIÊN
    -------------------------------------------------------------------------- */
+
+async function renderAdminAiHealthCard() {
+  const card = document.getElementById('admin-ai-health-card');
+  const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-refresh-ai-health'));
+  const user = getState('user');
+  if (!card || !isAdminEmail(user?.email)) return;
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang kiểm tra...';
+  }
+  try {
+    const { fetchWorkerHealth } = await import('../core/ai-config.js');
+    const res = await fetchWorkerHealth();
+    card.replaceChildren();
+
+    if (!res.reachable || !res.data) {
+      const pill = document.createElement('div');
+      pill.className = 'ai-health-pill is-red';
+      pill.textContent = `🔴 Không kết nối được Worker (/health): ${res.error || 'Lỗi không xác định'}`;
+      card.appendChild(pill);
+      return;
+    }
+
+    const d = res.data;
+    const kp = d.keyPool || {};
+    const configured = Number(kp.configuredSlots) || 0;
+    const healthy = Number(kp.healthySlots) || 0;
+    const cooling = Number(kp.coolingSlots) || 0;
+
+    let stateCls = 'is-red';
+    let stateLabel = '🔴 Cụm AI đang lỗi / chưa có API Key khỏe';
+    if (d.ok && healthy >= 2 && cooling === 0) {
+      stateCls = 'is-green';
+      stateLabel = '🟢 Cụm AI 2-Key hoạt động tối ưu';
+    } else if (d.ok && healthy >= 1) {
+      stateCls = 'is-yellow';
+      stateLabel = cooling > 0
+        ? `🟡 Hoạt động dự phòng (${cooling} khe đang cooldown)`
+        : '🟡 Chỉ có 1 khe API Key đang cấu hình';
+    }
+
+    const pill = document.createElement('div');
+    pill.className = `ai-health-pill ${stateCls}`;
+    pill.textContent = `${stateLabel} · ${res.latencyMs}ms${res.colo ? ` (${res.colo})` : ''}`;
+
+    const grid = document.createElement('div');
+    grid.className = 'ai-health-grid';
+
+    const stats = [
+      { k: 'Khe API Key khỏe', v: `${healthy} / ${configured} (cooldown: ${cooling})` },
+      { k: 'KV Cache (AI_CACHE_KV)', v: d.kvBound ? '✓ Đã gắn kết' : '✕ Chưa gắn' },
+      { k: 'Model chính', v: String(d.defaultModel || '—') },
+      { k: 'Phiên bản Worker', v: String(d.version || '—') },
+    ];
+    stats.forEach(({ k, v }) => {
+      const box = document.createElement('div');
+      box.className = 'ai-health-stat';
+      const label = document.createElement('span');
+      label.className = 'ai-health-stat__label';
+      label.textContent = k;
+      const val = document.createElement('strong');
+      val.className = 'ai-health-stat__value';
+      val.textContent = v;
+      box.append(label, val);
+      grid.appendChild(box);
+    });
+
+    card.append(pill, grid);
+  } catch (err) {
+    card.textContent = `Không thể đọc trạng thái Worker: ${err?.message || err}`;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '↻ Kiểm tra ngay';
+    }
+  }
+}
 
 async function renderAdminTeacherRequestsPane() {
   const container = document.getElementById('admin-teacher-requests-list');

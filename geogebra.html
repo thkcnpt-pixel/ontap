@@ -431,7 +431,9 @@
 
       const params = new URLSearchParams(window.location.search);
       const rawTitle = params.get('title') || 'Mô hình tương tác GeoGebra';
-      const rawApp = params.get('app') === '3d' ? '3d' : 'classic';
+      const explicitApp = (params.get('app') || '').toLowerCase();
+      const rawApp = explicitApp === '3d' ? '3d' : 'classic';
+      const is3dBadge = rawApp === '3d' || /\b3d\b|không gian|oxyz|lăng trụ|hình chóp|mặt cầu/i.test(rawTitle);
 
       const titleEl = document.getElementById('ggb-title');
       const badgeEl = document.getElementById('ggb-mode-badge');
@@ -442,9 +444,9 @@
       document.title = rawTitle + ' · GeoGebra | Dev by Thkc';
 
       const badgeLabel = document.createElement('span');
-      badgeLabel.textContent = rawApp === '3d' ? 'GeoGebra 3D' : 'GeoGebra 2D';
+      badgeLabel.textContent = is3dBadge ? 'GeoGebra 3D' : (explicitApp === '2d' ? 'GeoGebra 2D' : 'GeoGebra Tương tác');
       badgeEl.replaceChildren(
-        createLucideSvg(rawApp === '3d' ? BOX_NODES : SHAPES_NODES, 'ui-icon--sm'),
+        createLucideSvg(is3dBadge ? BOX_NODES : SHAPES_NODES, 'ui-icon--sm'),
         badgeLabel
       );
 

@@ -752,3 +752,154 @@
   font-size: 0.78rem;
   line-height: 1.35;
 }
+
+/* On-Demand AI Rubric & Key-Check Audit (GĐ 1) */
+.custom-exam-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rubric-audit-summary {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-alt, rgba(255, 255, 255, 0.04));
+  color: var(--c-text);
+}
+
+.rubric-audit-summary.is-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+}
+
+.rubric-audit-summary.is-warning {
+  border-color: rgba(239, 68, 68, 0.5);
+  background: rgba(239, 68, 68, 0.12);
+  color: #f87171;
+}
+
+.rubric-audit-row {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rubric-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.rubric-badge--verified {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #34d399;
+}
+
+.rubric-badge--mismatch {
+  background: rgba(239, 68, 68, 0.15);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  color: #f87171;
+}
+
+.rubric-badge--unverified {
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: var(--c-text-muted);
+}
+
+.rubric-trace {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  background: rgba(239, 68, 68, 0.08);
+  border-left: 3px solid #ef4444;
+  color: var(--c-text);
+}
+
+[data-theme="light"] .rubric-audit-summary.is-ok,
+[data-theme="light"] .rubric-badge--verified {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+[data-theme="light"] .rubric-audit-summary.is-warning,
+[data-theme="light"] .rubric-badge--mismatch {
+  color: #b91c1c;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+/* Admin AI 2-Key Health Telemetry Card (GĐ 2) */
+.ai-health-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-health-pill {
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  border: 1px solid var(--c-border);
+}
+
+.ai-health-pill.is-green {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #34d399;
+}
+
+.ai-health-pill.is-yellow {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.ai-health-pill.is-red {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #f87171;
+}
+
+.ai-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.ai-health-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--c-border);
+  background: var(--c-surface-alt, rgba(255, 255, 255, 0.03));
+}
+
+.ai-health-stat__label {
+  font-size: 0.74rem;
+  color: var(--c-text-muted);
+}
+
+.ai-health-stat__value {
+  font-size: 0.86rem;
+  color: var(--c-text);
+}
+
+[data-theme="light"] .ai-health-pill.is-green { color: #047857; }
+[data-theme="light"] .ai-health-pill.is-yellow { color: #b45309; }
+[data-theme="light"] .ai-health-pill.is-red { color: #b91c1c; }

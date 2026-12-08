@@ -67,6 +67,57 @@ export function saveGeminiKey(apiKey) {
 }
 
 /**
+ * Kiểm tra sức khỏe cụm AI 2-Key trên Cloudflare Worker (`GET /health`, 0 tốn quota, 0 lộ bí mật).
+ * @param {{timeoutMs?: number}} [opts]
+ * @returns {Promise<{reachable: boolean, status?: number, latencyMs: number, colo?: string, data?: Object, error?: string}>}
+ */
+export async function fetchWorkerHealth({ timeoutMs = 6000 } = {}) {
+  const baseUrl = String(getSavedAiProxyUrl() || DEFAULT_AI_PROXY_URL).trim().replace(/\/+$/, '');
+  if (!baseUrl) {
+    return { reachable: false, latencyMs: 0, error: 'Chưa cấu hình URL Cloudflare Worker.' };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { reachable: false, latencyMs: 0, error: 'Thiết bị đang ngoại tuyến (Offline).' };
+  }
+
+  const startedAt = Date.now();
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+  try {
+    const res = await fetch(`${baseUrl}/health`, {
+      method: 'GET',
+      cache: 'no-store',
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const latencyMs = Date.now() - startedAt;
+    const colo = res.headers?.get?.('X-AI-Colo') || '';
+    if (!res.ok) {
+      return {
+        reachable: false,
+        status: res.status,
+        latencyMs,
+        colo,
+        error: `Worker trả về HTTP ${res.status}`,
+      };
+    }
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data !== 'object') {
+      return { reachable: false, status: res.status, latencyMs, colo, error: 'Phản hồi /health không phải JSON hợp lệ.' };
+    }
+    return { reachable: true, status: res.status, latencyMs, colo, data };
+  } catch (err) {
+    return {
+      reachable: false,
+      latencyMs: Date.now() - startedAt,
+      error: err?.name === 'AbortError' ? 'Quá thời gian chờ (timeout).' : (err?.message || 'Lỗi mạng.'),
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
  * Gọi Gemini (qua Cloudflare Worker Proxy hoặc 1 Direct Key duy nhất) kèm Simple Retry khi gặp 429/503.
  * @param {'explain-question'|'analyze-progress'|'parse-exam'|'evaluate-rubric'|'general'} action
  * @param {Object} geminiPayload

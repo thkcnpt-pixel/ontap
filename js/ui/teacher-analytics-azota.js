@@ -529,13 +529,22 @@ export function renderStudentAttemptSheetHtml({
       }).join('')
     : '<p class="muted small" style="padding:10px">Không có câu hỏi nào khớp bộ lọc.</p>';
 
+  const antiCheat = buildAntiCheatSummary(sub.tabSwitches, sub.focusLossCount);
+  const antiCheatKpiCls = antiCheat.level === 'high'
+    ? ' anticheat-kpi--high'
+    : (antiCheat.level === 'warn' ? ' anticheat-kpi--warn' : '');
+  const antiCheatBannerHtml = antiCheat.level !== 'clean'
+    ? `<div class="anticheat-banner anticheat-banner--${antiCheat.level}" role="status">${escapeHtml(antiCheat.label)} — Kiểm tra các câu làm quá nhanh (&lt;5s) bên dưới để đối chiếu.</div>`
+    : '';
+
   return `
     <div class="analytics-kpi-grid" style="margin-bottom:10px">
       <div class="analytics-kpi-card"><small>Điểm số</small><strong>${displayScore} đ</strong></div>
       <div class="analytics-kpi-card"><small>Đúng / Tổng</small><strong>${Number(sub.correct) || 0}/${Number(sub.total) || questions.length}</strong></div>
       <div class="analytics-kpi-card"><small>Thời gian làm</small><strong>${durStr}</strong></div>
-      <div class="analytics-kpi-card"><small>Rời màn hình</small><strong>${Number(sub.tabSwitches) || 0} lần</strong></div>
+      <div class="analytics-kpi-card${antiCheatKpiCls}"><small>Giám sát chuyển tab</small><strong>${escapeHtml(antiCheat.detail)}</strong></div>
     </div>
+    ${antiCheatBannerHtml}
     ${attemptsHtml}
     ${gridHtml}
     <div class="azota-sheet-filters">
@@ -545,6 +554,43 @@ export function renderStudentAttemptSheetHtml({
     </div>
     <div class="azota-sheet-list">${itemsHtml}</div>
   `;
+}
+
+/**
+ * Phân loại mức độ cảnh báo gian lận chuyển tab / mất tiêu điểm cho bảng giám sát Azota.
+ * @param {number} tabSwitches
+ * @param {number} focusLossCount
+ * @returns {{level: 'clean'|'warn'|'high', tabSwitches: number, focusLossCount: number, label: string, detail: string}}
+ */
+export function buildAntiCheatSummary(tabSwitches = 0, focusLossCount = 0) {
+  const tabs = Math.max(0, Math.floor(Number(tabSwitches) || 0));
+  const focus = Math.max(0, Math.floor(Number(focusLossCount) || 0));
+  const detail = focus > 0 ? `${tabs} chuyển tab · ${focus} mất tiêu điểm` : `${tabs} lần rời tab`;
+  if (tabs >= 3 || tabs + focus >= 5) {
+    return {
+      level: 'high',
+      tabSwitches: tabs,
+      focusLossCount: focus,
+      label: `🚨 Cảnh báo cao (${detail})`,
+      detail,
+    };
+  }
+  if (tabs >= 1 || focus >= 2) {
+    return {
+      level: 'warn',
+      tabSwitches: tabs,
+      focusLossCount: focus,
+      label: `⚠️ Cần lưu ý (${detail})`,
+      detail,
+    };
+  }
+  return {
+    level: 'clean',
+    tabSwitches: 0,
+    focusLossCount: focus,
+    label: '✓ Ổn định (0 lần)',
+    detail: '0 lần rời tab',
+  };
 }
 
 /**
@@ -992,6 +1038,11 @@ export function renderStudent360ModalHtml({ profile, filterMode = 'all' }) {
     `
     : '';
 
+  const profileAntiCheat = buildAntiCheatSummary(profile.totalTabSwitches, profile.totalFocusLoss || 0);
+  const profileAcCls = profileAntiCheat.level === 'high'
+    ? ' anticheat-kpi--high'
+    : (profileAntiCheat.level === 'warn' ? ' anticheat-kpi--warn' : '');
+
   return `
     <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin-bottom:10px">
       <button type="button" class="btn btn--primary btn--sm" data-s360-action="copy-zalo">📋 Copy báo cáo Zalo Phụ huynh</button>
@@ -1001,7 +1052,7 @@ export function renderStudent360ModalHtml({ profile, filterMode = 'all' }) {
       <div class="analytics-kpi-card"><small>Lớp &amp; Xếp hạng</small><strong>${escapeHtml(profile.className || 'Tự do')}${profile.rank ? ` (#${profile.rank}/${profile.classSize})` : ''}</strong></div>
       <div class="analytics-kpi-card"><small>Điểm TB tích lũy</small><strong>${Number.isFinite(profile.avgScore) ? `${profile.avgScore} đ` : '—'}</strong></div>
       <div class="analytics-kpi-card"><small>Đã nộp / Nợ bài</small><strong>${doneCount} nộp · ${missCount} nợ</strong></div>
-      <div class="analytics-kpi-card"><small>Tổng rời tab</small><strong>${profile.totalTabSwitches || 0} lần</strong></div>
+      <div class="analytics-kpi-card${profileAcCls}"><small>Tổng rời tab</small><strong>${escapeHtml(profileAntiCheat.label)}</strong></div>
     </div>
     ${chartSvg}
     ${weakHtml}

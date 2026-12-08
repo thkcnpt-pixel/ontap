@@ -34,12 +34,43 @@ import {
 } from '../core/ai-config.js';
 import { isOnline, withTimeout, enqueue, registerFlusher } from './offline.service.js';
 import { loadQuestions, inferTopicFromQuestion, getSubjectTopicsMeta } from './data.service.js';
-import {
-  computeUnifiedSubjectTheta,
-  thetaToScore10,
-  normalizeQuestionTimes,
-  ensureSubjectLongitudinalProfile,
-} from './knowledge-graph.service.js';
+
+function ensureSubjectLongitudinalLite(model, subj, createIfMissing = false) {
+  const empty = {
+    longitudinal: { testsCompleted: 0, knowledgeNodes: {}, lastSessionDiff: null },
+    graphTopicStats: {},
+    graphOpStats: {
+      modeling: { attempts: 0, correct: 0 },
+      calculation: { attempts: 0, correct: 0 },
+      spatial: { attempts: 0, correct: 0 },
+    },
+  };
+  if (!model || typeof model !== 'object') return empty;
+  if (!createIfMissing && (!model.subjects || !model.subjects[subj])) {
+    if (subj === 'toan' && model.longitudinal && (model.longitudinal.testsCompleted || 0) > 0) {
+      return {
+        longitudinal: model.longitudinal,
+        graphTopicStats: model.graphTopicStats || {},
+        graphOpStats: model.graphOpStats || empty.graphOpStats,
+      };
+    }
+    return empty;
+  }
+  const br = model.subjects?.[subj];
+  if (br && typeof br === 'object') {
+    if (!br.longitudinal || typeof br.longitudinal !== 'object') {
+      br.longitudinal = subj === 'toan' && model.longitudinal ? { ...model.longitudinal } : { ...empty.longitudinal };
+    }
+    if (!br.graphTopicStats || typeof br.graphTopicStats !== 'object') {
+      br.graphTopicStats = subj === 'toan' && model.graphTopicStats ? { ...model.graphTopicStats } : {};
+    }
+    if (!br.graphOpStats || typeof br.graphOpStats !== 'object') {
+      br.graphOpStats = subj === 'toan' && model.graphOpStats ? { ...model.graphOpStats } : { ...empty.graphOpStats };
+    }
+    return br;
+  }
+  return empty;
+}
 
 const AI_STORAGE_PREFIX = 'thkc_ai_model_';
 const LOCAL_TEACHER_EXAMS_KEY = 'thkc_teacher_custom_exams_v1';
@@ -331,7 +362,7 @@ export function getSubjectAiProfile(model, subjectId = 'toan', { createIfMissing
   } else {
     model.subjects[subj] = normalizeBranchShape(model.subjects[subj]);
   }
-  ensureSubjectLongitudinalProfile(model, subj, { createIfMissing });
+  ensureSubjectLongitudinalLite(model, subj, createIfMissing);
   return model.subjects[subj];
 }
 
@@ -611,7 +642,8 @@ export async function updateAiModelAfterQuiz(fullResult) {
   }
 
   const now = Date.now();
-  const normalizedTimes = normalizeQuestionTimes(
+  const kg = await import('./knowledge-graph.service.js');
+  const normalizedTimes = kg.normalizeQuestionTimes(
     questions,
     details,
     fullResult.timePerQuestion || {},
@@ -817,15 +849,14 @@ export async function updateAiModelAfterQuiz(fullResult) {
 
   // 4) Cập nhật Đồ thị tri thức dọc & thống nhất 1 thước đo năng lực Theta duy nhất
   try {
-    const { updateKnowledgeGraphFromQuiz } = await import('./knowledge-graph.service.js');
-    await updateKnowledgeGraphFromQuiz(fullResult, model, inferCognitiveLevel);
+    await kg.updateKnowledgeGraphFromQuiz(fullResult, model, inferCognitiveLevel);
   } catch (err) {
     console.warn('[ai] Cập nhật Longitudinal Knowledge Graph lỗi:', err);
   }
 
-  const longBranch = ensureSubjectLongitudinalProfile(model, subj, { createIfMissing: true });
-  branch.theta = computeUnifiedSubjectTheta(longBranch.longitudinal);
-  branch.predictedScore10 = thetaToScore10(branch.theta);
+  const longBranch = kg.ensureSubjectLongitudinalProfile(model, subj, { createIfMissing: true });
+  branch.theta = kg.computeUnifiedSubjectTheta(longBranch.longitudinal);
+  branch.predictedScore10 = kg.thetaToScore10(branch.theta);
   branch.confidence = Math.round(Math.min(0.98, 0.25 + 0.73 * (1 - Math.exp(-branch.totalQuestionsAnswered / 60))) * 100) / 100;
   branch.updatedAt = now;
 
@@ -879,7 +910,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
 export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = []) {
   const subj = String(fullResult.subjectId || 'toan').toLowerCase();
   const branch = getSubjectAiProfile(model, subj, { createIfMissing: false });
-  const longProfile = ensureSubjectLongitudinalProfile(model, subj, { createIfMissing: false }).longitudinal;
+  const longProfile = ensureSubjectLongitudinalLite(model, subj, false).longitudinal;
 
   const topArchetypes = sessionArchetypes
     .sort((a, b) => b[1] - a[1])

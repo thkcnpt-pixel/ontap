@@ -20,6 +20,7 @@
  * Dev by Thkc
  */
 
+const WORKER_VERSION = 'dual-key-v1';
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const FALLBACK_MODEL = 'gemini-3.6-flash';
 const SECONDARY_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
@@ -233,7 +234,7 @@ function isAllowedOrigin(origin, env) {
 function buildCorsHeaders(origin, allowed) {
   return {
     'Access-Control-Allow-Origin': allowed ? origin : 'https://onluyendevbythkc.click',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Expose-Headers': 'X-AI-Cache, X-AI-Key-Slot, X-AI-Upstream-Reason, X-AI-Colo, Retry-After',
     'Vary': 'Origin',
@@ -419,6 +420,39 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: originOk ? 204 : 403, headers: corsHeaders });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/health') {
+      const pool = resolveApiKeyPool(env);
+      const now = Date.now();
+      let coolingSlots = 0;
+      for (let i = 0; i < pool.length; i += 1) {
+        if ((keyCooldownUntil.get(i) || 0) > now) coolingSlots += 1;
+      }
+      const configuredSlots = pool.length;
+      const healthySlots = Math.max(0, configuredSlots - coolingSlots);
+      const cfColo = request?.cf?.colo ? String(request.cf.colo) : '';
+      return jsonResponse(
+        {
+          ok: healthySlots > 0,
+          version: WORKER_VERSION,
+          defaultModel: DEFAULT_MODEL,
+          fallbackModels: [FALLBACK_MODEL, SECONDARY_FALLBACK_MODEL],
+          keyPool: {
+            configuredSlots,
+            healthySlots,
+            coolingSlots,
+          },
+          kvBound: Boolean(env?.AI_CACHE_KV),
+          timestamp: now,
+        },
+        200,
+        corsHeaders,
+        {
+          'Cache-Control': 'no-store',
+          ...(cfColo ? { 'X-AI-Colo': cfColo } : {}),
+        }
+      );
     }
 
     if (request.method !== 'POST') {

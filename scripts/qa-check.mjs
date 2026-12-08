@@ -493,6 +493,100 @@ await check('knowledge-graph, ai-diagnostic, offline dead-letter & ai-config dia
   assert.equal(typeof getLastAiCallDiagnostic().ok, 'boolean');
 });
 
+await check('Vòng 2 [Regression]: 12 câu remedial, draft.questions, missingAnswer Phần III & Worker 400/placement', () => {
+  // 1. 12 câu remedial
+  const aiDiagSrc = fs.readFileSync(path.join(ROOT, 'js/services/ai-diagnostic.service.js'), 'utf8');
+  const aiDashSrc = fs.readFileSync(path.join(ROOT, 'js/ui/ai-lms-dashboard.js'), 'utf8');
+  assert.ok(
+    aiDiagSrc.includes('targetCount = 12'),
+    'generateAdaptiveRemedialQuiz không còn mặc định 12 câu'
+  );
+  assert.ok(
+    aiDashSrc.includes('generateAdaptiveRemedialQuiz(subjectId, 12)'),
+    'ai-lms-dashboard.js không gọi generateAdaptiveRemedialQuiz với 12 câu'
+  );
+
+  // 2. draft.questions khôi phục F5 Tự luyện
+  const ctrlSrc = fs.readFileSync(path.join(ROOT, 'js/quiz/controller.js'), 'utf8');
+  assert.ok(
+    ctrlSrc.includes('Array.isArray(draft.questions)') && ctrlSrc.includes('prepared = draft.questions'),
+    'controller.js thiếu cơ chế khôi phục draft.questions khi F5'
+  );
+
+  // 3. missingAnswer Phần III (thiếu đáp án phải cảnh báo; đủ đáp án phải sạch cờ)
+  const p3Missing = parseWordTextToQuestions('PHẦN III.\nCâu 1. Tính $\\int_0^1 3x^2\\,dx$.', 'toan');
+  assert.equal(p3Missing.length, 1);
+  assert.equal(p3Missing[0].missingAnswer, true, 'Câu Phần III thiếu đáp án không bị gắn cờ missingAnswer');
+  assert.equal(p3Missing[0].answer.length, 0, 'Câu Phần III thiếu đáp án phải có mảng answer rỗng');
+
+  const p3Valid = parseWordTextToQuestions('PHẦN III.\nCâu 1. Tính $\\int_0^1 3x^2\\,dx$.\nĐáp án: 3/4', 'toan');
+  assert.equal(p3Valid.length, 1);
+  assert.ok(!p3Valid[0].missingAnswer, 'Câu Phần III có đáp án vẫn bị gắn cờ missingAnswer');
+  assert.ok(p3Valid[0].answer.includes('3/4'), 'Câu Phần III không giữ đáp án phân số 3/4');
+
+  // 4. Worker 400 payload sanitization, failover & pinned region
+  const workerSrc = fs.readFileSync(path.join(ROOT, 'cloudflare-worker/gemini-proxy.js'), 'utf8');
+  const wranglerSrc = fs.readFileSync(path.join(ROOT, 'cloudflare-worker/wrangler.jsonc'), 'utf8');
+  assert.ok(workerSrc.includes("FALLBACK_MODEL = 'gemini-3.6-flash'"), 'Worker FALLBACK_MODEL phải là gemini-3.6-flash');
+  assert.ok(workerSrc.includes('delete existingCfg.temperature') && workerSrc.includes('delete existingCfg.topP'), 'Worker chưa lọc temperature/topP cho Gemini 3.5+/3.6');
+  assert.ok(workerSrc.includes('thinkingBudget === 0') && workerSrc.includes('delete existingCfg.thinkingConfig'), 'Worker chưa loại thinkingBudget: 0 gây HTTP 400');
+  assert.ok(workerSrc.includes('if (res.status === 400)') && workerSrc.includes('X-AI-Colo'), 'Worker thiếu failover 400 hoặc header X-AI-Colo');
+  assert.ok(wranglerSrc.includes('"region": "gcp:us-west1"'), 'wrangler.jsonc chưa cố định placement.region = gcp:us-west1');
+});
+
+await check('Phần II [Regression]: Lazy KG, Rubric 1-chạm, Worker /health zero-secret, Admin cleanup, Azota & Gate 5/+3', async () => {
+  // 1. Lazy-load knowledge-graph.service.js (0 static import từ ai-diagnostic)
+  const aiDiagSrc = fs.readFileSync(path.join(ROOT, 'js/services/ai-diagnostic.service.js'), 'utf8');
+  assert.ok(!aiDiagSrc.includes("from './knowledge-graph.service.js'"), 'ai-diagnostic.service.js vẫn static import knowledge-graph.service.js');
+
+  // 2. GĐ 1: Rubric 1-chạm
+  const rubricMod = await imp('js/services/difficulty-rubric.service.js');
+  assert.equal(typeof rubricMod.evaluateQuestionsWithRubric, 'function', 'Thiếu export evaluateQuestionsWithRubric');
+  const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('id="btn-audit-custom-exam-rubric"'), 'Thiếu nút #btn-audit-custom-exam-rubric trong index.html');
+
+  // 3. GĐ 2: Worker GET /health zero-secret contract
+  const { default: worker } = await imp('cloudflare-worker/gemini-proxy.js');
+  const hRes = await worker.fetch(
+    new Request('https://thkc-gemini-proxy.thkc-ontap.workers.dev/health', {
+      method: 'GET',
+      headers: { Origin: 'https://onluyendevbythkc.click' },
+    }),
+    { GEMINI_API_KEY: 'secret_qa_k1', GEMINI_API_KEY_2: 'secret_qa_k2', AI_CACHE_KV: {} },
+    {}
+  );
+  assert.equal(hRes.status, 200, 'Worker GET /health không trả 200');
+  const hText = await hRes.text();
+  assert.ok(!hText.includes('secret_qa_'), 'Worker GET /health bị lộ API key!');
+  const hJson = JSON.parse(hText);
+  assert.equal(hJson.ok, true);
+  assert.equal(hJson.keyPool?.configuredSlots, 2);
+  assert.equal(hJson.keyPool?.healthySlots, 2);
+  assert.equal(hJson.kvBound, true);
+
+  // 4. GĐ 3: Admin cleanup exports
+  const harvesterMod = await imp('js/services/question-harvester.service.js');
+  assert.equal(typeof harvesterMod.deleteCandidateQuestion, 'function');
+  assert.equal(typeof harvesterMod.purgeCandidateQuestions, 'function');
+  assert.equal(typeof harvesterMod.deleteQuestionErrataReport, 'function');
+  assert.equal(typeof harvesterMod.purgeQuestionErrataReports, 'function');
+
+  // 5. GĐ 4: Azota anti-cheat severity
+  const azotaMod = await imp('js/ui/teacher-analytics-azota.js');
+  assert.equal(azotaMod.buildAntiCheatSummary(0, 0).level, 'clean');
+  assert.equal(azotaMod.buildAntiCheatSummary(1, 0).level, 'warn');
+  assert.equal(azotaMod.buildAntiCheatSummary(3, 2).level, 'high');
+
+  // 6. GĐ 5: Khóa nút Phân tích AI mốc 5 bài đầu / +3 bài mỗi lần sau
+  const studentAiMod = await imp('js/ui/student-ai-view.js');
+  assert.equal(studentAiMod.evaluateDeepAiGate(4, null).unlocked, false);
+  assert.equal(studentAiMod.evaluateDeepAiGate(4, null).remaining, 1);
+  assert.equal(studentAiMod.evaluateDeepAiGate(5, null).unlocked, true);
+  assert.equal(studentAiMod.evaluateDeepAiGate(7, 5).unlocked, false);
+  assert.equal(studentAiMod.evaluateDeepAiGate(7, 5).remaining, 1);
+  assert.equal(studentAiMod.evaluateDeepAiGate(8, 5).unlocked, true);
+});
+
 console.log(`\n==================================================`);
 console.log(`KẾT QUẢ QA SUITE: ${passed} PASSED, ${failed} FAILED`);
 console.log(`==================================================\n`);

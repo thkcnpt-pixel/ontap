@@ -8,6 +8,8 @@
    Dev by Thkc
    ========================================================================== */
 
+import { renderMathNow } from '../core/dom.js';
+
 let initialized = false;
 
 /**
@@ -38,4 +40,12 @@ export function toggleAccordion(triggerEl, forceState) {
   const isExpanded = triggerEl.getAttribute('aria-expanded') === 'true';
   const next = typeof forceState === 'boolean' ? forceState : !isExpanded;
   triggerEl.setAttribute('aria-expanded', next ? 'true' : 'false');
+  if (next) {
+    const accText = /** @type {HTMLElement|null} */ (
+      triggerEl.closest('.accordion')?.querySelector('.accordion__text, .accordion__inner')
+    );
+    if (accText && /\$|\\\(|\\\[/.test(accText.textContent || '') && !accText.querySelector('.katex')) {
+      renderMathNow(accText, { force: true });
+    }
+  }
 }

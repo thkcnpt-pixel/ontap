@@ -140,6 +140,7 @@ Sau khi Vòng 2 xác nhận nền tảng `v5.8.0` vững chắc 100%, triển kh
 | **GĐ 2 (Ưu tiên cao)** | **Endpoint `GET /health` & Thẻ Giám sát Cụm AI 2-Key** trong tab Quản trị | Admin nhìn 1 giây biết ngay cả 2 API Key đang khỏe hay key nào đang chạm cooldown, trạng thái KV Cache (0 lộ bí mật). | `cloudflare-worker/gemini-proxy.js`, `js/ui/teacher-lms-view.js` |
 | **GĐ 3 (Trung bình)** | **Công cụ Dọn dẹp 1-Chạm cho Admin** (`candidate_questions` & `question_reports`) | Admin xóa sạch câu ứng viên rác / báo lỗi đã xử lý ngay trên giao diện web mà không cần mở Firebase Console. | `js/ui/teacher-lms-view.js`, `js/services/question-harvester.service.js` |
 | **GĐ 4 (Trung bình)** | **Nâng cấp Cảnh báo Gian lận Chuyển tab & Hoàn thiện Mobile** | Làm nổi bật trực quan số lần chuyển tab / rời màn hình trên bảng giám sát Azota của Giáo viên + tinh chỉnh mọi điểm chạm 375px phát hiện ở Vòng 2. | `js/ui/teacher-analytics-azota.js`, `css/components.css` |
+| **GĐ 5 (Tiết kiệm Token)** | **Mở khóa Đánh giá Năng lực AI theo Mốc Bài làm (5 bài đầu, sau đó +3 bài/lần)** | Chặn gọi `analyze-progress` khi thiếu dữ liệu: học sinh cần làm đủ **5 bài kiểm tra thực tế** mới mở nút `Chạy Phân Tích AI` lần đầu, sau đó cần thêm **+3 bài mới** mới cho đánh giá lại (các chỉ số Radar/IRT/BKT cục bộ vẫn chạy 0 token). | `js/ui/student-ai-view.js` |
 
 ---
 
