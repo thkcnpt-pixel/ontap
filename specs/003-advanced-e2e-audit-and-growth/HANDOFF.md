@@ -1,45 +1,21 @@
-# HANDOFF — E2E Audit Vòng 2 & Vá lỗi (cập nhật 2026-12-07 21:50 +07)
+# HANDOFF — Chốt hoàn tất gói 003 (`v5.9.0`, cập nhật 2026-12-08)
 
-Dán nội dung file này vào khung chat mới để tiếp tục. Báo cáo đầy đủ: `C:\Users\54rrr\.gemini\antigravity\brain\30a844d5-7b2e-499b-afd5-8870b2b88a31\e2e_v2_audit_report.md`
+## 1. Trạng thái tổng kết
+- **Hoàn tất 100% kế hoạch `003-advanced-e2e-audit-and-growth`** (21/21 tasks trong `specs/003-advanced-e2e-audit-and-growth/tasks.md`):
+  - **Phần I (Cổng 0–4 E2E Vòng 2)**: PASS toàn bộ trên production.
+  - **Regression Vòng 2 + 3 lỗi P2**: Đã bổ sung regression vào `scripts/qa-check.mjs`; đã xử lý lazy-load `knowledge-graph.service.js`, sửa badge GeoGebra (`geogebra.html`), và render an toàn `**...**` + KaTeX `$...$` (`js/core/dom.js`, `js/quiz/renderer.js`, `js/quiz/controller.js`, `js/ui/accordion.js`).
+  - **Phần II (5/5 giai đoạn)**:
+    - **GĐ 1**: Nút `🔍 AI Kiểm tra Đáp án & Phân loại` 1-chạm + huy hiệu `verified` / `key_mismatch` (`microTrace`) / `unverified` (`js/services/difficulty-rubric.service.js`, `index.html`, `js/ui/teacher-lms-view.js`, `css/teacher.css`).
+    - **GĐ 2**: Endpoint `GET /health` zero-secret (`cloudflare-worker/gemini-proxy.js`) + `fetchWorkerHealth()` (`js/core/ai-config.js`) + Thẻ giám sát Cụm AI 2-Key trong tab Quản trị (`index.html`, `js/ui/teacher-lms-view.js`, `css/teacher.css`).
+    - **GĐ 3**: Công cụ Admin dọn 1-chạm `candidate_questions` & `question_reports` (`js/services/question-harvester.service.js`, `js/ui/teacher-lms-view.js`).
+    - **GĐ 4**: Cảnh báo gian lận chuyển tab (`clean`/`warn`/`high`) trên Azota (`js/ui/teacher-analytics-azota.js`) + tối ưu Mobile 375px (`css/components.css`).
+    - **GĐ 5**: Khóa `#btn-run-deep-ai` theo mốc **5 bài đầu / +3 bài mỗi lần sau** (`js/ui/student-ai-view.js`, Radar/IRT/BKT cục bộ chạy 0 token).
+  - **PWA & QA**: `service-worker.js` nâng lên `thkc-quiz-v5.9.0`; `node scripts/qa-check.mjs` đạt **14 PASSED, 0 FAILED**.
 
-## 1. Tình trạng tổng quát
-- Đã chạy xong Cổng 0–4 của `specs/003-advanced-e2e-audit-and-growth/plan.md` trên https://onluyendevbythkc.click (không sửa code khi test).
-- 3 tài khoản `[QA2]` đã **xóa vĩnh viễn khỏi Firebase Auth**. Lớp `6LSEJX`, `LEV6C5`, đề `305915` (`texam_305915_mxdaiu3g`), submissions, history đã xóa sạch (xác nhận 404).
-- **Còn lại thuộc quyền Admin `thkcnpt@gmail.com` xóa** (user thường nhận 403):
-  - `users/kociwF4JX8O3aLG65BYchyiGrin1`, `users/O7QbcqK4TtgwYQvqRN0QjGmRiLg1`, `users/zLjDC2qWSgWSoUeiRmsKRf4RyLl1`, `users/ojPpnjW6r9WV2yPUqL7gSmYag1W2` (tài khoản Auth & history đã xóa sạch 200)
-  - `teacher_requests/kociwF4JX8O3aLG65BYchyiGrin1`
-  - `question_reports/*`: 1 bản ghi câu `TOAN-HSDH-NB-000030` (payload XSS test) gửi từ uid `zLjDC2qWSgWSoUeiRmsKRf4RyLl1`
-  - `candidate_questions`: chưa kiểm tra, cần Admin rà soát.
+## 2. Xác minh Live Production (`v5.9.0`)
+- `GET https://thkc-gemini-proxy.thkc-ontap.workers.dev/health` → **HTTP 200**, `ok: true`, `version: "dual-key-v1"`, `keyPool: { configuredSlots: 2, healthySlots: 2, coolingSlots: 0 }`, `kvBound: true`, 0 lộ secret.
+- `https://onluyendevbythkc.click/` → 0 Console error, 0 request tải `knowledge-graph.service.js` lúc cold-load, DOM mới (`#btn-audit-custom-exam-rubric`, `#admin-ai-health-panel`) đã hiện diện, Mobile `375×812` Dark/Light 0 tràn ngang.
 
-## 2. Kết quả kiểm thử
-PASS: qa-check 12/12; SW `thkc-quiz-v5.8.1`; 0 console error; GeoGebra 3D; BẢNG ĐÁP ÁN cùng dòng 4/4; sửa tay đáp án; data-index 0..3; chấm `0,5`=`1/2` (10/10); 0 lặp thẻ đề/lịch sử; reset phiên; Hủy yêu cầu GV; cascade delete submissions; Red-Team 403 (teacher_exam_keys, PATCH role); XSS tên lớp & báo lỗi 0 alert; F5 draft Đề riêng & Tự luyện (đã xác nhận khôi phục 2 câu + toast); Sinh Đề AI đúng 12 câu (0.54s); Mobile 375 Dark/Light; Lý/Tin/Anh.
-**Cổng 2 AI Dual-Key (sau `6f7b059` & `21e2e96` cố định `placement.region: gcp:us-west1`):**
-- 100% HTTP 200 (0 lỗi `LOCATION_UNSUPPORTED` / `HKG`); Rotation `X-AI-Key-Slot` 1↔2 hoạt động.
-- `explain-question`: `MISS` (1.44s) → `HIT-EDGE` (284ms); hiển thị KaTeX đẹp trên web thật (3.46s).
-- `parse-exam`: tách chuẩn 4/4 câu vỡ định dạng (`part1:1, part2:1, part3:2`).
-- `evaluate-rubric`: 10 câu đa môn, bắt bẫy `key_mismatch` **2/2 (100%)**, phân mức NB–VDC 9/10.
-- `analyze-progress`: HTTP 200 (2.35s), lộ trình 3 bước cá nhân hóa.
-
-Còn lại / Chưa test được:
-- **P2**: `knowledge-graph.service.js` tải ngay khi cold-load; badge geogebra "2D"; một số `$...$` hoặc markdown `**...**` thô ở màn xem lại/Gia sư AI.
-- Giới hạn sandbox: Offline submit (`setOffline` không hỗ trợ), đọc file CSV tải về (logic CSV escape PASS trong qa-check).
-
-## 3. Code đã deploy (`main`: `d1c4fe3` → `6f7b059` → `21e2e96`)
-- `cloudflare-worker/gemini-proxy.js`: bỏ `thinkingBudget: 0` (fix `400 INVALID_ARGUMENT`), lọc `temperature`/`topP`/`topK` cho Gemini 3.5+/3.6, `FALLBACK_MODEL = 'gemini-3.6-flash'`, failover 400 key/precondition, trả `upstreamReason` + `upstreamMessage` (ẩn key) + `X-AI-Colo`.
-- `cloudflare-worker/wrangler.jsonc` & `.github/workflows/deploy-worker.yml`: cố định `placement.region: "gcp:us-west1"` và nâng `wrangler@4` (fix dứt điểm `400 LOCATION_UNSUPPORTED` từ `HKG`).
-- `js/services/ai-diagnostic.service.js`, `js/quiz/controller.js`, `js/ui/ai-lms-dashboard.js`, `js/services/exam-ingest.service.js`, `service-worker.js` (`thkc-quiz-v5.8.1`).
-
-## 4. Việc cần làm tiếp
-1. Thêm regression vào `scripts/qa-check.mjs` cho các bản vá Vòng 2 (12 câu remedial, draft questions, missingAnswer Part III, worker payload/failover).
-2. Nhờ Admin `thkcnpt@gmail.com` dọn các bản ghi ở mục 1; xử lý các P2 còn lại.
-3. Triển khai Phần II theo `plan.md` gồm **5 hạng mục**:
-   - GĐ 1: Nút `🔍 AI Kiểm tra Đáp án & Phân loại` 1-chạm.
-   - GĐ 2: `GET /health` & Thẻ giám sát 2 API Key.
-   - GĐ 3: Công cụ dọn `candidate_questions` & `question_reports` cho Admin.
-   - GĐ 4: Nâng cấp cảnh báo chuyển tab & tinh chỉnh Mobile.
-   - **GĐ 5 (Mới)**: Khóa nút **Chạy Phân Tích AI** (`#btn-run-deep-ai`) đến khi học sinh hoàn thành **5 bài kiểm tra thực tế** lần đầu; sau mỗi lần phân tích AI, cần làm thêm **+3 bài mới** mới mở khóa lại (tiết kiệm token, Radar/IRT cục bộ vẫn chạy 0 token).
-
-## 5. Ràng buộc quan trọng
-- Reply tiếng Việt; sửa nhỏ gọn; plan + chờ duyệt khi đụng ≥3 file, `service-worker.js`, `cloudflare-worker/`, `firestore.rules`; không in/ghi secret; không read-all file lớn (`index.html`, `teacher-lms-view.js`, `firestore.rules`...); `firestore.rules` phải qua subagent `firestore-rules-author`.
-- Duyệt GV cần Admin `thkcnpt@gmail.com` bấm tay (lần trước phải sửa role trong Firebase Console).
-- Mật khẩu tài khoản QA cũ `Qa2Test#2026!` (đã vô hiệu). Browser subagent cũ: `e68a7947-9d73-4eb2-801e-8a5600ac7b94` (không còn cần).
+## 3. Việc thủ công còn lại thuộc quyền Admin `thkcnpt@gmail.com`
+- Xóa 4 doc `users/*` (`kociwF4JX8O3aLG65BYchyiGrin1`, `O7QbcqK4TtgwYQvqRN0QjGmRiLg1`, `zLjDC2qWSgWSoUeiRmsKRf4RyLl1`, `ojPpnjW6r9WV2yPUqL7gSmYag1W2`) và `teacher_requests/kociwF4JX8O3aLG65BYchyiGrin1` trong Firebase Console (Auth & `history` đã xóa sạch từ trước).
+- Xóa 1 bản ghi `question_reports` câu `TOAN-HSDH-NB-000030` (XSS test QA2) trực tiếp trên web bằng nút `🗑️ Xóa` (GĐ 3) trong tab **Thống kê & Kiểm duyệt**.
