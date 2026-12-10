@@ -1207,8 +1207,42 @@
                   <label class="small"><input type="checkbox" id="studio-inline-inc-ans" checked /> Kèm bảng đáp án</label>
                   <label class="small"><input type="checkbox" id="studio-inline-inc-sol" /> Kèm lời giải chi tiết</label>
                 </div>
+                <div style="margin-top:8px">
+                  <label class="form__label" for="studio-inline-answer-mode" style="margin-bottom:4px">Cách học sinh làm bài</label>
+                  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
+                    <select id="studio-inline-answer-mode" class="input">
+                      <option value="direct">Khoanh thẳng trên đề (Mặc định)</option>
+                      <option value="inline_grid">Điền đáp án vào ô đầu đề</option>
+                      <option value="omr_sheet">Tô Phiếu Trả Lời rời (Bộ GD 2025)</option>
+                    </select>
+                    <select id="studio-inline-omr-scope" class="input" hidden title="Phạm vi in khi dùng Phiếu Trả Lời rời">
+                      <option value="full">In Đề + Tờ Phiếu Tô rời</option>
+                      <option value="omr_only">Chỉ in riêng Tờ Phiếu Tô A4</option>
+                    </select>
+                  </div>
+                </div>
               </div>
             </div>
+
+            <div id="studio-blueprint-box" class="lms-box" style="margin-bottom:10px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+                <label class="form__label" style="margin:0">Bốc đề theo Cấu trúc (Chương / Thể loại / Mức độ)</label>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                  <select id="studio-bp-mode" class="input" style="width:auto;min-width:140px">
+                    <option value="replace">Thay mới Giỏ</option>
+                    <option value="append">Cộng thêm vào Giỏ</option>
+                  </select>
+                  <button type="button" id="btn-studio-add-bp-row" class="btn btn--ghost btn--sm">+ Thêm dòng</button>
+                  <button type="button" id="btn-studio-draw-bp" class="btn btn--primary btn--sm">Bốc đề vào Giỏ</button>
+                </div>
+              </div>
+              <div id="studio-blueprint-rows" style="display:flex;flex-direction:column;gap:6px"></div>
+            </div>
+
+            <details id="studio-cart-drawer" class="lms-box" style="margin-bottom:10px">
+              <summary class="small" style="cursor:pointer;font-weight:600">Xem danh sách câu đang trong Giỏ (<span id="studio-cart-drawer-count">0</span> câu — bấm để mở / xóa lẻ)</summary>
+              <div id="studio-cart-drawer-list" class="blueprint-draft-box" style="max-height:220px;margin-top:8px"></div>
+            </details>
 
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
               <button type="button" id="btn-studio-shuffle-cart" class="btn btn--ghost btn--sm">Trộn thứ tự Giỏ</button>

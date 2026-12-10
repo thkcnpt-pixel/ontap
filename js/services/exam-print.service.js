@@ -64,7 +64,8 @@ export const DEFAULT_PRINT_META = Object.freeze({
   includeAnswerKey: true,
   includeSolutions: false,
   includeScoreScale: true,
-  exportScope: 'full', // 'full' | 'exam_only' | 'answer_only'
+  answerMode: 'direct', // 'direct' | 'inline_grid' | 'omr_sheet'
+  exportScope: 'full', // 'full' | 'exam_only' | 'answer_only' | 'omr_only'
 });
 
 /** Escape HTML an toàn */
@@ -892,6 +893,399 @@ function renderVariantSolutions(variant, forWord) {
  * @param {boolean} [options.shuffleFirstVariant=false]
  * @returns {string}
  */
+/** Ngắt trang chuẩn A4 tương thích cả trình duyệt (PDF) và MS Word (.doc) */
+function renderPageBreak(forWord = false) {
+  if (forWord) {
+    return `<br clear="all" style="mso-special-character:line-break; page-break-before:always;" />`;
+  }
+  return `<div class="print-page-break" style="page-break-before: always; break-before: page; height: 0; line-height: 0; font-size: 0;"></div>`;
+}
+
+/**
+ * Bảng kẻ ô điền đáp án đầu đề ('inline_grid') ngay dưới Header mỗi mã đề.
+ * Chỉ hiển thị bảng cho Phần nào thực sự có câu hỏi trong đề.
+ */
+function renderInlineAnswerGrid(variant) {
+  const p1 = Array.isArray(variant?.part1) ? variant.part1 : [];
+  const p2 = Array.isArray(variant?.part2) ? variant.part2 : [];
+  const p3 = Array.isArray(variant?.part3) ? variant.part3 : [];
+  if (!p1.length && !p2.length && !p3.length) return '';
+
+  const cellBase = 'border: 1px solid #000; text-align: center; padding: 2px 3px; font-size: 9.5pt;';
+  let sectionsHtml = '';
+
+  if (p1.length > 0) {
+    const chunkSize = 15;
+    let p1Tables = '';
+    for (let start = 0; start < p1.length; start += chunkSize) {
+      const end = Math.min(start + chunkSize, p1.length);
+      let headCols = '';
+      let ansCols = '';
+      for (let i = start + 1; i <= end; i += 1) {
+        headCols += `<td style="${cellBase} font-weight: bold; width: 5.8%;">${i}</td>`;
+        ansCols += `<td style="${cellBase} height: 22px;">&nbsp;</td>`;
+      }
+      p1Tables += `
+        <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 3px;">
+          <tr>
+            <td style="${cellBase} font-weight: bold; width: 13%;">CÂU</td>
+            ${headCols}
+          </tr>
+          <tr>
+            <td style="${cellBase} font-weight: bold;">ĐA</td>
+            ${ansCols}
+          </tr>
+        </table>
+      `;
+    }
+    sectionsHtml += `
+      <div style="margin-bottom: 5px;">
+        <div style="font-size: 9.5pt; font-weight: bold;">Phần I (Trắc nghiệm nhiều lựa chọn — điền A, B, C hoặc D):</div>
+        ${p1Tables}
+      </div>
+    `;
+  }
+
+  if (p2.length > 0) {
+    const perRow = 4;
+    let rowsHtml = '';
+    for (let start = 0; start < p2.length; start += perRow) {
+      let tds = '';
+      for (let col = 0; col < perRow; col += 1) {
+        const idx = start + col;
+        if (idx < p2.length) {
+          tds += `
+            <td style="${cellBase} padding: 3px 4px; vertical-align: top;">
+              <div style="font-weight: bold; margin-bottom: 2px;">Câu ${idx + 1}</div>
+              <table style="width: 100%; border-collapse: collapse; table-layout: fixed;">
+                <tr>
+                  <td style="border: 1px solid #000; font-size: 8.5pt; font-weight: bold; padding: 1px;">a</td>
+                  <td style="border: 1px solid #000; font-size: 8.5pt; font-weight: bold; padding: 1px;">b</td>
+                  <td style="border: 1px solid #000; font-size: 8.5pt; font-weight: bold; padding: 1px;">c</td>
+                  <td style="border: 1px solid #000; font-size: 8.5pt; font-weight: bold; padding: 1px;">d</td>
+                </tr>
+                <tr>
+                  <td style="border: 1px solid #000; height: 18px;">&nbsp;</td>
+                  <td style="border: 1px solid #000; height: 18px;">&nbsp;</td>
+                  <td style="border: 1px solid #000; height: 18px;">&nbsp;</td>
+                  <td style="border: 1px solid #000; height: 18px;">&nbsp;</td>
+                </tr>
+              </table>
+            </td>
+          `;
+        } else {
+          tds += `<td style="border: none;">&nbsp;</td>`;
+        }
+      }
+      rowsHtml += `<tr>${tds}</tr>`;
+    }
+    sectionsHtml += `
+      <div style="margin-bottom: 5px;">
+        <div style="font-size: 9.5pt; font-weight: bold;">Phần II (Trắc nghiệm Đúng/Sai — điền Đ hoặc S):</div>
+        <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 3px;">
+          ${rowsHtml}
+        </table>
+      </div>
+    `;
+  }
+
+  if (p3.length > 0) {
+    const perRow = 6;
+    let p3Tables = '';
+    for (let start = 0; start < p3.length; start += perRow) {
+      const end = Math.min(start + perRow, p3.length);
+      let headCols = '';
+      let ansCols = '';
+      for (let i = start + 1; i <= end; i += 1) {
+        headCols += `<td style="${cellBase} font-weight: bold;">Câu ${i}</td>`;
+        ansCols += `<td style="${cellBase} height: 24px;">&nbsp;</td>`;
+      }
+      p3Tables += `
+        <table style="width: 100%; border-collapse: collapse; table-layout: fixed; margin-top: 3px;">
+          <tr>${headCols}</tr>
+          <tr>${ansCols}</tr>
+        </table>
+      `;
+    }
+    sectionsHtml += `
+      <div>
+        <div style="font-size: 9.5pt; font-weight: bold;">Phần III (Trắc nghiệm trả lời ngắn — điền đáp số):</div>
+        ${p3Tables}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="inline-answer-grid" style="border: 1px solid #000; padding: 6px 8px; margin: 6px 0 12px; page-break-inside: avoid; break-inside: avoid;">
+      <div style="text-align: center; font-weight: bold; font-size: 10pt; text-transform: uppercase; margin-bottom: 4px;">
+        BẢNG ĐIỀN ĐÁP ÁN CỦA HỌC SINH
+      </div>
+      ${sectionsHtml}
+    </div>
+  `;
+}
+
+/**
+ * Tờ "PHIẾU TRẢ LỜI TRẮC NGHIỆM" chuẩn Bộ GD&ĐT 2025 ('omr_sheet' / 'omr_only').
+ * Dùng bảng HTML truyền thống + SVG mốc vuông đen định vị, khóa cứng chiều cao khít ĐÚNG 1 mặt giấy A4.
+ */
+function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
+  const fiducial = (size = 10) => {
+    if (forWord) {
+      const half = Math.max(4, Math.floor(size / 2));
+      return `<span style="display:inline-block;width:0;height:0;border:${half}px solid #000000;background-color:#000000;font-size:0;line-height:0;">&nbsp;</span>`;
+    }
+    return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="display:block;-webkit-print-color-adjust:exact;print-color-adjust:exact;" aria-hidden="true"><rect x="0" y="0" width="${size}" height="${size}" fill="#000000"/></svg>`;
+  };
+
+  const bubble = (label = '', sizePx = 11) => {
+    if (forWord) {
+      return `<span style="display:inline-block;width:${sizePx}pt;height:${sizePx}pt;line-height:${sizePx - 1}pt;border:0.75pt solid #000000;text-align:center;font-family:Arial,sans-serif;font-size:6.5pt;color:#000000;">${label}</span>`;
+    }
+    return `<span style="display:inline-block;width:${sizePx}px;height:${sizePx}px;line-height:${sizePx - 1}px;border:1px solid #000000;border-radius:50%;text-align:center;font-family:Arial,sans-serif;font-size:6.5pt;color:#111111;box-sizing:border-box;">${label}</span>`;
+  };
+
+  // Lưới tô số (SBD 6 cột, Mã đề 4 cột)
+  const buildDigitGrid = (cols, title) => {
+    let boxCells = '';
+    for (let c = 0; c < cols; c += 1) {
+      boxCells += `<td style="border:1px solid #000;height:13px;width:${Math.floor(100 / cols)}%;text-align:center;">&nbsp;</td>`;
+    }
+    let digitRows = '';
+    for (let d = 0; d <= 9; d += 1) {
+      let rowCells = '';
+      for (let c = 0; c < cols; c += 1) {
+        rowCells += `<td style="text-align:center;padding:0.5px 0;line-height:1;">${bubble(String(d), 10)}</td>`;
+      }
+      digitRows += `<tr>${rowCells}</tr>`;
+    }
+    return `
+      <div style="font-size:7.5pt;font-weight:bold;text-align:center;margin-bottom:2px;">${title}</div>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
+        <tr>${boxCells}</tr>
+      </table>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;border-top:none;">
+        ${digitRows}
+      </table>
+    `;
+  };
+
+  // PHẦN I: Câu 1..40 (4 cột × 10 câu)
+  const buildPart1Col = (startNum) => {
+    let rows = `
+      <tr>
+        <td style="width:22%;font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Câu</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">A</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">B</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">C</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">D</td>
+      </tr>
+    `;
+    for (let i = 0; i < 10; i += 1) {
+      const qNum = startNum + i;
+      rows += `
+        <tr>
+          <td style="font-size:7.5pt;font-weight:bold;text-align:center;padding:1px 0;">${qNum}</td>
+          <td style="text-align:center;padding:1px 0;">${bubble('A', 10)}</td>
+          <td style="text-align:center;padding:1px 0;">${bubble('B', 10)}</td>
+          <td style="text-align:center;padding:1px 0;">${bubble('C', 10)}</td>
+          <td style="text-align:center;padding:1px 0;">${bubble('D', 10)}</td>
+        </tr>
+      `;
+    }
+    return `<table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">${rows}</table>`;
+  };
+
+  // PHẦN II: Câu 1..8 × 4 ý (a, b, c, d) Đúng/Sai (2 hàng × 4 câu)
+  const buildPart2Card = (qNum) => {
+    const subRows = ['a', 'b', 'c', 'd'].map((ch) => `
+      <tr>
+        <td style="font-size:7.5pt;font-weight:bold;text-align:center;padding:0.8px 0;">${ch})</td>
+        <td style="text-align:center;padding:0.8px 0;">${bubble('Đ', 10)}</td>
+        <td style="text-align:center;padding:0.8px 0;">${bubble('S', 10)}</td>
+      </tr>
+    `).join('');
+    return `
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
+        <tr>
+          <td style="width:30%;font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Câu ${qNum}</td>
+          <td style="font-size:6.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Đúng</td>
+          <td style="font-size:6.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Sai</td>
+        </tr>
+        ${subRows}
+      </table>
+    `;
+  };
+
+  // PHẦN III: Câu 1..6 (mỗi câu 4 ô điền + cột bóng tròn '-', ',', '0..9')
+  const buildPart3Col = (qNum) => {
+    const symbols = ['-', ',', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    const rows = symbols.map((sym) => {
+      let tds = '';
+      for (let c = 0; c < 4; c += 1) {
+        tds += `<td style="text-align:center;padding:0.5px 0;line-height:1;">${bubble(sym, 9.5)}</td>`;
+      }
+      return `<tr>${tds}</tr>`;
+    }).join('');
+    return `
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
+        <tr>
+          <td colspan="4" style="font-size:7.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Câu ${qNum}</td>
+        </tr>
+        <tr>
+          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
+          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
+          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
+          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
+        </tr>
+        ${rows}
+      </table>
+    `;
+  };
+
+  const examTitle = escapeHtml(meta.examTitle || 'KỲ THI TỐT NGHIỆP THPT / KIỂM TRA ĐỊNH KÌ');
+  const subjectText = escapeHtml(meta.subject || '....................');
+  const dateText = escapeHtml(meta.examDate || '..../..../202...');
+  const schoolText = escapeHtml(meta.school || '................................');
+
+  const containerStyle = forWord
+    ? 'width: 100%; font-family: "Times New Roman", Times, serif; font-size: 8pt; line-height: 1.02; color: #000;'
+    : 'width: 100%; box-sizing: border-box; page-break-inside: avoid; break-inside: avoid; font-family: "Times New Roman", Times, serif; font-size: 8pt; line-height: 1.02; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact;';
+
+  return `
+    <div class="omr-a4-sheet" style="${containerStyle}">
+      <!-- Hàng 1: Mốc góc trên + Tiêu đề -->
+      <table style="width:100%;border-collapse:collapse;margin-bottom:4px;">
+        <tr>
+          <td style="width:14px;vertical-align:top;padding:0;">${fiducial(10)}</td>
+          <td style="text-align:center;vertical-align:top;padding:0 6px;">
+            <div style="font-size:11pt;font-weight:bold;text-transform:uppercase;letter-spacing:0.3px;">PHIẾU TRẢ LỜI TRẮC NGHIỆM</div>
+            <div style="font-size:8pt;margin-top:1px;">
+              <strong>Kỳ thi:</strong> ${examTitle} &nbsp;|&nbsp; <strong>Môn:</strong> ${subjectText} &nbsp;|&nbsp; <strong>Ngày thi:</strong> ${dateText}
+            </div>
+          </td>
+          <td style="width:14px;vertical-align:top;text-align:right;padding:0;">${fiducial(10)}</td>
+        </tr>
+      </table>
+
+      <!-- Hàng 2: Khung Điểm/Giám khảo + Thông tin thí sinh (1..6) + Lưới SBD (6 cột) & Mã đề (4 cột) -->
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;">
+        <tr>
+          <td style="width:17%;vertical-align:top;padding-right:4px;">
+            <table style="width:100%;border-collapse:collapse;border:1px solid #000;">
+              <tr>
+                <td style="border-bottom:1px solid #000;text-align:center;font-weight:bold;font-size:7.5pt;padding:2px;">ĐIỂM</td>
+              </tr>
+              <tr>
+                <td style="height:44px;border-bottom:1px solid #000;">&nbsp;</td>
+              </tr>
+              <tr>
+                <td style="text-align:center;font-size:7pt;font-weight:bold;padding:2px;border-bottom:0.5pt dashed #666;">Giám khảo 1<div style="height:26px;"></div></td>
+              </tr>
+              <tr>
+                <td style="text-align:center;font-size:7pt;font-weight:bold;padding:2px;">Giám khảo 2<div style="height:26px;"></div></td>
+              </tr>
+            </table>
+          </td>
+          <td style="width:45%;vertical-align:top;padding-right:5px;">
+            <div style="border:1px solid #000;padding:4px 6px;font-size:8pt;line-height:1.45;">
+              <div><strong>1. Hội đồng thi / Trường:</strong> ${schoolText}</div>
+              <div><strong>2. Điểm thi / Lớp:</strong> ....................................................</div>
+              <div><strong>3. Phòng thi số:</strong> ................... &nbsp; <strong>Số bàn:</strong> .............</div>
+              <div><strong>4. Họ và tên thí sinh (viết in hoa):</strong></div>
+              <div style="border-bottom:0.75pt dotted #000;height:14px;margin-bottom:2px;">&nbsp;</div>
+              <div><strong>5. Ngày sinh:</strong> ...../...../.......... &nbsp;&nbsp; <strong>Nam / Nữ:</strong> ............</div>
+              <div style="margin-top:2px;"><strong>6. Chữ ký của thí sinh:</strong></div>
+              <div style="height:24px;">&nbsp;</div>
+            </div>
+          </td>
+          <td style="width:23%;vertical-align:top;padding-right:4px;">
+            ${buildDigitGrid(6, '7. Số báo danh')}
+          </td>
+          <td style="width:15%;vertical-align:top;">
+            ${buildDigitGrid(4, '8. Mã đề thi')}
+          </td>
+        </tr>
+      </table>
+
+      <!-- Dải mốc định vị giữa + Lưu ý -->
+      <table style="width:100%;border-collapse:collapse;margin-bottom:3px;">
+        <tr>
+          <td style="width:12px;vertical-align:middle;padding:0;">${fiducial(8)}</td>
+          <td style="text-align:center;font-size:7.5pt;font-weight:bold;text-transform:uppercase;padding:0 4px;">
+            PHẦN TRẢ LỜI CỦA THÍ SINH (Tô đen kín ô tròn tương ứng bằng bút chì)
+          </td>
+          <td style="width:12px;vertical-align:middle;text-align:right;padding:0;">${fiducial(8)}</td>
+        </tr>
+      </table>
+
+      <!-- PHẦN I: Câu 1..40 -->
+      <div style="font-size:8pt;font-weight:bold;margin-bottom:2px;">PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn (Câu 1 đến Câu 40)</div>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;">
+        <tr>
+          <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart1Col(1)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart1Col(11)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart1Col(21)}</td>
+          <td style="width:25%;vertical-align:top;">${buildPart1Col(31)}</td>
+        </tr>
+      </table>
+
+      <!-- PHẦN II: Câu 1..8 × 4 ý Đúng/Sai -->
+      <table style="width:100%;border-collapse:collapse;margin-bottom:2px;">
+        <tr>
+          <td style="width:10px;vertical-align:middle;padding:0;">${fiducial(7)}</td>
+          <td style="font-size:8pt;font-weight:bold;padding-left:4px;">PHẦN II. Câu trắc nghiệm Đúng / Sai (Câu 1 đến Câu 8 — mỗi câu gồm 4 ý a, b, c, d)</td>
+          <td style="width:10px;vertical-align:middle;text-align:right;padding:0;">${fiducial(7)}</td>
+        </tr>
+      </table>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:3px;">
+        <tr>
+          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:3px;">${buildPart2Card(1)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:3px;">${buildPart2Card(2)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:3px;">${buildPart2Card(3)}</td>
+          <td style="width:25%;vertical-align:top;padding-bottom:3px;">${buildPart2Card(4)}</td>
+        </tr>
+        <tr>
+          <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart2Card(5)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart2Card(6)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart2Card(7)}</td>
+          <td style="width:25%;vertical-align:top;">${buildPart2Card(8)}</td>
+        </tr>
+      </table>
+
+      <!-- PHẦN III: Câu 1..6 (4 ô điền + cột bóng tròn '-', ',', '0..9') -->
+      <table style="width:100%;border-collapse:collapse;margin-bottom:2px;">
+        <tr>
+          <td style="width:10px;vertical-align:middle;padding:0;">${fiducial(7)}</td>
+          <td style="font-size:8pt;font-weight:bold;padding-left:4px;">PHẦN III. Câu trắc nghiệm trả lời ngắn (Câu 1 đến Câu 6 — viết đáp số vào ô trống và tô ô tròn tương ứng)</td>
+          <td style="width:10px;vertical-align:middle;text-align:right;padding:0;">${fiducial(7)}</td>
+        </tr>
+      </table>
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;">
+        <tr>
+          <td style="width:16.66%;vertical-align:top;padding-right:3px;">${buildPart3Col(1)}</td>
+          <td style="width:16.66%;vertical-align:top;padding-right:3px;">${buildPart3Col(2)}</td>
+          <td style="width:16.66%;vertical-align:top;padding-right:3px;">${buildPart3Col(3)}</td>
+          <td style="width:16.66%;vertical-align:top;padding-right:3px;">${buildPart3Col(4)}</td>
+          <td style="width:16.66%;vertical-align:top;padding-right:3px;">${buildPart3Col(5)}</td>
+          <td style="width:16.66%;vertical-align:top;">${buildPart3Col(6)}</td>
+        </tr>
+      </table>
+
+      <!-- Hàng cuối: Mốc góc dưới -->
+      <table style="width:100%;border-collapse:collapse;">
+        <tr>
+          <td style="width:14px;vertical-align:bottom;padding:0;">${fiducial(10)}</td>
+          <td style="text-align:center;font-size:7pt;font-style:italic;color:#333;">
+            Giữ phiếu phẳng, không gấp nhàu; tô kín bằng bút chì đen và tẩy sạch khi đổi phương án.
+          </td>
+          <td style="width:14px;vertical-align:bottom;text-align:right;padding:0;">${fiducial(10)}</td>
+        </tr>
+      </table>
+    </div>
+  `;
+}
+
 export function buildExamDocumentHTML({
   questions = [],
   roleMode = 'teacher',
@@ -901,47 +1295,55 @@ export function buildExamDocumentHTML({
 } = {}) {
   const safeRole = roleMode === 'teacher' ? 'teacher' : 'student';
   const mergedMeta = { ...DEFAULT_PRINT_META, ...meta };
-  const effectiveVariantCount = safeRole === 'teacher' ? (Number(mergedMeta.variantCount) || 1) : 1;
-  const variants = buildExamVariants(questions, {
-    examCodeStart: mergedMeta.examCodeStart || '101',
-    variantCount: effectiveVariantCount,
-    shuffleFirstVariant,
-  });
+  const scope = mergedMeta.exportScope || 'full'; // 'full' | 'exam_only' | 'answer_only' | 'omr_only'
+  const isOmrOnly = scope === 'omr_only';
+  const answerMode = mergedMeta.answerMode || 'direct'; // 'direct' | 'inline_grid' | 'omr_sheet'
 
-  if (!variants.length || variants[0].total === 0) {
+  const effectiveVariantCount = safeRole === 'teacher' ? (Number(mergedMeta.variantCount) || 1) : 1;
+  const variants = isOmrOnly
+    ? []
+    : buildExamVariants(questions, {
+        examCodeStart: mergedMeta.examCodeStart || '101',
+        variantCount: effectiveVariantCount,
+        shuffleFirstVariant,
+      });
+
+  if (!isOmrOnly && (!variants.length || variants[0].total === 0)) {
     return `<div style="padding: 20px; font-family: 'Times New Roman', serif;">Chưa có câu hỏi nào để in.</div>`;
   }
 
-  const scope = mergedMeta.exportScope || 'full'; // 'full' | 'exam_only' | 'answer_only'
-  const showExamBody = scope !== 'answer_only';
-  const showAnswerKey = scope === 'answer_only' || (scope === 'full' && mergedMeta.includeAnswerKey !== false);
-  const showSolutions = scope !== 'exam_only' && Boolean(mergedMeta.includeSolutions);
+  const showExamBody = !isOmrOnly && scope !== 'answer_only';
+  const showOmrSheet = isOmrOnly || (showExamBody && answerMode === 'omr_sheet');
+  const showAnswerKey = !isOmrOnly && (scope === 'answer_only' || (scope === 'full' && mergedMeta.includeAnswerKey !== false));
+  const showSolutions = !isOmrOnly && scope !== 'exam_only' && Boolean(mergedMeta.includeSolutions);
 
   const fontSize = (safeRole === 'teacher' && mergedMeta.templateId === 'tiet_kiem_15p') ? '11pt' : '12pt';
-  let contentHtml = '';
+  const pageBlocks = [];
 
-  // 1) Phần ĐỀ THI (1 hoặc nhiều mã đề)
+  // 1) Phần ĐỀ THI (mỗi mã đề là 1 khối trang độc lập)
   if (showExamBody) {
-    variants.forEach((variant, vIdx) => {
-      if (vIdx > 0) {
-        contentHtml += `<div class="print-page-break" style="page-break-before: always; break-before: page;"></div>`;
+    variants.forEach((variant) => {
+      let block = renderVariantHeader(variant, mergedMeta, safeRole);
+      if (answerMode === 'inline_grid') {
+        block += renderInlineAnswerGrid(variant);
       }
-      contentHtml += renderVariantHeader(variant, mergedMeta, safeRole);
-      contentHtml += renderVariantBody(variant, mergedMeta, forWord);
+      block += renderVariantBody(variant, mergedMeta, forWord);
+      pageBlocks.push(block);
     });
   }
 
-  // 2) Phần ĐÁP ÁN & HƯỚNG DẪN CHẤM (ngắt trang riêng khi đi kèm đề)
-  if (showAnswerKey || showSolutions) {
-    if (showExamBody) {
-      contentHtml += `<div class="print-page-break" style="page-break-before: always; break-before: page;"></div>`;
-    }
+  // 1b) Tờ PHIẾU TRẢ LỜI TRẮC NGHIỆM rời (khối trang độc lập)
+  if (showOmrSheet) {
+    pageBlocks.push(renderOmrAnswerSheet2025(mergedMeta, forWord));
+  }
 
+  // 2) Phần ĐÁP ÁN & HƯỚNG DẪN CHẤM (khối trang độc lập)
+  if (showAnswerKey || showSolutions) {
     const answerHeading = variants.length > 1
       ? `ĐÁP ÁN &amp; HƯỚNG DẪN CHẤM TỔNG HỢP (${variants.length} MÃ ĐỀ: ${variants.map((v) => escapeHtml(v.code)).join(', ')})`
       : `ĐÁP ÁN &amp; HƯỚNG DẪN CHẤM${safeRole === 'teacher' ? ` – MÃ ĐỀ ${escapeHtml(variants[0].code)}` : ''}`;
 
-    contentHtml += `
+    let answerBlock = `
       <div style="text-align: center; font-weight: bold; font-size: 13pt; text-transform: uppercase; margin-bottom: 6px;">
         ${answerHeading}
       </div>
@@ -952,21 +1354,23 @@ export function buildExamDocumentHTML({
     `;
 
     if (safeRole === 'teacher' && mergedMeta.includeScoreScale !== false && showAnswerKey) {
-      contentHtml += renderScoreScaleBox(variants[0], mergedMeta);
+      answerBlock += renderScoreScaleBox(variants[0], mergedMeta);
     }
 
     if (showAnswerKey) {
       if (variants.length > 1) {
-        contentHtml += renderMultiVariantSummaryAnswerKey(variants);
+        answerBlock += renderMultiVariantSummaryAnswerKey(variants);
       } else {
-        contentHtml += renderSingleVariantAnswerKey(variants[0]);
+        answerBlock += renderSingleVariantAnswerKey(variants[0]);
       }
     }
 
     if (showSolutions) {
       // Nếu có nhiều mã đề, in lời giải theo mã đề đầu tiên để tránh trùng lặp hàng chục trang
-      contentHtml += renderVariantSolutions(variants[0], forWord);
+      answerBlock += renderVariantSolutions(variants[0], forWord);
     }
+
+    pageBlocks.push(answerBlock);
   }
 
   // 3) Chân trang lặp lại trên MỌI trang in A4
@@ -978,8 +1382,9 @@ export function buildExamDocumentHTML({
          ${escapeHtml(STUDENT_BRAND_HEADER)}
        </div>`;
 
-  // Với Word (.doc), trả trực tiếp nội dung + chân trang cuối (Word hỗ trợ mso-footer riêng)
+  // Với Word (.doc), nối các khối bằng ngắt trang Word chuyên dụng
   if (forWord) {
+    const contentHtml = pageBlocks.join(renderPageBreak(true));
     return `
       <div style="font-family: 'Times New Roman', Times, serif; font-size: ${fontSize}; color: #000; line-height: 1.4;">
         ${contentHtml}
@@ -988,15 +1393,17 @@ export function buildExamDocumentHTML({
     `;
   }
 
-  // Với PDF in trình duyệt: mỗi khối là 1 <tr> riêng để không kẹt ngắt trang A4
+  // Với PDF in trình duyệt: mỗi khối trang là 1 <tr><td> riêng để Chrome/Edge ngắt trang A4 chính xác 100%
+  const rowsHtml = pageBlocks.map((block, idx) => `
+        <tr>
+          <td style="padding: 0; border: none; vertical-align: top;${idx > 0 ? ' page-break-before: always; break-before: page;' : ''}">
+            ${block}
+          </td>
+        </tr>`).join('');
+
   return `
     <table class="exam-print-shell" style="width: 100%; border-collapse: collapse; font-family: 'Times New Roman', Times, serif; font-size: ${fontSize}; color: #000; line-height: 1.4;">
-      <tbody>
-        <tr>
-          <td style="padding: 0; border: none; vertical-align: top;">
-            ${contentHtml}
-          </td>
-        </tr>
+      <tbody>${rowsHtml}
       </tbody>
       <tfoot style="display: table-footer-group;">
         <tr>
@@ -1012,7 +1419,9 @@ export function buildExamDocumentHTML({
 /** Tạo tên file xuất Word (.doc) an toàn không dấu */
 export function buildWordFilename(meta = {}) {
   const rawSubject = String(meta.subject || 'De_Thi').trim();
-  const scopeTag = meta.exportScope === 'answer_only' ? '_Dap_An' : '';
+  const scopeTag = meta.exportScope === 'omr_only'
+    ? '_Phieu_To'
+    : (meta.exportScope === 'answer_only' ? '_Dap_An' : '');
   const codeTag = meta.examCodeStart ? `_Ma${String(meta.examCodeStart).trim()}` : '';
   const slug = rawSubject
     .normalize('NFD')

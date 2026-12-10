@@ -1,0 +1,246 @@
+{
+ "at": "2026-12-08T15:50:40.652Z",
+ "atMs": 1796745040653,
+ "categories": {
+  "rac": [],
+  "anh-mo-coi": [],
+  "ggb-mo-coi": [],
+  "asset-khac-mo-coi": [],
+  "js-mo-coi": [],
+  "css-mo-coi": []
+ },
+ "info": {
+  "trungNoiDung": [
+   {
+    "size": 314435,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_01/cau_22.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_01/cau_23.png"
+    ]
+   },
+   {
+    "size": 167315,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_01/cau_25.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_01/cau_26.png"
+    ]
+   },
+   {
+    "size": 88214,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_02/cau_05.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_02/cau_06.png"
+    ]
+   },
+   {
+    "size": 124115,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_04/cau_15.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_04/cau_16.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_04/cau_17.png"
+    ]
+   },
+   {
+    "size": 252520,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_05/cau_16.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_05/cau_17.png"
+    ]
+   },
+   {
+    "size": 173412,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_07/cau_41.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_07/cau_42.png"
+    ]
+   },
+   {
+    "size": 135336,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_07/cau_48.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-1/bai_07/cau_49.png"
+    ]
+   },
+   {
+    "size": 122641,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_01/cau_05.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_01/cau_06.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_01/cau_07.png"
+    ]
+   },
+   {
+    "size": 509872,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_03/cau_18.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_03/cau_19.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_03/cau_20.png"
+    ]
+   },
+   {
+    "size": 199465,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_04/cau_08.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_04/cau_09.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_04/cau_10.png"
+    ]
+   },
+   {
+    "size": 216530,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_05/cau_09.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_05/cau_10.png"
+    ]
+   },
+   {
+    "size": 398100,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_09/cau_04.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_09/cau_05.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-2/bai_09/cau_06.png"
+    ]
+   },
+   {
+    "size": 193846,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-3/bai_01/cau_16.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-3/bai_01/cau_17.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-3/bai_01/cau_18.png"
+    ]
+   },
+   {
+    "size": 202113,
+    "files": [
+     "assets/images/toan/ngoai/tong-hop/chuong-3/bai_05/cau_22.png",
+     "assets/images/toan/ngoai/tong-hop/chuong-3/bai_05/cau_23.png"
+    ]
+   },
+   {
+    "size": 48831,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-10-to-6/cau_23.png",
+     "assets/images/vat-li/ngoai/de-so-10-to-6/cau_24.png"
+    ]
+   },
+   {
+    "size": 20046,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-11-to-7/cau_17.png",
+     "assets/images/vat-li/ngoai/de-so-11-to-7/cau_18.png"
+    ]
+   },
+   {
+    "size": 287011,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-11-to-7/cau_26.png",
+     "assets/images/vat-li/ngoai/de-so-11-to-7/cau_27.png"
+    ]
+   },
+   {
+    "size": 244836,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-13-to-8/cau_27.png",
+     "assets/images/vat-li/ngoai/de-so-13-to-8/cau_28.png"
+    ]
+   },
+   {
+    "size": 23081,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-14-to-8/cau_10.png",
+     "assets/images/vat-li/ngoai/de-so-14-to-8/cau_11.png"
+    ]
+   },
+   {
+    "size": 6507,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-15-to-9/cau_27.png",
+     "assets/images/vat-li/ngoai/de-so-15-to-9/cau_28.png"
+    ]
+   },
+   {
+    "size": 23468,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-16-to-9/cau_04.png",
+     "assets/images/vat-li/ngoai/de-so-16-to-9/cau_05.png"
+    ]
+   },
+   {
+    "size": 68665,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-17-to-10/cau_27.png",
+     "assets/images/vat-li/ngoai/de-so-17-to-10/cau_28.png"
+    ]
+   },
+   {
+    "size": 358267,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-18-to-10/cau_04.png",
+     "assets/images/vat-li/ngoai/de-so-18-to-10/cau_05.png"
+    ]
+   },
+   {
+    "size": 62500,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-7-to-4/cau_03.png",
+     "assets/images/vat-li/ngoai/de-so-7-to-4/cau_04.png"
+    ]
+   },
+   {
+    "size": 77182,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-7-to-4/cau_10.png",
+     "assets/images/vat-li/ngoai/de-so-7-to-4/cau_11.png"
+    ]
+   },
+   {
+    "size": 36144,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-8-to-5/cau_11.png",
+     "assets/images/vat-li/ngoai/de-so-8-to-5/cau_12.png"
+    ]
+   },
+   {
+    "size": 18220,
+    "files": [
+     "assets/images/vat-li/ngoai/de-so-9-to-6/cau_11.png",
+     "assets/images/vat-li/ngoai/de-so-9-to-6/cau_12.png"
+    ]
+   }
+  ],
+  "duongDanDong": [],
+  "topLon": [
+   {
+    "path": "assets/images/vat-li/ngoai/de-so-7-to-4/cau_21.png",
+    "mb": 1.02
+   },
+   {
+    "path": "assets/images/toan/ngoai/tong-hop/chuong-4/bai_03/cau_25.png",
+    "mb": 0.92
+   },
+   {
+    "path": "assets/images/toan/ngoai/tong-hop/chuong-2/bai_08/cau_27.png",
+    "mb": 0.7
+   },
+   {
+    "path": "assets/images/toan/ngoai/tong-hop/chuong-2/bai_03/cau_14.png",
+    "mb": 0.64
+   },
+   {
+    "path": "assets/images/toan/ngoai/tong-hop/chuong-1/bai_02/cau_08.png",
+    "mb": 0.61
+   },
+   {
+    "path": "assets/images/tinhoc/ngoai/thpt-le-thanh-tong/cau_30.png",
+    "mb": 0.6
+   },
+   {
+    "path": "assets/images/toan/ngoai/tong-hop/chuong-4/bai_04/cau_05.png",
+    "mb": 0.6
+   },
+   {
+    "path": "assets/images/toan/ngoai/tong-hop/chuong-2/bai_02/cau_15.png",
+    "mb": 0.59
+   }
+  ]
+ }
+}
