@@ -24,40 +24,50 @@ All 4 pages MUST consume tokens from `css/variables.css` rather than duplicating
 ### Dark Theme (`:root`, `:root[data-theme="dark"]`)
 | Role | Token | Value | Contrast / Usage |
 |------|-------|-------|------------------|
-| Canvas BG | `--c-bg` | `#111622` | App background |
-| Elevated Card | `--c-bg-elevated` | `#192030` | Panels, question cards, modals |
-| Interactive Surface | `--c-surface` | `#222b40` | Inputs, option tiles, secondary buttons |
-| Surface Hover | `--c-surface-hover` | `#2b3650` | Hover state (no layout shift) |
-| Border Subtle | `--c-border` | `rgba(148, 163, 184, 0.18)` | Card/input outlines |
-| Border Strong | `--c-border-strong` | `rgba(148, 163, 184, 0.34)` | Focus/active outlines |
-| Primary Text | `--c-text` | `#f1f5f9` | > 13:1 on `--c-bg` |
-| Muted Text | `--c-text-muted` | `#a3b1c6` | >= 7:1 on `--c-bg-elevated` |
-| Faint Text | `--c-text-faint` | `#7d8ca6` | >= 4.5:1 on `--c-bg` (captions/meta) |
-| Primary Accent | `--c-primary` | `#6ea0ff` | Primary CTA, active indicators |
-| Secondary Accent | `--c-accent` | `#a78bfa` | AI Center, badges, secondary highlights |
-| Success | `--c-success` | `#4ade80` | Correct answers, completed status |
-| Danger | `--c-danger` | `#fb7185` | Wrong answers, destructive actions |
-| Warning | `--c-warning` | `#fbbf24` | Offline bar, low-time warning |
+| Canvas BG | `--c-bg` | `#09090b` | Deep Obsidian app background |
+| Elevated Card | `--c-bg-elevated` | `#111827` | Panels, question cards, modals |
+| Interactive Surface | `--c-surface` | `#1a2333` | Inputs, option tiles, secondary buttons |
+| Surface Hover | `--c-surface-hover` | `#233047` | Hover state (no layout shift) |
+| Surface Active | `--c-surface-active` | `#2c3c59` | Active/pressed surface |
+| Border Subtle | `--c-border` | `rgba(156, 163, 175, 0.18)` | Card/input outlines |
+| Border Strong | `--c-border-strong` | `rgba(156, 163, 175, 0.34)` | Focus/active outlines |
+| Primary Text | `--c-text` | `#f3f4f6` | ~18.1:1 on `--c-bg`, ~15.4:1 on `--c-bg-elevated` |
+| Muted Text | `--c-text-muted` | `#9ca3af` | ~7.8:1 on `--c-bg`, ~6.6:1 on `--c-bg-elevated` |
+| Faint Text | `--c-text-faint` | `#94a3b8` | >= 5.5:1 for captions/hints/placeholders |
+| Invert Text | `--c-text-invert` | `#052e16` | High-contrast ink on Emerald CTA buttons |
+| Primary Accent | `--c-primary` | `#10b981` | Emerald primary CTA, active indicators |
+| Primary Hover | `--c-primary-hover` | `#34d399` | Hover state for primary CTA |
+| Primary Active | `--c-primary-active` | `#059669` | Pressed state for primary CTA |
+| Primary Text | `--c-primary-text` | `#34d399` | Accent labels/links on dark surfaces |
+| Secondary Accent | `--c-accent` | `#34d399` | AI Center, badges, secondary highlights |
+| Success | `--c-success` | `#34d399` | Correct answers, completed status (`--c-success-solid`: `#10b981`) |
+| Danger | `--c-danger` | `#f87171` | Wrong answers, destructive actions (`--c-danger-solid`: `#dc2626`) |
+| Warning | `--c-warning` | `#fbbf24` | Offline bar, in-app banner, low-time warning |
 | Info | `--c-info` | `#38bdf8` | Hints, GeoGebra 3D indicator |
 
 ### Light Theme (`:root[data-theme="light"]`)
 | Role | Token | Value | Contrast / Usage |
 |------|-------|-------|------------------|
-| Canvas BG | `--c-bg` | `#f4f6fb` | Soft eye-friendly paper canvas |
+| Canvas BG | `--c-bg` | `#f8fafc` | Soft eye-friendly paper canvas |
 | Elevated Card | `--c-bg-elevated` | `#ffffff` | High-clarity elevated panels |
-| Interactive Surface | `--c-surface` | `#eef2f9` | Inputs, secondary buttons |
-| Surface Hover | `--c-surface-hover` | `#e2e8f5` | Hover feedback |
+| Interactive Surface | `--c-surface` | `#f1f5f9` | Inputs, secondary buttons |
+| Surface Hover | `--c-surface-hover` | `#e2e8f0` | Hover feedback |
+| Surface Active | `--c-surface-active` | `#cbd5e1` | Active/pressed surface |
 | Border Subtle | `--c-border` | `rgba(15, 23, 42, 0.12)` | Always visible on white cards |
 | Border Strong | `--c-border-strong` | `rgba(15, 23, 42, 0.24)` | Active/selected borders |
 | Primary Text | `--c-text` | `#0f172a` | > 15:1 on white (WCAG AAA) |
 | Muted Text | `--c-text-muted` | `#475569` | >= 7:1 on white (WCAG AAA) |
 | Faint Text | `--c-text-faint` | `#64748b` | >= 4.6:1 on white (WCAG AA) |
-| Primary Accent | `--c-primary` | `#4361ee` | >= 5.1:1 with white text |
-| Secondary Accent | `--c-accent` | `#7c3aed` | AI highlights, badges |
-| Success | `--c-success` | `#15803d` | >= 5.0:1 on light surfaces |
-| Danger | `--c-danger` | `#be123c` | >= 5.5:1 on light surfaces |
+| Invert Text | `--c-text-invert` | `#ffffff` | Text on Emerald CTA buttons |
+| Primary Accent | `--c-primary` | `#059669` | Emerald primary CTA on light surfaces |
+| Primary Hover | `--c-primary-hover` | `#047857` | Hover state for primary CTA |
+| Primary Active | `--c-primary-active` | `#065f46` | Pressed state for primary CTA |
+| Primary Text | `--c-primary-text` | `#059669` | Accent labels/links on light surfaces |
+| Secondary Accent | `--c-accent` | `#0d9488` | AI highlights, badges |
+| Success | `--c-success` | `#15803d` | >= 5.0:1 on light surfaces (`--c-success-solid`: `#16a34a`) |
+| Danger | `--c-danger` | `#dc2626` | >= 4.8:1 on light surfaces (`--c-danger-solid`: `#dc2626`) |
 | Warning | `--c-warning` | `#b45309` | >= 5.0:1 on light surfaces |
-| Info | `--c-info` | `#0369a1` | >= 5.5:1 on light surfaces |
+| Info | `--c-info` | `#0284c7` | >= 4.5:1 on light surfaces |
 
 ---
 

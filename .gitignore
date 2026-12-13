@@ -9,3 +9,7 @@ Thumbs.db
 node_modules/
 *.pem
 *service-account*.json
+
+# Hồ sơ dự thi KHKT & tài liệu nội bộ (không đẩy công khai lên GitHub Pages)
+*.docx
+tai-lieu-giam-khao/

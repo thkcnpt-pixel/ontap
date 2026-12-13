@@ -206,7 +206,6 @@ export async function createClassroom({
         teacherId: user.uid,
         teacherName: classDoc.teacherName,
         requireApproval: Boolean(requireApproval),
-        rosterMap: normalizedRoster,
         createdAt: now,
       });
       await withTimeout(batch.commit(), TIMEOUT_MS, 'Tạo lớp học');
@@ -316,19 +315,6 @@ export async function updateClassroomRoster(classId, rosterMapOrText) {
       TIMEOUT_MS,
       'Cập nhật danh sách lớp'
     );
-    if (target?.code) {
-      await Promise.allSettled([
-        withTimeout(
-          setDoc(
-            doc(db, COLLECTIONS.CLASS_CODES, String(target.code).toUpperCase()),
-            { rosterMap: normalized, updatedAt: serverTimestamp() },
-            { merge: true }
-          ),
-          4000,
-          'Đồng bộ danh sách lớp công khai'
-        ),
-      ]);
-    }
   }
   return normalized;
 }
@@ -537,7 +523,7 @@ export async function requestJoinClassByCode({ classCode, studentName, studentCl
             teacherId: codeData.teacherId || '',
             teacherName: codeData.teacherName || 'Giáo viên',
             requireApproval: Boolean(codeData.requireApproval),
-            rosterMap: codeData.rosterMap && typeof codeData.rosterMap === 'object' ? codeData.rosterMap : {},
+            rosterMap: {},
             approvedStudentIds: [],
             pendingStudentIds: [],
             membersMap: {},
@@ -1371,6 +1357,7 @@ export async function toggleAssignmentStatus(assignmentId, nextStatus = 'closed'
 
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
   const idx = localExams.findIndex((e) => e.id === cleanId);
+  const exam = idx >= 0 ? localExams[idx] : null;
   if (idx >= 0) {
     localExams[idx].status = status;
     writeLocalCache(LOCAL_ASSIGNMENTS_KEY, localExams);
@@ -1385,6 +1372,23 @@ export async function toggleAssignmentStatus(assignmentId, nextStatus = 'closed'
       TIMEOUT_MS,
       'Cập nhật trạng thái đề thi'
     );
+    if (exam?.customExamRef || exam?.isCustomTeacherExam || cleanId.startsWith('texam_')) {
+      const customExamId = String(exam?.customExamRef || cleanId).trim();
+      if (customExamId && customExamId === cleanId) {
+        try {
+          await withTimeout(
+            updateDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, customExamId), {
+              status,
+              updatedAt: serverTimestamp(),
+            }),
+            4000,
+            'Đồng bộ trạng thái đề riêng'
+          );
+        } catch (err) {
+          console.warn('[classroom] Đồng bộ trạng thái sang teacher_exams bỏ qua:', err);
+        }
+      }
+    }
   }
   return { id: cleanId, status };
 }
@@ -1783,6 +1787,26 @@ registerFlusher('assignment_submission', writeAssignmentSubmissionRemote);
  * @param {{durationSec?: number, tabSwitches?: number}} [meta]
  * @returns {Promise<Array<Object>>}
  */
+async function resolveInitialApprovalStatus(assignmentId, metaOrResult = {}) {
+  const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  let exam = localExams.find((e) => e.id === assignmentId) || null;
+  if (!exam && isOnline()) {
+    try {
+      const snap = await withTimeout(
+        getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId)),
+        3500,
+        'Kiểm tra cấu hình duyệt đề'
+      );
+      if (snap.exists()) exam = snap.data();
+    } catch { /* ignore */ }
+  }
+  const requireApproval = exam ? Boolean(exam.requireApproval) : Boolean(metaOrResult?.requireApproval);
+  const examClassIds = exam ? getAssignmentClassIds(exam) : [];
+  const hasExamClass = examClassIds.length > 0 || Boolean(exam?.classId);
+  if (requireApproval && !hasExamClass) return 'pending';
+  return 'approved';
+}
+
 export async function commitAndRevealAssignmentAnswers(assignmentId, questions, rawAnswers = {}, meta = {}) {
   const user = getState('user') || auth.currentUser;
   if (!assignmentId || !user?.uid || !Array.isArray(questions) || !questions.length) return questions;
@@ -1794,6 +1818,7 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
 
   if (isOnline()) {
     try {
+      const initialApprovalStatus = await resolveInitialApprovalStatus(assignmentId, meta);
       await withTimeout(
         setDoc(
           doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, user.uid),
@@ -1810,7 +1835,7 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
             durationSec: Number(meta.durationSec) || 0,
             tabSwitches: Number(meta.tabSwitches) || 0,
             focusLossCount: Number(meta.focusLossCount) || 0,
-            approvalStatus: 'approved',
+            approvalStatus: initialApprovalStatus,
             submittedAt: Date.now(),
             syncedAt: serverTimestamp(),
           },
@@ -1894,6 +1919,10 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
         },
       ].slice(-10);
 
+  const initialApprovalStatus = prevSub?.approvalStatus === 'approved'
+    ? 'approved'
+    : await resolveInitialApprovalStatus(assignmentId, fullResult);
+
   const submission = isDeferred
     ? {
         id: user.uid,
@@ -1912,7 +1941,7 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
         tabSwitches: Number(fullResult.tabSwitches) || 0,
         focusLossCount: Number(fullResult.focusLossCount) || 0,
         timePerQuestion: fullResult.timePerQuestion || {},
-        approvalStatus: 'approved',
+        approvalStatus: initialApprovalStatus,
         submittedAt: now,
       }
     : {
@@ -1942,8 +1971,14 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
         timePerQuestion: fullResult.timePerQuestion || {},
         aiHeadline: sessionDiagnosis?.headline || '',
         aiArchetypes: (sessionDiagnosis?.topArchetypes || []).map((a) => a.id),
-        predictedScore10: sessionDiagnosis?.predictedScore10 || currScore,
-        approvalStatus: 'approved', // Giáo viên có thể hậu kiểm / hủy kết quả nếu phát hiện gian lận
+        predictedScore10: (sessionDiagnosis?.predictedScore10 !== null
+          && sessionDiagnosis?.predictedScore10 !== undefined
+          && sessionDiagnosis?.predictedScore10 !== ''
+          && typeof sessionDiagnosis?.predictedScore10 !== 'boolean'
+          && Number.isFinite(Number(sessionDiagnosis.predictedScore10)))
+          ? Number(sessionDiagnosis.predictedScore10)
+          : currScore,
+        approvalStatus: initialApprovalStatus, // 'pending' nếu đề tự do yêu cầu duyệt; ngược lại 'approved'
         submittedAt: now,
       };
 

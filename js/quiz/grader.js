@@ -56,21 +56,23 @@ const VALID_UNIT_SUFFIX_RE = /^(?:[a-zA-Z°µμΩ%]+(?:\s*[./*^·-]\s*[a-zA-Z0-9
 const MULTI_VALUE_WORD_RE = /\b(hoac|hoặc|hay|va|và|or|and)\b/i;
 
 /**
- * Tách trị số từ chuỗi có tiền tố biến ("x = -3,5", "Đáp án: 25") hoặc kèm đơn vị ("25 cm", "12 m/s").
+ * Tách trị số và hậu tố đơn vị đã chuẩn hóa từ chuỗi có tiền tố biến ("x = -3,5", "Đáp án: 25")
+ * hoặc kèm đơn vị ("25 cm", "12 m/s", "5 giây", "10 (m/s^2).").
  * Chặn chuỗi chứa nhiều số rời hoặc nhiều đáp án ("25 hoặc 30", "1 2", "2x + 3").
  * @param {any} rawInput
- * @returns {number}
+ * @returns {{ value: number, unit: string }}
  */
-function extractNumericWithUnits(rawInput) {
-  if (rawInput === null || rawInput === undefined) return Number.NaN;
+export function extractNumberAndUnit(rawInput) {
+  const invalid = { value: Number.NaN, unit: '' };
+  if (rawInput === null || rawInput === undefined) return invalid;
   let s = String(rawInput)
     .normalize('NFC')
     .replace(/[\u2212\u2013\u2014]/g, '-')
     .trim();
-  if (!s) return Number.NaN;
+  if (!s) return invalid;
 
   // Chặn chuỗi liệt kê nhiều đáp án
-  if (MULTI_VALUE_WORD_RE.test(s)) return Number.NaN;
+  if (MULTI_VALUE_WORD_RE.test(s)) return invalid;
 
   // Chuẩn hóa số thập phân dấu phẩy ("-3,5" -> "-3.5", ",5" -> "0.5")
   s = s
@@ -84,24 +86,26 @@ function extractNumericWithUnits(rawInput) {
     ''
   ).trim();
 
-  if (!s) return Number.NaN;
+  if (!s) return invalid;
 
   const numDirect = parseMathNumeric(s);
-  if (Number.isFinite(numDirect)) return numDirect;
+  if (Number.isFinite(numDirect)) return { value: numDirect, unit: '' };
 
   // Lấy đúng 1 số hoặc phân số ở đầu, phần còn lại chỉ được là đơn vị hợp lệ
   const m = s.match(/^([+-]?\d+(?:\.\d+)?(?:\s*\/\s*[+-]?\d+(?:\.\d+)?)?)\s*(.*)$/);
-  if (!m) return Number.NaN;
+  if (!m) return invalid;
 
   const numVal = parseMathNumeric(m[1]);
-  if (!Number.isFinite(numVal)) return Number.NaN;
+  if (!Number.isFinite(numVal)) return invalid;
 
   let rest = (m[2] || '').trim();
-  if (!rest) return numVal;
+  if (!rest) return { value: numVal, unit: '' };
 
-  // Cho phép bọc ngoặc đơn quanh đơn vị hoặc dấu ngoặc ở cuối, bỏ dấu chấm kết câu
+  // Bỏ dấu chấm kết câu và ngoặc đơn bọc quanh đơn vị
   rest = rest.replace(/[.。]+$/, '').trim();
-  if (!rest) return numVal;
+  rest = rest.replace(/^\((.+)\)$/, '$1').trim();
+  rest = rest.replace(/[.。]+$/, '').trim();
+  if (!rest) return { value: numVal, unit: '' };
 
   // Không cho phép biểu thức toán học hay số độc lập thứ hai ở phần đơn vị (chỉ cho phép số mũ nhỏ ở đơn vị như m/s2, cm^3, m2)
   const strippedUnitExp = rest.replace(/(?:m|cm|mm|km|dm|s|h|g|kg)\s*\^?\s*[23]\b/gi, 'u');
@@ -109,11 +113,11 @@ function extractNumericWithUnits(rawInput) {
     // Kiểm tra lại trường hợp đơn vị có dấu gạch chéo hoặc mũ âm như m/s, km/h, m.s^-1
     const cleanCompoundUnit = rest.replace(/\s+/g, '');
     if (!/^[a-zA-Z°µμΩ%]+(?:[./*·-][a-zA-Z°µμΩ]+(?:\^?-?\d)?|\^?-?\d)*$/i.test(cleanCompoundUnit)) {
-      return Number.NaN;
+      return invalid;
     }
   }
 
-  // Kiểm tra danh sách đơn vị thông dụng hoặc khớp mẫu đơn vị chữ cái ngắn
+  // Chuẩn hóa đơn vị thông dụng
   const normalizedUnit = rest
     .toLowerCase()
     .replace(/\s+/g, '')
@@ -121,14 +125,16 @@ function extractNumericWithUnits(rawInput) {
     .replace(/phút/g, 'min')
     .replace(/giờ/g, 'h')
     .replace(/độ/g, 'deg')
-    .replace(/tấn/g, 'tan');
+    .replace(/tấn/g, 'tan')
+    .replace(/m\/s\^2/g, 'm/s2')
+    .replace(/\^([23])(?![0-9])/g, '$1');
 
-  if (normalizedUnit.length > 16) return Number.NaN;
+  if (normalizedUnit.length > 16) return invalid;
   if (VALID_UNIT_SUFFIX_RE.test(normalizedUnit) || /^[a-z°µμω%]+(?:\/[a-z°µμω]+)?(?:\^?-?[23])?$/i.test(normalizedUnit)) {
-    return numVal;
+    return { value: numVal, unit: normalizedUnit };
   }
 
-  return Number.NaN;
+  return invalid;
 }
 
 function countDecimalPlaces(rawStr) {
@@ -193,11 +199,20 @@ function matchShortKeyword(userRaw, targetRaw, tolerance) {
 
   // So sánh số học (hỗ trợ số thập phân, phân số a/b, tiền tố "x =" và đơn vị đo lường "25 cm")
   const uNumDirect = parseMathNumeric(u);
-  const uNum = Number.isFinite(uNumDirect) ? uNumDirect : extractNumericWithUnits(userRaw);
+  const uParsed = Number.isFinite(uNumDirect)
+    ? { value: uNumDirect, unit: '' }
+    : extractNumberAndUnit(userRaw);
   const tNumDirect = parseMathNumeric(t);
-  const tNum = Number.isFinite(tNumDirect) ? tNumDirect : extractNumericWithUnits(targetRaw);
+  const tParsed = Number.isFinite(tNumDirect)
+    ? { value: tNumDirect, unit: '' }
+    : extractNumberAndUnit(targetRaw);
+  const uNum = uParsed.value;
+  const tNum = tParsed.value;
 
   if (Number.isFinite(uNum) && Number.isFinite(tNum)) {
+    if (uParsed.unit && tParsed.unit && uParsed.unit !== tParsed.unit) {
+      return false;
+    }
     const hasExplicitTol = tolerance !== undefined && tolerance !== null && Number.isFinite(Number(tolerance));
     if (hasExplicitTol) {
       const tol = Math.max(1e-9, Number(tolerance));
@@ -208,12 +223,12 @@ function matchShortKeyword(userRaw, targetRaw, tolerance) {
       const tDec = countDecimalPlaces(targetStr);
       const uDec = countDecimalPlaces(String(userRaw || ''));
 
-      if (!isTargetFraction && Number.isInteger(tNum) && tDec === 0) {
-        // Số nguyên chuẩn: chỉ khớp chính xác (VD "25 cm" == "25", nhưng "25.4" != "25")
+      if (!isTargetFraction && ((Number.isInteger(tNum) && tDec === 0) || tDec === 1)) {
+        // Số nguyên hoặc thập phân 1 chữ số: chỉ khớp chính xác (VD "1,50" == "1.5", nhưng "1.45" != "1.5")
         if (Math.abs(uNum - tNum) <= 1e-6) return true;
       } else {
         // Hỗ trợ dung sai làm tròn thập phân hợp lý (VD "0,33" khớp "1/3", "3.14" khớp "3.1416")
-        const decPlaces = isTargetFraction ? Math.max(2, uDec || 2) : Math.max(1, tDec);
+        const decPlaces = isTargetFraction ? Math.max(2, uDec || 2) : Math.max(2, tDec);
         const tol = Math.max(1e-6, 0.5 * Math.pow(10, -decPlaces) + 1e-7);
         if (Math.abs(uNum - tNum) <= tol) return true;
       }
@@ -375,6 +390,7 @@ export function gradeQuiz(questions, answers = {}, opts = {}) {
   const total = Array.isArray(questions) ? questions.length : 0;
   let correct = 0;
   let wrong = 0;
+  let partial = 0;
   let unanswered = 0;
   let rawPoints = 0;
   let totalMaxPoints = 0;
@@ -401,6 +417,9 @@ export function gradeQuiz(questions, answers = {}, opts = {}) {
       correct += 1;
     } else {
       wrong += 1;
+      if (q.type === 'truefalse' && res.points > 0) {
+        partial += 1;
+      }
       wrongIds.push(qKey);
     }
   }
@@ -414,6 +433,7 @@ export function gradeQuiz(questions, answers = {}, opts = {}) {
     total,
     correct,
     wrong,
+    partial,
     unanswered,
     earnedPoints,
     maxPoints,

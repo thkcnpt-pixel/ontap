@@ -49,6 +49,14 @@ let monotonicAnchorMs = 0;
 /** @type {Map<string, HTMLElement>} q.key -> .question-card trong màn làm bài */
 const cardMap = new Map();
 
+/** Theo dõi câu đang hiển thị ở chế độ Cuộn để đo timePerQuestion chính xác */
+/** @type {IntersectionObserver|null} */
+let scrollTimeObserver = null;
+/** @type {number|null} */
+let scrollTimeIntervalId = null;
+/** @type {Map<string, number>} */
+const visibleScrollCards = new Map();
+
 /** @type {((opts: {title?: string, message: string, okText?: string}) => Promise<boolean>)|null} */
 let confirmFn = null;
 
@@ -139,7 +147,8 @@ export function initQuizController({ confirm, toast } = {}) {
         const btn = card?.querySelectorAll('.option')?.[optIdx];
         if (btn && !btn.disabled) {
           e.preventDefault();
-          handleUserAnswer(curQ.key, optIdx, card);
+          const origIdx = Number(btn.dataset.index);
+          handleUserAnswer(curQ.key, Number.isInteger(origIdx) ? origIdx : optIdx, card);
         }
       }
     }
@@ -151,6 +160,7 @@ export function initQuizController({ confirm, toast } = {}) {
     if (!quiz || quiz.submitted || quiz.assignmentId) return;
     const pausedElapsedMs = Math.max(0, performance.now() - monotonicAnchorMs);
     stopTimer();
+    stopScrollTimeTracker();
     await confirmFn({
       title: 'Đã tạm dừng bài làm',
       message: 'Đồng hồ đang tạm dừng. Bấm "Tiếp tục" khi bạn sẵn sàng quay lại làm bài.',
@@ -159,6 +169,7 @@ export function initQuizController({ confirm, toast } = {}) {
     monotonicAnchorMs = performance.now() - pausedElapsedMs;
     lastInteractionAt = Date.now();
     startTimer();
+    if (getQuizViewMode() === 'scroll') startScrollTimeTracker();
   });
 
   // Giám sát chuyển tab / rời cửa sổ khi đang làm đề thi (chỉ tính khi khuất >= 4 giây)
@@ -319,6 +330,7 @@ export async function startQuiz({
   }
 
   stopTimer();
+  stopScrollTimeTracker();
   cardMap.clear();
 
   const limitMin = customDurationMin !== null ? Number(customDurationMin) : Number(settings.timeLimit);
@@ -462,6 +474,7 @@ export async function startQuiz({
 /** Dọn dẹp khi rời màn hình quiz (được gọi từ hook leave của router). */
 export function cleanupQuizScreen() {
   stopTimer();
+  stopScrollTimeTracker();
   if (draftSaveTimer) {
     clearTimeout(draftSaveTimer);
     draftSaveTimer = null;
@@ -550,12 +563,16 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
   // Nếu câu này đã bị khóa do chấm tức thì trước đó -> bỏ qua (kể cả câu Trả lời ngắn)
   if (quiz.checked[questionKey]) return;
 
-  // Cộng dồn thời gian suy nghĩ chính xác (không ép tròn 1s cho từng phím gõ Phần 3)
+  // Cộng dồn thời gian suy nghĩ chính xác (chế độ Cuộn ưu tiên IntersectionObserver để tránh đếm trùng)
   const now = Date.now();
   const deltaSec = Math.min(180, Math.max(0, (now - (lastInteractionAt || quiz.startedAt || now)) / 1000));
   lastInteractionAt = now;
   quiz.timePerQuestion = quiz.timePerQuestion || {};
-  quiz.timePerQuestion[questionKey] = Math.round(((Number(quiz.timePerQuestion[questionKey]) || 0) + deltaSec) * 10) / 10;
+  if (getQuizViewMode() !== 'scroll' || !scrollTimeObserver) {
+    quiz.timePerQuestion[questionKey] = Math.round(((Number(quiz.timePerQuestion[questionKey]) || 0) + deltaSec) * 10) / 10;
+  } else if (!(Number(quiz.timePerQuestion[questionKey]) > 0)) {
+    quiz.timePerQuestion[questionKey] = Math.round(Math.min(1, deltaSec) * 10) / 10;
+  }
 
   quiz.answers[questionKey] = value;
   if (question.type === 'short' && !meta.commit) {
@@ -633,12 +650,14 @@ export function setViewMode(mode, opts = {}) {
 
   const quiz = getState('quiz');
   if (cleanMode === 'single') {
+    stopScrollTimeTracker();
     goToQuestion(quiz.currentIndex || 0, { direction: 'none' });
   } else {
     // Bỏ trạng thái ẩn/active của chế độ từng câu
     cardMap.forEach((card) => {
       card.classList.remove('is-active', 'slide-from-left', 'slide-from-right');
     });
+    startScrollTimeTracker();
     updateProgressUI();
   }
 
@@ -836,6 +855,71 @@ function stopTimer() {
   }
 }
 
+function stopScrollTimeTracker() {
+  if (scrollTimeObserver) {
+    scrollTimeObserver.disconnect();
+    scrollTimeObserver = null;
+  }
+  if (scrollTimeIntervalId !== null) {
+    clearInterval(scrollTimeIntervalId);
+    scrollTimeIntervalId = null;
+  }
+  visibleScrollCards.clear();
+}
+
+function startScrollTimeTracker() {
+  stopScrollTimeTracker();
+  if (typeof IntersectionObserver === 'undefined') return;
+  if (getQuizViewMode() !== 'scroll') return;
+
+  const quiz = getState('quiz');
+  if (!quiz || quiz.submitted || !cardMap.size) return;
+
+  scrollTimeObserver = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        const key = /** @type {HTMLElement} */ (entry.target)?.dataset?.questionKey;
+        if (!key) return;
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
+          visibleScrollCards.set(key, entry.intersectionRatio);
+        } else {
+          visibleScrollCards.delete(key);
+        }
+      });
+    },
+    { threshold: 0.55 }
+  );
+
+  cardMap.forEach((card, key) => {
+    card.dataset.questionKey = key;
+    scrollTimeObserver.observe(card);
+  });
+
+  scrollTimeIntervalId = window.setInterval(() => {
+    const activeQuiz = getState('quiz');
+    if (!activeQuiz || activeQuiz.submitted || getQuizViewMode() !== 'scroll') {
+      stopScrollTimeTracker();
+      return;
+    }
+    if (document.body.dataset.screen !== 'quiz' || document.visibilityState === 'hidden') return;
+
+    const activeKeys = [];
+    visibleScrollCards.forEach((ratio, qKey) => {
+      if (!activeQuiz.checked?.[qKey]) {
+        activeKeys.push({ qKey, ratio });
+      }
+    });
+    if (!activeKeys.length) return;
+
+    const shareSec = Math.min(1, Math.max(0.1, Math.round((1 / activeKeys.length) * 10) / 10));
+    activeQuiz.timePerQuestion = activeQuiz.timePerQuestion || {};
+    activeKeys.forEach(({ qKey }) => {
+      activeQuiz.timePerQuestion[qKey] =
+        Math.round(((Number(activeQuiz.timePerQuestion[qKey]) || 0) + shareSec) * 10) / 10;
+    });
+  }, 1000);
+}
+
 /* --------------------------------------------------------------------------
    Nộp bài & Màn hình Kết quả
    -------------------------------------------------------------------------- */
@@ -872,6 +956,7 @@ export async function submitQuiz(opts = {}) {
   quiz.submitted = true;
   clearQuizDraft(quiz.draftKey);
   stopTimer();
+  stopScrollTimeTracker();
   setLeaveGuard(null);
 
   const durationSec = Math.max(1, Math.floor((Date.now() - quiz.startedAt) / 1000));
@@ -911,7 +996,7 @@ export async function submitQuiz(opts = {}) {
   let graded;
   if (deferredGrading) {
     const total = quiz.questions.length;
-    const answeredCount = quiz.questions.filter((q) => isAnswered(q, quiz.answers?.[q.key])).length;
+    const answeredCount = quiz.questions.filter((q) => isAnswered(quiz.answers?.[q.key], q)).length;
     graded = {
       score: 0,
       percent: 0,
@@ -920,6 +1005,7 @@ export async function submitQuiz(opts = {}) {
       total,
       correct: 0,
       wrong: 0,
+      partial: 0,
       unanswered: Math.max(0, total - answeredCount),
       wrongIds: [],
       details: {},
@@ -1070,8 +1156,10 @@ function renderResultScreen(result) {
   if (scoreEl) scoreEl.textContent = canShowScore ? fmtPts(earnedDisplay) : '🔒';
   if (totalEl) totalEl.textContent = fmtPts(maxDisplay);
   if (percentEl) {
+    const partialCount = Number(result.partial) || 0;
+    const partialNote = partialCount > 0 ? ` · ${partialCount} câu Đ/S đạt điểm thành phần` : '';
     percentEl.textContent = canShowScore
-      ? `${result.score} điểm · ${result.correct}/${result.total} câu (${result.percent}%)`
+      ? `${result.score} điểm · ${result.correct}/${result.total} câu (${result.percent}%)${partialNote}`
       : isDeferred
         ? `✅ Đã ghi nhận bài nộp (${Math.max(0, (result.total || 0) - (result.unanswered || 0))}/${result.total || 0} câu đã làm) — Giáo viên sẽ chấm và công bố điểm.`
         : '🔒 Đã nộp bài thành công — điểm số sẽ hiển thị khi giáo viên công bố kết quả.';
@@ -1114,11 +1202,18 @@ function renderResultScreen(result) {
       ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${escapeHtml(diag.weakestAxis.label)}</strong> (Mức độ vững kiến thức: <strong>${Number(diag.weakestAxis.masteryPercent) || 0}%</strong>)</p>`
       : '';
 
+    const hasFinitePred = diag.predictedScore10 !== null
+      && diag.predictedScore10 !== undefined
+      && diag.predictedScore10 !== ''
+      && typeof diag.predictedScore10 !== 'boolean'
+      && Number.isFinite(Number(diag.predictedScore10));
+    const predDisplay = diag.predictedDisplay || (hasFinitePred ? `${diag.predictedScore10}đ` : 'Chưa có dữ liệu');
+
     aiBox.innerHTML = `
       <div class="ai-result-card">
         <div class="ai-result-card__head">
           <span class="badge badge--info">🧠 Nhận xét hành vi làm bài</span>
-          <span class="small muted">Điểm ước lượng: <strong>${escapeHtml(diag.predictedScore10)}đ</strong> · Độ tin cậy dữ liệu: <strong>${Number(diag.confidencePercent) || 0}%</strong></span>
+          <span class="small muted">Điểm ước lượng: <strong>${escapeHtml(predDisplay)}</strong> · Độ tin cậy dữ liệu: <strong>${Number(diag.confidencePercent) || 0}%</strong></span>
         </div>
         <h3 class="ai-result-card__title">${escapeHtml(diag.headline)}</h3>
         ${archHtml}

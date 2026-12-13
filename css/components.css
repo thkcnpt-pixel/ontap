@@ -3599,6 +3599,22 @@ html[data-quiz-font="lg"] { --quiz-font-scale: 1.12; }
   display: none;
 }
 
+/* ---------- Cảnh báo trình duyệt nhúng (Zalo / Messenger) ---------- */
+.inapp-browser-banner {
+  background: linear-gradient(var(--c-warning-soft), var(--c-warning-soft)), var(--c-bg-elevated);
+  color: var(--c-text);
+  border: 1px solid var(--c-border);
+  border-bottom: 1px solid var(--c-warning);
+  padding: 10px 14px;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
+  white-space: normal;
+  border-radius: var(--radius-md);
+}
+.inapp-browser-banner strong {
+  color: var(--c-warning);
+}
+
 @media print {
   @page {
     size: A4 portrait;

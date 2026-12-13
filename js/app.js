@@ -113,8 +113,17 @@ function captureDeepLinkParams() {
   } catch { /* ignore */ }
 }
 
+let currentStudentHomeTab = 'classroom';
+
+function syncHomeWizardNavVisibility(step = Number(getState('selection')?.wizardStep) || 1, tabName = currentStudentHomeTab) {
+  const nav = document.getElementById('home-wizard-nav');
+  if (!nav) return;
+  nav.hidden = !(step > 1 || (step === 1 && tabName === 'practice'));
+}
+
 export function setStudentHomeTab(tabName = 'classroom') {
   const target = ['classroom', 'practice', 'progress'].includes(tabName) ? tabName : 'classroom';
+  currentStudentHomeTab = target;
   const tabsWrap = document.getElementById('student-home-tabs');
   if (tabsWrap) {
     tabsWrap.querySelectorAll('[data-home-tab]').forEach((btn) => {
@@ -123,6 +132,7 @@ export function setStudentHomeTab(tabName = 'classroom') {
       btn.classList.toggle('btn--primary', isAct);
       btn.classList.toggle('btn--ghost', !isAct);
       btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
+      btn.setAttribute('tabindex', isAct ? '0' : '-1');
     });
   }
   const step1 = document.getElementById('wizard-step-1');
@@ -132,6 +142,7 @@ export function setStudentHomeTab(tabName = 'classroom') {
       /** @type {HTMLElement} */ (panel).hidden = pName !== target;
     });
   }
+  syncHomeWizardNavVisibility(Number(getState('selection')?.wizardStep) || 1, target);
 }
 
 function initStudentHomeTabs() {
@@ -141,6 +152,22 @@ function initStudentHomeTabs() {
     const btn = /** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-home-tab]');
     if (!btn) return;
     setStudentHomeTab(btn.dataset.homeTab || 'classroom');
+  });
+  tabsWrap.addEventListener('keydown', (e) => {
+    const tabs = Array.from(tabsWrap.querySelectorAll('[role="tab"][data-home-tab]'));
+    if (!tabs.length) return;
+    const currentIdx = tabs.indexOf(/** @type {Element} */ (document.activeElement));
+    if (currentIdx === -1) return;
+    let nextIdx = currentIdx;
+    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    const nextTab = /** @type {HTMLElement} */ (tabs[nextIdx]);
+    setStudentHomeTab(nextTab.dataset.homeTab || 'classroom');
+    nextTab.focus();
   });
   setStudentHomeTab('classroom');
 }
@@ -977,6 +1004,7 @@ export function goToWizardStep(step, { pushHistory = true } = {}) {
   });
 
   // Cập nhật thanh chỉ báo tiến trình Wizard
+  syncHomeWizardNavVisibility(targetStep);
   document.querySelectorAll('[data-step-indicator]').forEach((el) => {
     const s = Number(/** @type {HTMLElement} */ (el).dataset.stepIndicator);
     el.classList.toggle('is-active', s === targetStep);

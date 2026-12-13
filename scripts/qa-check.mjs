@@ -587,6 +587,72 @@ await check('Phần II [Regression]: Lazy KG, Rubric 1-chạm, Worker /health ze
   assert.equal(studentAiMod.evaluateDeepAiGate(8, 5).unlocked, true);
 });
 
+await check('KHKT Audit [Regression]: Quiz Core, AI Compact, Bảo mật Rules/Class & GeoGebra Offline', async () => {
+  // 1. ai-diagnostic: computeSubjectPredictedScore & getOverallAiSummary không crash khi n > 0
+  const aiDiagMod = await imp('js/services/ai-diagnostic.service.js');
+  const sampleBranch = {
+    totalQuestionsAnswered: 12,
+    totalCorrect: 9,
+    theta: 0.6,
+    confidence: 0.55,
+    scoreHistory: [{ score: 7.5, n: 12 }],
+  };
+  const predScore = aiDiagMod.computeSubjectPredictedScore(sampleBranch);
+  assert.ok(Number.isFinite(predScore) && predScore > 0 && predScore <= 10, `computeSubjectPredictedScore bất thường: ${predScore}`);
+  const overall = aiDiagMod.getOverallAiSummary({ subjects: { toan: sampleBranch } });
+  assert.ok(Number.isFinite(overall.score10) && overall.totalQuestions === 12, 'getOverallAiSummary không tính đúng khi có dữ liệu');
+
+  // 2. grader.js: chặn xung đột đơn vị, siết dung sai 1 chữ số thập phân, tính partial Phần II
+  const unitQ = { key: 'U1', part: 3, type: 'short', answer: ['25 m/s'] };
+  assert.equal(gradeQuestion(unitQ, '25 km/h').isCorrect, false, 'Phải từ chối đơn vị xung đột 25 km/h vs 25 m/s');
+  assert.equal(gradeQuestion(unitQ, '25 m/s').isCorrect, true, 'Phải chấp nhận đúng đơn vị 25 m/s');
+  const bareNumQ = { key: 'U2', part: 3, type: 'short', answer: ['25'] };
+  assert.equal(gradeQuestion(bareNumQ, '25 cm').isCorrect, true, 'Đáp án số thuần vẫn chấp nhận kèm đơn vị hợp lệ');
+
+  const dec1Q = { key: 'D1', part: 3, type: 'short', answer: ['1.5'] };
+  assert.equal(gradeQuestion(dec1Q, '1.45').isCorrect, false, 'Phải từ chối 1.45 cho đáp án chính xác 1.5');
+  assert.equal(gradeQuestion(dec1Q, '1,50').isCorrect, true, 'Phải chấp nhận 1,50 cho đáp án 1.5');
+
+  const tfPartialQ = {
+    key: 'TFP1',
+    part: 2,
+    type: 'truefalse',
+    statements: [
+      { id: 'a', text: 'a', answer: true },
+      { id: 'b', text: 'b', answer: false },
+      { id: 'c', text: 'c', answer: true },
+      { id: 'd', text: 'd', answer: false },
+    ],
+  };
+  const tfRes = gradeQuiz([tfPartialQ], { TFP1: { a: true, b: false, c: true, d: true } });
+  assert.equal(tfRes.partial, 1, 'Câu Đ/S đúng 3/4 ý phải ghi nhận partial === 1');
+
+  // 3. controller.js: sửa ngược tham số isAnswered và phím tắt dùng dataset.index
+  const ctrlSrc = fs.readFileSync(path.join(ROOT, 'js/quiz/controller.js'), 'utf8');
+  assert.ok(!ctrlSrc.includes('isAnswered(q, quiz.answers'), 'controller.js vẫn còn lỗi ngược tham số isAnswered(q, ...)');
+  assert.ok(ctrlSrc.includes('btn.dataset.index'), 'controller.js phím tắt chưa đọc chỉ số gốc từ btn.dataset.index');
+
+  // 4. classroom.service.js & firestore.rules: không ghi rosterMap vào CLASS_CODES, khóa closed & firstScore
+  const clsSrc = fs.readFileSync(path.join(ROOT, 'js/services/classroom.service.js'), 'utf8');
+  assert.ok(!/COLLECTIONS\.CLASS_CODES[\s\S]{0,360}rosterMap\s*:/m.test(clsSrc), 'classroom.service.js vẫn ghi rosterMap lên CLASS_CODES');
+  assert.ok(clsSrc.includes('resolveInitialApprovalStatus'), 'classroom.service.js chưa tự suy luận approvalStatus=pending cho đề tự do requireApproval');
+  const aiDiagSrc = fs.readFileSync(path.join(ROOT, 'js/services/ai-diagnostic.service.js'), 'utf8');
+  assert.ok(aiDiagSrc.includes('if (!answered) return;'), 'ai-diagnostic.service.js chưa bỏ qua câu bỏ trống trong vòng lặp BKT');
+  const rulesSrc = fs.readFileSync(path.join(ROOT, 'firestore.rules'), 'utf8');
+  assert.ok(rulesSrc.includes('data.rosterMap.size() == 0'), 'firestore.rules chưa siết rosterMap trên class_codes');
+  assert.ok(rulesSrc.includes("resource.data.get('status', 'open') == 'open'"), 'firestore.rules chưa khóa get với đề closed');
+  assert.ok(rulesSrc.includes("request.resource.data.get('firstScore', null) == resource.data.firstScore"), 'firestore.rules chưa khóa bất biến firstScore khi làm lại');
+  assert.ok(/match \/teacher_exams\/\{examId\}[\s\S]{0,320}submissions\/\$\(request\.auth\.uid\)/m.test(rulesSrc), 'firestore.rules teacher_exams chưa cho HS đã nộp bài xem lại đề khi đóng');
+
+  // 5. UI/UX & PWA: Wizard nav ẩn/hiện ngữ cảnh, geogebra.html có CSP, SW cache CDN GeoGebra
+  const idxHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(idxHtml.includes('id="home-wizard-nav"'), 'index.html thiếu id="home-wizard-nav"');
+  const ggbHtml = fs.readFileSync(path.join(ROOT, 'geogebra.html'), 'utf8');
+  assert.ok(ggbHtml.includes('Content-Security-Policy'), 'geogebra.html thiếu thẻ Content-Security-Policy');
+  const swSrc = fs.readFileSync(path.join(ROOT, 'service-worker.js'), 'utf8');
+  assert.ok(swSrc.includes("'www.geogebra.org'"), 'service-worker.js chưa thêm www.geogebra.org vào CACHEABLE_CDN_HOSTS');
+});
+
 console.log(`\n==================================================`);
 console.log(`KẾT QUẢ QA SUITE: ${passed} PASSED, ${failed} FAILED`);
 console.log(`==================================================\n`);

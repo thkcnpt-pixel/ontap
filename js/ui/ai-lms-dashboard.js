@@ -23,6 +23,8 @@ import {
 import {
   ERROR_ARCHETYPES,
   hydrateAiModel,
+  getOverallAiSummary,
+  formatPredictedScore,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
 let classroomModPromise = null;
@@ -410,6 +412,17 @@ export function syncRoleModeUI() {
   refreshStudentClassroomWidget();
 }
 
+const FALLBACK_SUBJECT_NAMES = Object.freeze({
+  toan: 'Toán',
+  vatly: 'Vật lí',
+  hoahoc: 'Hóa học',
+  sinhhoc: 'Sinh học',
+  tinhoc: 'Tin học',
+  tienganh: 'Tiếng Anh',
+  lichsu: 'Lịch sử',
+  dialy: 'Địa lí',
+});
+
 /** Cập nhật thanh tóm tắt Năng lực AI trên Trang chủ (Home Step 1). */
 export function refreshHomeAiSummaryBar() {
   const model = getState('aiModel') || hydrateAiModel();
@@ -417,14 +430,41 @@ export function refreshHomeAiSummaryBar() {
   const confEl = document.getElementById('home-ai-confidence');
   const countEl = document.getElementById('home-ai-total-q');
   const gapEl = document.getElementById('home-ai-primary-gap');
-  const hasData = (Number(model.totalQuestionsAnswered) || 0) > 0;
+  const overall = getOverallAiSummary(model);
+  const hasData = overall.score10 != null;
+  const names = {
+    ...FALLBACK_SUBJECT_NAMES,
+    ...Object.fromEntries((getState('subjects') || []).map((s) => [s.id, s.name || s.label || s.id])),
+  };
+  const breakdown = overall.subjects
+    .map((s) => `${names[s.id] || s.id}: ${formatPredictedScore(s.score10, s.margin, '')}`)
+    .join(' · ');
 
-  if (predEl) predEl.textContent = hasData ? `${model.predictedScore10 || 5.5} đ` : 'Chưa có dữ liệu';
-  if (confEl) confEl.textContent = hasData ? `${Math.round((model.confidence || 0.25) * 100)}%` : 'Chưa có dữ liệu';
-  if (countEl) countEl.textContent = `${model.totalQuestionsAnswered || 0} câu`;
+  if (predEl) {
+    predEl.textContent = formatPredictedScore(overall.score10, overall.margin, 'đ');
+    predEl.title = hasData ? `Trung bình ${overall.subjects.length} môn đã luyện — ${breakdown}` : '';
+  }
+  if (confEl) confEl.textContent = hasData ? `${Math.round(overall.confidence * 100)}%` : 'Chưa có dữ liệu';
+  if (countEl) countEl.textContent = hasData ? `${overall.totalQuestions} câu · ${overall.subjects.length} môn` : '0 câu';
 
   if (gapEl) {
-    const entries = Object.entries(model.archetypeCounts || {}).filter(([, c]) => c > 0);
+    const mergedArchetypes = {};
+    const subs = model?.subjects && typeof model.subjects === 'object' ? model.subjects : {};
+    const activeBranches = Object.values(subs).filter((b) => (Number(b?.totalQuestionsAnswered) || 0) > 0);
+    if (activeBranches.length > 0) {
+      activeBranches.forEach((b) => {
+        Object.entries(b.archetypeCounts || {}).forEach(([k, c]) => {
+          const cnt = Number(c) || 0;
+          if (cnt > 0) mergedArchetypes[k] = (mergedArchetypes[k] || 0) + cnt;
+        });
+      });
+    } else if (Object.keys(subs).length === 0) {
+      Object.entries(model?.archetypeCounts || {}).forEach(([k, c]) => {
+        const cnt = Number(c) || 0;
+        if (cnt > 0) mergedArchetypes[k] = (mergedArchetypes[k] || 0) + cnt;
+      });
+    }
+    const entries = Object.entries(mergedArchetypes).filter(([, c]) => c > 0);
     if (!hasData || entries.length === 0) {
       gapEl.textContent = 'Làm 1 bài kiểm tra để hệ thống bắt đầu ghi nhận hành vi học tập và gợi ý bài ôn bù.';
     } else {

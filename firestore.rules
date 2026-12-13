@@ -299,7 +299,7 @@ service cloud.firestore {
         && isValidOptionalString(data, 'grade', 20)
         && isValidOptionalString(data, 'teacherName', 100)
         && (!('requireApproval' in data) || data.requireApproval is bool)
-        && (!('rosterMap' in data) || (data.rosterMap is map && data.rosterMap.size() <= 150))
+        && (!('rosterMap' in data) || (data.rosterMap is map && data.rosterMap.size() == 0))
         && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp)
         && (!('updatedAt' in data) || data.updatedAt is number || data.updatedAt is timestamp);
     }
@@ -414,6 +414,14 @@ service cloud.firestore {
         && (!('correct' in data) || (data.correct is number && data.correct >= 0 && data.correct <= 500))
         && (!('wrong' in data) || (data.wrong is number && data.wrong >= 0 && data.wrong <= 500))
         && (!('unanswered' in data) || (data.unanswered is number && data.unanswered >= 0 && data.unanswered <= 500))
+        && (
+          data.get('gradingStatus', 'graded') != 'graded'
+          || !('correct' in data)
+          || !('wrong' in data)
+          || !('unanswered' in data)
+          || !('total' in data)
+          || (data.correct + data.wrong + data.unanswered) == data.total
+        )
         && (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0 && data.durationSec <= 86400))
         && (!('tabSwitches' in data) || (data.tabSwitches is number && data.tabSwitches >= 0 && data.tabSwitches <= 10000))
         && (!('focusLossCount' in data) || (data.focusLossCount is number && data.focusLossCount >= 0 && data.focusLossCount <= 10000))
@@ -447,10 +455,14 @@ service cloud.firestore {
               && request.auth.uid in get(/databases/$(database)/documents/classes/$(request.resource.data.classId)).data.get('approvedStudentIds', [])
             )
             : (
-              !('classId' in get(examRef).data)
-              || get(examRef).data.classId == null
+              (
+                (!('classId' in get(examRef).data) || get(examRef).data.classId == null)
+                && request.resource.data.approvalStatus == 'pending'
+              )
               || (
-                exists(/databases/$(database)/documents/classes/$(get(examRef).data.classId))
+                'classId' in get(examRef).data
+                && get(examRef).data.classId is string
+                && exists(/databases/$(database)/documents/classes/$(get(examRef).data.classId))
                 && request.auth.uid in get(/databases/$(database)/documents/classes/$(get(examRef).data.classId)).data.get('approvedStudentIds', [])
               )
             )
@@ -464,6 +476,7 @@ service cloud.firestore {
         && resource.data.studentUid == request.auth.uid
         && resource.data.get('approvalStatus', 'pending') != 'rejected'
         && ('approvalStatus' in request.resource.data && request.resource.data.approvalStatus in ['pending', 'approved'])
+        && (!('firstScore' in resource.data) || request.resource.data.get('firstScore', null) == resource.data.firstScore)
         && exists(examRef)
         && get(examRef).data.status == 'open'
         && get(examRef).data.get('allowRetake', false) == true;
@@ -753,7 +766,13 @@ service cloud.firestore {
     //      đúng học sinh nộp bài; chỉ học sinh đó, giáo viên ra đề hoặc Admin được đọc/ghi.
     // ------------------------------------------------------------------------
     match /assignments/{examId} {
-      allow get: if isSignedIn();
+      allow get: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.teacherId == request.auth.uid
+          || resource.data.get('status', 'open') == 'open'
+          || exists(/databases/$(database)/documents/assignments/$(examId)/submissions/$(request.auth.uid))
+        )
+      );
       allow list: if isAdmin() || (
         isSignedIn() && (
           resource.data.teacherId == request.auth.uid
@@ -851,7 +870,13 @@ service cloud.firestore {
     //    - `teacherId` bất biến khi cập nhật (trừ Admin).
     // ------------------------------------------------------------------------
     match /teacher_exams/{examId} {
-      allow get: if isSignedIn();
+      allow get: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.teacherId == request.auth.uid
+          || resource.data.get('status', 'open') == 'open'
+          || exists(/databases/$(database)/documents/assignments/$(examId)/submissions/$(request.auth.uid))
+        )
+      );
       allow list: if isTeacher() || isAdmin();
 
       allow create: if isTeacher()

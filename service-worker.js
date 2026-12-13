@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.9.7';
+const CACHE_VERSION = 'thkc-quiz-v5.9.9';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -104,6 +104,8 @@ const CACHEABLE_CDN_HOSTS = new Set([
   'www.gstatic.com',
   'fonts.googleapis.com',
   'fonts.gstatic.com',
+  'www.geogebra.org',
+  'cdn.geogebra.org',
 ]);
 
 /** Các tên miền API động tuyệt đối KHÔNG lưu cache trong Service Worker. */

@@ -125,7 +125,7 @@
   </noscript>
 
   <!-- Thanh trạng thái mạng (hiện khi offline / khi đang đồng bộ) -->
-  <div id="inapp-browser-banner" class="net-status inapp-browser-banner" role="region" aria-label="Cảnh báo trình duyệt nhúng" hidden style="background:#fff7ed;color:#9a3412;border-bottom:1px solid #fed7aa;padding:10px 14px">
+  <div id="inapp-browser-banner" class="net-status inapp-browser-banner" role="region" aria-label="Cảnh báo trình duyệt nhúng" hidden>
     <span class="small"><strong>⚠️ Bạn đang mở trong Zalo / Messenger:</strong> Đăng nhập Google có thể bị chặn hoặc mất phiên. Hãy mở bằng Safari / Chrome!</span>
     <button type="button" id="btn-copy-full-link" class="btn btn--primary btn--sm">📋 Sao chép liên kết đầy đủ để mở bằng Safari / Chrome</button>
   </div>
@@ -232,7 +232,7 @@
 
       <main class="container">
         <!-- Thanh chỉ báo tiến trình Wizard 3 bước -->
-        <nav class="wizard-steps" aria-label="Các bước chuẩn bị bài thi">
+        <nav id="home-wizard-nav" class="wizard-steps" aria-label="Các bước chuẩn bị bài thi" hidden>
           <div class="wizard-step is-active" data-step-indicator="1">
             <span class="wizard-step__num">1</span>
             <span class="wizard-step__label">Chọn môn</span>
@@ -254,12 +254,12 @@
 
           <!-- Thanh 3 Tab gọn cho Học sinh (ẩn/hiện khối sẵn có, giữ nguyên 100% ID cũ) -->
           <div id="student-home-tabs" class="segmented" role="tablist" aria-label="Chế độ học tập" style="margin-bottom:12px">
-            <button type="button" class="btn btn--primary btn--sm is-active" role="tab" aria-selected="true" data-home-tab="classroom">🏫 Lớp học</button>
-            <button type="button" class="btn btn--ghost btn--sm" role="tab" aria-selected="false" data-home-tab="practice">📚 Tự luyện</button>
-            <button type="button" class="btn btn--ghost btn--sm" role="tab" aria-selected="false" data-home-tab="progress">🧠 Tiến trình</button>
+            <button type="button" id="tab-home-classroom" class="btn btn--primary btn--sm is-active" role="tab" aria-selected="true" aria-controls="panel-home-classroom" tabindex="0" data-home-tab="classroom"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 22v-4a2 2 0 1 0-4 0v4"/><path d="m18 10 4 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8l4-2"/><path d="M18 5v17"/><path d="m4 6 8-4 8 4"/><path d="M6 5v17"/><circle cx="12" cy="9" r="2"/></svg> Lớp học</button>
+            <button type="button" id="tab-home-practice" class="btn btn--ghost btn--sm" role="tab" aria-selected="false" aria-controls="panel-home-practice" tabindex="-1" data-home-tab="practice"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg> Tự luyện</button>
+            <button type="button" id="tab-home-progress" class="btn btn--ghost btn--sm" role="tab" aria-selected="false" aria-controls="panel-home-progress" tabindex="-1" data-home-tab="progress"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"/></svg> Tiến trình</button>
           </div>
 
-          <section class="panel" aria-labelledby="h-subject" data-home-panel="practice">
+          <section id="panel-home-practice" class="panel" role="tabpanel" aria-labelledby="h-subject" data-home-panel="practice">
             <div class="panel__head">
               <h2 id="h-subject" class="panel__title"><span class="step">1</span> Tự luyện theo môn học</h2>
             </div>
@@ -275,7 +275,7 @@
           </section>
 
           <!-- Trung tâm Phân tích Năng lực AI -->
-          <section class="panel ai-hero-banner" aria-labelledby="h-ai-hero" data-home-panel="progress">
+          <section id="panel-home-progress" class="panel ai-hero-banner" role="tabpanel" aria-labelledby="h-ai-hero" data-home-panel="progress">
             <div class="ai-hero-banner__main">
               <div>
                 <span class="badge badge--info"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-8"/></svg> Phân Tích Năng Lực AI</span>
@@ -285,11 +285,11 @@
               <div class="ai-hero-stats">
                 <div class="ai-mini-stat">
                   <small>Dự đoán điểm</small>
-                  <strong id="home-ai-predicted-score">5.5 đ</strong>
+                  <strong id="home-ai-predicted-score">Chưa có dữ liệu</strong>
                 </div>
                 <div class="ai-mini-stat">
                   <small>Độ tin cậy</small>
-                  <strong id="home-ai-confidence">25%</strong>
+                  <strong id="home-ai-confidence">Chưa có dữ liệu</strong>
                 </div>
                 <div class="ai-mini-stat">
                   <small>Đã luyện</small>
@@ -304,7 +304,7 @@
           </section>
 
           <!-- Khu vực Lớp học & Nhập Mã Đề Thi Online -->
-          <section class="panel" aria-labelledby="h-classroom-student" data-home-panel="classroom">
+          <section id="panel-home-classroom" class="panel" role="tabpanel" aria-labelledby="h-classroom-student" data-home-panel="classroom">
             <div class="panel__head">
               <h2 id="h-classroom-student" class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-10"/></svg><span>Lớp Học &amp; Đề Thi Giáo Viên Giao</span></h2>
             </div>
@@ -336,7 +336,7 @@
 
 
           <!-- Lịch sử gần đây đặt ở màn 1 để dễ theo dõi -->
-          <section class="panel" aria-labelledby="h-history" data-home-panel="progress">
+          <section id="panel-home-progress-history" class="panel" role="tabpanel" aria-labelledby="h-history" data-home-panel="progress">
             <h2 id="h-history" class="panel__title">Lịch sử gần đây</h2>
             <ul id="history-list" class="history-list">
               <li class="muted small">Chưa có lịch sử làm bài.</li>
@@ -682,7 +682,7 @@
             </div>
             <div class="ai-metric-card">
               <small class="muted">Độ tin cậy dữ liệu</small>
-              <strong id="ai-dash-confidence" class="ai-metric-card__val">0%</strong>
+              <strong id="ai-dash-confidence" class="ai-metric-card__val">Chưa có dữ liệu</strong>
             </div>
             <div class="ai-metric-card">
               <small class="muted">Mức độ vững kiến thức</small>

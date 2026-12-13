@@ -43,7 +43,7 @@ body {
   min-height: 100dvh;
   background-color: var(--c-bg);
   background-image: var(--bg-ambient);
-  background-attachment: fixed;
+  background-attachment: scroll;
   color: var(--c-text);
   font-family: var(--font-sans);
   font-size: var(--fs-base);
@@ -56,6 +56,12 @@ body {
   overscroll-behavior-y: none; /* chặn kéo-để-tải-lại gây mất bài */
   transition: background-color var(--dur-base) var(--ease-out),
               color var(--dur-base) var(--ease-out);
+}
+
+@media (min-width: 1024px) and (hover: hover) {
+  body {
+    background-attachment: fixed;
+  }
 }
 
 /* Khóa cuộn nền khi mở modal (JS gắn class) */

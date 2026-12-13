@@ -20,6 +20,8 @@ import {
   SUBJECT_SKILL_AXES,
   hydrateAiModel,
   getSubjectAiProfile,
+  getSubjectPredictionDetail,
+  formatPredictedScore,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
 import { startQuiz } from '../quiz/controller.js';
@@ -211,10 +213,16 @@ export function renderStudentAiDashboard() {
   // Đồng bộ dải nút chọn môn Radar theo các môn thực tế có câu hỏi hoặc đã luyện
   const loadedSubjects = getState('subjects') || [];
   const availableIds = new Set(loadedSubjects.map((s) => s.id));
+  Object.entries(model.subjects || {}).forEach(([sId, b]) => {
+    if (sId && (Number(b?.totalQuestionsAnswered) || 0) > 0) availableIds.add(sId);
+  });
   Object.keys(model.skills || {}).forEach((k) => {
     const subjPart = k.split(':')[0];
     if (subjPart && (model.skills[k]?.attempts || 0) > 0) availableIds.add(subjPart);
   });
+  if (Object.keys(model.subjects || {}).length === 0 && (Number(model.totalQuestionsAnswered) || 0) > 0) {
+    availableIds.add('toan');
+  }
   const chipBtns = Array.from(document.querySelectorAll('[data-ai-radar-subj]'));
   const visibleIds = [];
   chipBtns.forEach((btn) => {
@@ -232,14 +240,15 @@ export function renderStudentAiDashboard() {
   });
 
   const subjProfile = getSubjectAiProfile(model, selectedRadarSubject, { createIfMissing: false });
-  const hasSubjectData = (Number(subjProfile.totalQuestionsAnswered) || 0) > 0;
+  const predDetail = getSubjectPredictionDetail(subjProfile);
+  const hasSubjectData = predDetail !== null;
 
   const setTxt = (id, val) => {
     const el = document.getElementById(id);
     if (el) el.textContent = String(val);
   };
-  setTxt('ai-dash-predicted', hasSubjectData ? `${subjProfile.predictedScore10 || 5.5} / 10` : 'Chưa có dữ liệu');
-  setTxt('ai-dash-confidence', hasSubjectData ? `${Math.round((subjProfile.confidence || 0.25) * 100)}%` : 'Chưa có dữ liệu');
+  setTxt('ai-dash-predicted', predDetail ? formatPredictedScore(predDetail.score10, predDetail.margin, '/ 10') : 'Chưa có dữ liệu');
+  setTxt('ai-dash-confidence', predDetail ? `${Math.round(((subjProfile.confidence && subjProfile.confidence !== 0.25 ? subjProfile.confidence : predDetail.confidence) || 0.25) * 100)}%` : 'Chưa có dữ liệu');
   const masteryPctOverall = Math.round((1 / (1 + Math.exp(-0.95 * (Number(subjProfile.theta) || 0)))) * 100);
   setTxt('ai-dash-theta', hasSubjectData ? `${masteryPctOverall}%` : 'Chưa có dữ liệu');
   setTxt('ai-dash-total-q', `${subjProfile.totalQuestionsAnswered || 0} câu (${subjProfile.totalQuizzes || 0} đề)`);

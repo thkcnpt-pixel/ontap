@@ -820,7 +820,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
 
   questions.forEach((q, idx) => {
     const det = details[q.key];
-    if (!det) return;
+    if (!det || det.answered === false) return;
 
     const level = typeof inferLevelFn === 'function' ? inferLevelFn(q, idx) : 'TH';
     const rawSpentSec = Number(normalizedTimes[q.key]) || fallbackAvgSec;
