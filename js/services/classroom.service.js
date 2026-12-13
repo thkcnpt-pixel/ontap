@@ -1157,11 +1157,12 @@ export async function createOnlineAssignment({
 export async function fetchTeacherAssignments() {
   const user = getState('user') || auth.currentUser;
   if (!user?.uid) return [];
+  const isAdmin = user.role === 'admin' || String(user.email || '').trim().toLowerCase() === ADMIN_EMAIL;
 
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
   const byId = new Map();
   localExams
-    .filter((e) => e.teacherId === user.uid || user.role === 'admin')
+    .filter((e) => e.teacherId === user.uid || isAdmin)
     .forEach((e) => byId.set(e.id, e));
 
   if (isOnline()) {
@@ -1169,17 +1170,28 @@ export async function fetchTeacherAssignments() {
       const q = query(
         collection(db, COLLECTIONS.ASSIGNMENTS),
         where('teacherId', '==', user.uid),
-        limit(40)
+        limit(100)
       );
       const snap = await withTimeout(getDocs(q), TIMEOUT_MS, 'Tải danh sách đề đã giao');
-      snap.forEach((d) => byId.set(d.id, { ...d.data(), id: d.id }));
+      const serverIds = new Set();
+      snap.forEach((d) => {
+        serverIds.add(d.id);
+        byId.set(d.id, { ...d.data(), id: d.id });
+      });
+      if (snap.size < 100) {
+        for (const [id, item] of byId.entries()) {
+          if (item.teacherId === user.uid && !serverIds.has(id)) {
+            byId.delete(id);
+          }
+        }
+      }
       writeLocalCache(LOCAL_ASSIGNMENTS_KEY, [...byId.values()]);
     } catch (err) {
       console.warn('[classroom] Tải đề thi giáo viên lỗi:', err);
     }
   }
 
-  return [...byId.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return [...byId.values()].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
 }
 
 /**
@@ -1192,8 +1204,17 @@ export async function deleteAssignment(assignmentId) {
   const cleanId = String(assignmentId || '').trim();
   if (!cleanId) throw new Error('Thiếu mã định danh đề thi.');
 
+  const isAdmin = user.role === 'admin' || String(user.email || '').trim().toLowerCase() === ADMIN_EMAIL;
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
   let deletedTarget = localExams.find((e) => e.id === cleanId) || null;
+
+  if (deletedTarget?.teacherId && deletedTarget.teacherId !== user.uid && !isAdmin) {
+    throw new Error('Bạn không có quyền xóa đề thi này.');
+  }
+
+  if (!deletedTarget?.localOnly && (!isOnline() || !db)) {
+    throw new Error('Cần có kết nối mạng để xóa đề trên hệ thống. Vui lòng thử lại khi có mạng.');
+  }
 
   // Hủy ngay lịch chấm AI ngầm nếu đây là đề nháp giáo viên vừa xóa (tiết kiệm 100% token)
   try {
@@ -1201,11 +1222,15 @@ export async function deleteAssignment(assignmentId) {
     cancelScheduledRubricEvaluation(cleanId);
   } catch { /* ignore */ }
 
-  if (isOnline()) {
+  if (!deletedTarget?.localOnly) {
     try {
       if (!deletedTarget) {
         const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId)), 4000, 'Đọc đề thi').catch(() => null);
         if (snap?.exists?.()) deletedTarget = { ...snap.data(), id: snap.id };
+      }
+
+      if (deletedTarget?.teacherId && deletedTarget.teacherId !== user.uid && !isAdmin) {
+        throw new Error('Bạn không có quyền xóa đề thi này.');
       }
 
       // Xóa sạch sub-collection `submissions/*` TRƯỚC khi xóa document cha `assignments/{cleanId}`
@@ -1236,10 +1261,11 @@ export async function deleteAssignment(assignmentId) {
           withTimeout(deleteDoc(doc(db, COLLECTIONS.EXAM_CODES, String(deletedTarget.code))), 4000, 'Xóa mã đề')
         );
       }
+      const customRefId = String(deletedTarget?.customExamRef || cleanId).trim();
       if (cleanId.startsWith('texam_') || deletedTarget?.isCustomTeacherExam) {
         cleanupTasks.push(
-          withTimeout(deleteDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, cleanId)), 4000, 'Xóa đề riêng'),
-          withTimeout(deleteDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, cleanId)), 4000, 'Xóa đáp án đề riêng')
+          withTimeout(deleteDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, customRefId)), 4000, 'Xóa đề riêng'),
+          withTimeout(deleteDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, customRefId)), 4000, 'Xóa đáp án đề riêng')
         );
       }
       const linkedClassIds = getAssignmentClassIds(deletedTarget);
@@ -1259,6 +1285,7 @@ export async function deleteAssignment(assignmentId) {
         await Promise.allSettled(cleanupTasks);
       }
     } catch (err) {
+      if (err?.message === 'Bạn không có quyền xóa đề thi này.') throw err;
       console.warn('[classroom] Xóa đề thi trên Firestore lỗi:', err);
       throw new Error('Không thể xóa đề thi trên máy chủ lúc này. Vui lòng thử lại khi có mạng.');
     }
@@ -1266,6 +1293,37 @@ export async function deleteAssignment(assignmentId) {
 
   const nextLocal = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []).filter((e) => e.id !== cleanId);
   writeLocalCache(LOCAL_ASSIGNMENTS_KEY, nextLocal);
+
+  const allSubs = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
+  if (allSubs && Object.prototype.hasOwnProperty.call(allSubs, cleanId)) {
+    delete allSubs[cleanId];
+    writeLocalCache(LOCAL_SUBMISSIONS_KEY, allSubs);
+  }
+
+  const localClasses = readLocalCache(LOCAL_CLASSES_KEY, []);
+  if (Array.isArray(localClasses) && localClasses.some((c) => Array.isArray(c.assignmentIds) && c.assignmentIds.includes(cleanId))) {
+    const cleanedClasses = localClasses.map((c) => (
+      Array.isArray(c.assignmentIds) && c.assignmentIds.includes(cleanId)
+        ? { ...c, assignmentIds: c.assignmentIds.filter((id) => id !== cleanId) }
+        : c
+    ));
+    writeLocalCache(LOCAL_CLASSES_KEY, cleanedClasses);
+  }
+
+  try {
+    const customCacheRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('thkc_teacher_custom_exams_v1') : null;
+    if (customCacheRaw) {
+      const parsed = JSON.parse(customCacheRaw);
+      if (Array.isArray(parsed)) {
+        const customRefId = String(deletedTarget?.customExamRef || cleanId).trim();
+        const filteredCustom = parsed.filter((e) => e?.id !== cleanId && e?.id !== customRefId);
+        if (filteredCustom.length !== parsed.length) {
+          localStorage.setItem('thkc_teacher_custom_exams_v1', JSON.stringify(filteredCustom));
+        }
+      }
+    }
+  } catch { /* ignore */ }
+
   teacherQuestionsCache.delete(cleanId);
   examSecretKeysCache.delete(cleanId);
 

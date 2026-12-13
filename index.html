@@ -783,8 +783,9 @@
           <button type="button" class="teacher-tab is-active" role="tab" aria-selected="true" data-teacher-tab="classes"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-10"/></svg> Lớp học</button>
           <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="blueprint"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-19"/></svg> Tạo đề Ma trận</button>
           <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="ingest"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-20"/></svg> Đưa đề riêng</button>
-          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="analytics"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg> Thống kê &amp; Kiểm duyệt</button>
-          <button type="button" id="tab-admin-teachers" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="admin-teachers" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg> Duyệt Giáo viên <span id="admin-teacher-req-badge" class="badge badge--warn" hidden>0</span></button>
+          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="assignments"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-22"/></svg> Đề đã giao <span id="teacher-assigned-count-badge" class="badge badge--info" hidden>0</span></button>
+          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="analytics"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg> Thống kê</button>
+          <button type="button" id="tab-admin-teachers" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="admin-teachers" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg> Quản trị (Admin) <span id="admin-teacher-req-badge" class="badge badge--warn" hidden>0</span></button>
           <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="print-studio"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg> Kho &amp; Xuất Đề In A4</button>
         </nav>
 
@@ -1073,6 +1074,26 @@
           </section>
         </div>
 
+        <!-- TAB: DANH SÁCH ĐỀ ĐÃ GIAO TẬP TRUNG -->
+        <div class="teacher-tab-pane" data-teacher-pane="assignments" hidden>
+          <section class="panel">
+            <div class="panel__head">
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-22"/></svg><span>Đề Đã Giao &amp; Quản Lý Đề Thi</span></h2>
+              <button type="button" id="btn-refresh-assigned-exams" class="btn btn--ghost btn--sm">Làm mới</button>
+            </div>
+
+            <div class="assigned-exams-toolbar">
+              <select id="assigned-exams-class-filter" class="input" aria-label="Lọc đề đã giao theo lớp">
+                <option value="all">Tất cả lớp &amp; đề tự do</option>
+              </select>
+              <input id="assigned-exams-search" type="search" class="input" placeholder="Tìm nhanh theo tên đề, mã 6 số hoặc tên lớp..." aria-label="Tìm nhanh theo tên đề" autocomplete="off" />
+            </div>
+
+            <p id="assigned-exams-filter-status" class="small muted assigned-exams-status"></p>
+            <div id="teacher-assigned-exams-list" class="lms-exam-list"></div>
+          </section>
+        </div>
+
         <!-- TAB 4: THỐNG KÊ BẢNG ĐIỂM & KIỂM DUYỆT BÁO LỖI -->
         <div class="teacher-tab-pane" data-teacher-pane="analytics" hidden>
           <section class="panel">
@@ -1151,18 +1172,6 @@
             <div id="teacher-ai-analytics-panel"></div>
           </section>
 
-          <section class="panel">
-            <div class="panel__head">
-              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg><span>Duyệt Câu Hỏi &amp; Xử Lý Báo Lỗi</span></h2>
-              <button type="button" id="btn-export-overlay-json" class="btn btn--ghost btn--sm" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Xuất gói cập nhật</button>
-            </div>
-
-            <h3 class="small" style="margin:6px 0;color:var(--c-text-muted)"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-25"/></svg> Câu hỏi ứng viên đóng góp:</h3>
-            <div id="teacher-candidates-list" class="blueprint-draft-box" style="max-height:220px"></div>
-
-            <h3 class="small" style="margin:12px 0 6px;color:var(--c-text-muted)"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg> Báo lỗi câu hỏi:</h3>
-            <div id="teacher-errata-list" class="blueprint-draft-box" style="max-height:240px"></div>
-          </section>
         </div>
 
         <!-- TAB 6: KHO CÂU HỎI & XUẤT BẢN IN ĐỀ THI PDF / WORD A4 -->
@@ -1193,9 +1202,9 @@
 
               <div class="lms-box">
                 <label class="form__label" for="studio-inline-exam-title">Thông tin Đề &amp; Cấu hình Xuất bản</label>
-                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
-                  <input id="studio-inline-exam-title" type="text" class="input" placeholder="Tên đề kiểm tra..." value="ĐỀ KIỂM TRA ĐỊNH KỲ" />
-                  <select id="studio-inline-template" class="input"></select>
+                <div class="studio-meta-grid">
+                  <input id="studio-inline-exam-title" type="text" class="input studio-meta-full" placeholder="Tên đề kiểm tra..." value="ĐỀ KIỂM TRA ĐỊNH KỲ" />
+                  <select id="studio-inline-template" class="input studio-meta-full" title="Mẫu tiêu đề đề thi"></select>
                   <input id="studio-inline-dept" type="text" class="input" placeholder="Sở GD&amp;ĐT" value="SỞ GD&amp;ĐT" />
                   <input id="studio-inline-school" type="text" class="input" placeholder="Trường THPT" value="TRƯỜNG THPT" />
                   <input id="studio-inline-duration" type="number" class="input" min="5" max="180" value="45" title="Thời gian (phút)" />
@@ -1274,6 +1283,19 @@
             </div>
             <p class="small muted" style="margin:0 0 12px">Chỉ tài khoản Admin mới có quyền chấp nhận, từ chối hoặc thu hồi quyền Giáo viên. Mọi tài khoản mới mặc định là Học sinh.</p>
             <div id="admin-teacher-requests-list" class="lms-list"></div>
+          </section>
+
+          <section class="panel" id="admin-moderation-panel" style="margin-top:16px">
+            <div class="panel__head">
+              <h2 class="panel__title"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg><span>Duyệt Câu Hỏi &amp; Xử Lý Báo Lỗi (Admin)</span></h2>
+              <button type="button" id="btn-export-overlay-json" class="btn btn--ghost btn--sm" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-27"/></svg> Xuất gói cập nhật</button>
+            </div>
+
+            <h3 class="small" style="margin:6px 0;color:var(--c-text-muted)"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-25"/></svg> Câu hỏi ứng viên đóng góp:</h3>
+            <div id="teacher-candidates-list" class="blueprint-draft-box" style="max-height:220px"></div>
+
+            <h3 class="small" style="margin:12px 0 6px;color:var(--c-text-muted)"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg> Báo lỗi câu hỏi:</h3>
+            <div id="teacher-errata-list" class="blueprint-draft-box" style="max-height:240px"></div>
           </section>
         </div>
       </main>
@@ -1452,6 +1474,22 @@
       <footer class="modal__footer">
         <button type="button" class="btn btn--ghost btn--sm" data-action="close-export-center">Đóng</button>
         <button type="button" id="btn-confirm-export-center" class="btn btn--primary btn--sm">📥 Tải xuống ngay</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="teacher-exam-preview-dialog" class="modal" aria-labelledby="exam-preview-title">
+    <div class="modal__content modal__content--wide modal__content--xl">
+      <header class="modal__header">
+        <div>
+          <h2 id="exam-preview-title">Nội dung đề đã giao</h2>
+          <p id="exam-preview-sub" class="muted xsmall"></p>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-exam-preview" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
+      </header>
+      <div id="exam-preview-body" class="modal__body"></div>
+      <footer class="modal__footer">
+        <button type="button" class="btn btn--primary btn--sm" data-action="close-exam-preview">Đóng</button>
       </footer>
     </div>
   </dialog>

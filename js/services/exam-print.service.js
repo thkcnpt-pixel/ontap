@@ -379,6 +379,121 @@ function resolveImgSrc(src, forWord) {
   return src;
 }
 
+const WORD_FIDUCIAL_BLACK_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC';
+
+/** Cache data-URI ảnh PNG hình tròn cho các nhãn OMR khi xuất Word/WPS */
+const WORD_OMR_BUBBLE_CACHE = new Map();
+
+/** Tạo ảnh PNG base64 tròn 100% (48x48px) bằng Canvas để hiển thị tròn chuẩn trên MS Word & WPS Office */
+function getWordOmrBubbleDataUri(label = '') {
+  const key = String(label);
+  if (WORD_OMR_BUBBLE_CACHE.has(key)) {
+    return WORD_OMR_BUBBLE_CACHE.get(key);
+  }
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return '';
+  }
+  try {
+    const size = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size / 2 - 3, 0, Math.PI * 2);
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    if (key) {
+      ctx.fillStyle = '#111111';
+      ctx.font = 'bold 24px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(key, size / 2, size / 2 + 1);
+    }
+    const uri = canvas.toDataURL('image/png');
+    if (uri && uri.startsWith('data:image/png')) {
+      WORD_OMR_BUBBLE_CACHE.set(key, uri);
+      return uri;
+    }
+  } catch {
+    // Fallback VML bên dưới khi canvas không khả dụng
+  }
+  return '';
+}
+
+/** Tính kích thước hiển thị (width, height) an toàn trong khổ A4 cho ảnh Word/WPS */
+function computeWordImageSize(naturalW, naturalH, maxWidthPx, maxHeightPx) {
+  const w = Number(naturalW) || 0;
+  const h = Number(naturalH) || 0;
+  if (w > 0 && h > 0) {
+    const scale = Math.min(1, maxWidthPx / w, maxHeightPx / h);
+    return {
+      width: Math.max(1, Math.round(w * scale)),
+      height: Math.max(1, Math.round(h * scale)),
+    };
+  }
+  return { width: Math.round(maxWidthPx), height: 0 };
+}
+
+/** Render thẻ <img> tương thích cả PDF (CSS max-width) lẫn Word/WPS (thuộc tính width/height thật) */
+function renderPrintImageHtml(rawSrc, forWord, { maxWidthPx = 460, maxHeightPx = 185, wordImgDims = null } = {}) {
+  const resolved = resolveImgSrc(rawSrc, forWord);
+  if (!resolved) return '';
+  if (!forWord) {
+    return `<img src="${escapeHtml(resolved)}" style="max-height: ${maxHeightPx}px; max-width: 100%;" />`;
+  }
+  const dims = wordImgDims && (wordImgDims[rawSrc] || wordImgDims[resolved]);
+  const { width, height } = computeWordImageSize(dims?.width, dims?.height, maxWidthPx, maxHeightPx);
+  if (height > 0) {
+    return `<img src="${escapeHtml(resolved)}" width="${width}" height="${height}" style="width:${width}px;height:${height}px;" />`;
+  }
+  return `<img src="${escapeHtml(resolved)}" width="${width}" style="width:${width}px;height:auto;max-width:100%;" />`;
+}
+
+/** Đo kích thước gốc (naturalWidth/naturalHeight) của danh sách ảnh trước khi xuất Word */
+async function measureWordImages(questions = [], timeoutMs = 1500) {
+  if (typeof Image === 'undefined' || !Array.isArray(questions) || !questions.length) {
+    return {};
+  }
+  const urls = new Set();
+  questions.forEach((q) => {
+    if (q?.image) urls.add(q.image);
+    const opts = Array.isArray(q?.options) ? q.options : [];
+    opts.forEach((opt) => {
+      if (opt && typeof opt === 'object' && opt.image) urls.add(opt.image);
+    });
+  });
+  if (!urls.size) return {};
+
+  const dimsMap = {};
+  const tasks = Array.from(urls).map((rawUrl) => new Promise((resolve) => {
+    const resolved = resolveImgSrc(rawUrl, true);
+    const img = new Image();
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        const entry = { width: img.naturalWidth, height: img.naturalHeight };
+        dimsMap[rawUrl] = entry;
+        dimsMap[resolved] = entry;
+      }
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    img.onload = () => { clearTimeout(timer); finish(); };
+    img.onerror = () => { clearTimeout(timer); finish(); };
+    img.src = resolved;
+  }));
+  await Promise.all(tasks);
+  return dimsMap;
+}
+
 /** Định dạng ngày thi thân thiện */
 function formatExamDateVN(dateStr) {
   const clean = String(dateStr || '').trim();
@@ -560,7 +675,7 @@ function renderVariantHeader(variant, meta, roleMode) {
 }
 
 /** Render nội dung câu hỏi của 1 mã đề (3 phần chuẩn Bộ GD&ĐT) */
-function renderVariantBody(variant, meta, forWord) {
+function renderVariantBody(variant, meta, forWord, wordImgDims = null) {
   const fmt = (txt) => (forWord ? formatLatexForWord(txt) : formatTextWithBreaks(txt));
   const { part1, part2, part3 } = variant;
   const useTwoCols = !forWord && Number(meta.columns) === 2 && meta.templateId === 'tiet_kiem_15p';
@@ -590,9 +705,9 @@ function renderVariantBody(variant, meta, forWord) {
         for (let c = 0; c < cols; c++) {
           const opt = opts[r + c];
           if (opt) {
-            const optImgSrc = opt.image ? resolveImgSrc(opt.image, forWord) : '';
-            const optImg = optImgSrc
-              ? `<div style="margin-top:3px;"><img src="${escapeHtml(optImgSrc)}" style="max-height:90px;max-width:100%;" /></div>`
+            const optMaxW = cols === 4 ? 140 : cols === 2 ? 250 : 420;
+            const optImg = opt.image
+              ? `<div style="margin-top:3px;">${renderPrintImageHtml(opt.image, forWord, { maxWidthPx: optMaxW, maxHeightPx: 90, wordImgDims })}</div>`
               : '';
             optsTable += `<td style="width: ${colWidth}; vertical-align: top; padding: 2px 6px 2px 0;"><strong>${LETTERS[r + c]}.</strong> ${fmt(opt.text)}${optImg}</td>`;
           } else {
@@ -604,7 +719,7 @@ function renderVariantBody(variant, meta, forWord) {
       optsTable += `</table>`;
 
       const imgHtml = q.image
-        ? `<div style="text-align: center; margin: 5px 0;"><img src="${escapeHtml(resolveImgSrc(q.image, forWord))}" style="max-height: 155px; max-width: 100%;" /></div>`
+        ? `<div style="text-align: center; margin: 5px 0;">${renderPrintImageHtml(q.image, forWord, { maxWidthPx: 460, maxHeightPx: 155, wordImgDims })}</div>`
         : '';
 
       html += `
@@ -628,7 +743,7 @@ function renderVariantBody(variant, meta, forWord) {
     `;
     part2.forEach((q, idx) => {
       const imgHtml = q.image
-        ? `<div style="text-align: center; margin: 5px 0;"><img src="${escapeHtml(resolveImgSrc(q.image, forWord))}" style="max-height: 155px; max-width: 100%;" /></div>`
+        ? `<div style="text-align: center; margin: 5px 0;">${renderPrintImageHtml(q.image, forWord, { maxWidthPx: 460, maxHeightPx: 155, wordImgDims })}</div>`
         : '';
 
       const rowsHtml = (q.statements || []).map((st, sIdx) => `
@@ -671,7 +786,7 @@ function renderVariantBody(variant, meta, forWord) {
     `;
     part3.forEach((q, idx) => {
       const imgHtml = q.image
-        ? `<div style="text-align: center; margin: 5px 0;"><img src="${escapeHtml(resolveImgSrc(q.image, forWord))}" style="max-height: 155px; max-width: 100%;" /></div>`
+        ? `<div style="text-align: center; margin: 5px 0;">${renderPrintImageHtml(q.image, forWord, { maxWidthPx: 460, maxHeightPx: 155, wordImgDims })}</div>`
         : '';
 
       html += `
@@ -893,10 +1008,10 @@ function renderVariantSolutions(variant, forWord) {
  * @param {boolean} [options.shuffleFirstVariant=false]
  * @returns {string}
  */
-/** Ngắt trang chuẩn A4 tương thích cả trình duyệt (PDF) và MS Word (.doc) */
+/** Ngắt trang chuẩn A4 tương thích cả trình duyệt (PDF) và MS Word / WPS (.doc) */
 function renderPageBreak(forWord = false) {
   if (forWord) {
-    return `<br clear="all" style="mso-special-character:line-break; page-break-before:always;" />`;
+    return `<p style="margin:0;padding:0;line-height:0;font-size:0;page-break-before:always;mso-break-type:page-break;"><br clear="all" style="mso-special-character:line-break;page-break-before:always;" /></p>`;
   }
   return `<div class="print-page-break" style="page-break-before: always; break-before: page; height: 0; line-height: 0; font-size: 0;"></div>`;
 }
@@ -1030,41 +1145,51 @@ function renderInlineAnswerGrid(variant) {
  * Dùng bảng HTML truyền thống + SVG mốc vuông đen định vị, khóa cứng chiều cao khít ĐÚNG 1 mặt giấy A4.
  */
 function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
+  const tblAttrs = forWord ? 'cellpadding="0" cellspacing="0" ' : '';
+
   const fiducial = (size = 10) => {
     if (forWord) {
-      const half = Math.max(4, Math.floor(size / 2));
-      return `<span style="display:inline-block;width:0;height:0;border:${half}px solid #000000;background-color:#000000;font-size:0;line-height:0;">&nbsp;</span>`;
+      return `<img src="${WORD_FIDUCIAL_BLACK_PNG}" width="${size}" height="${size}" alt="" style="width:${size}px;height:${size}px;display:block;" />`;
     }
     return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" style="display:block;-webkit-print-color-adjust:exact;print-color-adjust:exact;" aria-hidden="true"><rect x="0" y="0" width="${size}" height="${size}" fill="#000000"/></svg>`;
   };
 
   const bubble = (label = '', sizePx = 11) => {
     if (forWord) {
-      return `<span style="display:inline-block;width:${sizePx}pt;height:${sizePx}pt;line-height:${sizePx - 1}pt;border:0.75pt solid #000000;text-align:center;font-family:Arial,sans-serif;font-size:6.5pt;color:#000000;">${label}</span>`;
+      const wPx = Math.max(9, Math.round(sizePx));
+      const dataUri = getWordOmrBubbleDataUri(label);
+      if (dataUri) {
+        return `<img src="${dataUri}" width="${wPx}" height="${wPx}" alt="${escapeHtml(label)}" style="width:${wPx}px;height:${wPx}px;display:inline-block;vertical-align:middle;" />`;
+      }
+      const pt = (wPx * 0.75).toFixed(1);
+      return `<v:oval style="width:${pt}pt;height:${pt}pt;display:inline-block;vertical-align:middle;" strokecolor="#000000" strokeweight="0.75pt" fillcolor="#ffffff"><v:textbox inset="0,0,0,0" style="text-align:center;font-family:Arial,sans-serif;font-size:6pt;line-height:1;">${escapeHtml(label)}</v:textbox></v:oval>`;
     }
     return `<span style="display:inline-block;width:${sizePx}px;height:${sizePx}px;line-height:${sizePx - 1}px;border:1px solid #000000;border-radius:50%;text-align:center;font-family:Arial,sans-serif;font-size:6.5pt;color:#111111;box-sizing:border-box;">${label}</span>`;
   };
 
   // Lưới tô số (SBD 6 cột, Mã đề 4 cột)
   const buildDigitGrid = (cols, title) => {
+    const boxH = forWord ? 11 : 13;
+    const cellPad = forWord ? '0.4px 0' : '0.5px 0';
+    const bSize = forWord ? 11 : 10;
     let boxCells = '';
     for (let c = 0; c < cols; c += 1) {
-      boxCells += `<td style="border:1px solid #000;height:13px;width:${Math.floor(100 / cols)}%;text-align:center;">&nbsp;</td>`;
+      boxCells += `<td style="border:1px solid #000;height:${boxH}px;width:${Math.floor(100 / cols)}%;text-align:center;font-size:6pt;line-height:1;">&nbsp;</td>`;
     }
     let digitRows = '';
     for (let d = 0; d <= 9; d += 1) {
       let rowCells = '';
       for (let c = 0; c < cols; c += 1) {
-        rowCells += `<td style="text-align:center;padding:0.5px 0;line-height:1;">${bubble(String(d), 10)}</td>`;
+        rowCells += `<td style="text-align:center;padding:${cellPad};line-height:1;">${bubble(String(d), bSize)}</td>`;
       }
       digitRows += `<tr>${rowCells}</tr>`;
     }
     return `
-      <div style="font-size:7.5pt;font-weight:bold;text-align:center;margin-bottom:2px;">${title}</div>
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
+      <div style="font-size:${forWord ? '7pt' : '7.5pt'};font-weight:bold;text-align:center;margin-bottom:1px;">${title}</div>
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
         <tr>${boxCells}</tr>
       </table>
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;border-top:none;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;border-top:none;">
         ${digitRows}
       </table>
     `;
@@ -1072,45 +1197,49 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
 
   // PHẦN I: Câu 1..40 (4 cột × 10 câu)
   const buildPart1Col = (startNum) => {
+    const pad = forWord ? '0.5px 0' : '1px 0';
+    const bSize = forWord ? 11 : 10;
     let rows = `
       <tr>
-        <td style="width:22%;font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Câu</td>
-        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">A</td>
-        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">B</td>
-        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">C</td>
-        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">D</td>
+        <td style="width:22%;font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">Câu</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">A</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">B</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">C</td>
+        <td style="font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">D</td>
       </tr>
     `;
     for (let i = 0; i < 10; i += 1) {
       const qNum = startNum + i;
       rows += `
         <tr>
-          <td style="font-size:7.5pt;font-weight:bold;text-align:center;padding:1px 0;">${qNum}</td>
-          <td style="text-align:center;padding:1px 0;">${bubble('A', 10)}</td>
-          <td style="text-align:center;padding:1px 0;">${bubble('B', 10)}</td>
-          <td style="text-align:center;padding:1px 0;">${bubble('C', 10)}</td>
-          <td style="text-align:center;padding:1px 0;">${bubble('D', 10)}</td>
+          <td style="font-size:${forWord ? '7pt' : '7.5pt'};font-weight:bold;text-align:center;padding:${pad};line-height:1;">${qNum}</td>
+          <td style="text-align:center;padding:${pad};line-height:1;">${bubble('A', bSize)}</td>
+          <td style="text-align:center;padding:${pad};line-height:1;">${bubble('B', bSize)}</td>
+          <td style="text-align:center;padding:${pad};line-height:1;">${bubble('C', bSize)}</td>
+          <td style="text-align:center;padding:${pad};line-height:1;">${bubble('D', bSize)}</td>
         </tr>
       `;
     }
-    return `<table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">${rows}</table>`;
+    return `<table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">${rows}</table>`;
   };
 
   // PHẦN II: Câu 1..8 × 4 ý (a, b, c, d) Đúng/Sai (2 hàng × 4 câu)
   const buildPart2Card = (qNum) => {
+    const pad = forWord ? '0.4px 0' : '0.8px 0';
+    const bSize = forWord ? 11 : 10;
     const subRows = ['a', 'b', 'c', 'd'].map((ch) => `
       <tr>
-        <td style="font-size:7.5pt;font-weight:bold;text-align:center;padding:0.8px 0;">${ch})</td>
-        <td style="text-align:center;padding:0.8px 0;">${bubble('Đ', 10)}</td>
-        <td style="text-align:center;padding:0.8px 0;">${bubble('S', 10)}</td>
+        <td style="font-size:${forWord ? '7pt' : '7.5pt'};font-weight:bold;text-align:center;padding:${pad};line-height:1;">${ch})</td>
+        <td style="text-align:center;padding:${pad};line-height:1;">${bubble('Đ', bSize)}</td>
+        <td style="text-align:center;padding:${pad};line-height:1;">${bubble('S', bSize)}</td>
       </tr>
     `).join('');
     return `
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
         <tr>
-          <td style="width:30%;font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Câu ${qNum}</td>
-          <td style="font-size:6.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Đúng</td>
-          <td style="font-size:6.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Sai</td>
+          <td style="width:30%;font-size:7pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">Câu ${qNum}</td>
+          <td style="font-size:6.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">Đúng</td>
+          <td style="font-size:6.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">Sai</td>
         </tr>
         ${subRows}
       </table>
@@ -1120,23 +1249,26 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
   // PHẦN III: Câu 1..6 (mỗi câu 4 ô điền + cột bóng tròn '-', ',', '0..9')
   const buildPart3Col = (qNum) => {
     const symbols = ['-', ',', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+    const pad = forWord ? '0.3px 0' : '0.5px 0';
+    const bSize = forWord ? 10 : 9.5;
+    const boxH = forWord ? 10 : 12;
     const rows = symbols.map((sym) => {
       let tds = '';
       for (let c = 0; c < 4; c += 1) {
-        tds += `<td style="text-align:center;padding:0.5px 0;line-height:1;">${bubble(sym, 9.5)}</td>`;
+        tds += `<td style="text-align:center;padding:${pad};line-height:1;">${bubble(sym, bSize)}</td>`;
       }
       return `<tr>${tds}</tr>`;
     }).join('');
     return `
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;border:1px solid #000;">
         <tr>
-          <td colspan="4" style="font-size:7.5pt;font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:1px 0;">Câu ${qNum}</td>
+          <td colspan="4" style="font-size:${forWord ? '7pt' : '7.5pt'};font-weight:bold;text-align:center;border-bottom:0.75pt solid #000;padding:${pad};">Câu ${qNum}</td>
         </tr>
         <tr>
-          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
-          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
-          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
-          <td style="border:0.75pt solid #000;height:12px;">&nbsp;</td>
+          <td style="border:0.75pt solid #000;height:${boxH}px;font-size:6pt;line-height:1;">&nbsp;</td>
+          <td style="border:0.75pt solid #000;height:${boxH}px;font-size:6pt;line-height:1;">&nbsp;</td>
+          <td style="border:0.75pt solid #000;height:${boxH}px;font-size:6pt;line-height:1;">&nbsp;</td>
+          <td style="border:0.75pt solid #000;height:${boxH}px;font-size:6pt;line-height:1;">&nbsp;</td>
         </tr>
         ${rows}
       </table>
@@ -1149,18 +1281,24 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
   const schoolText = escapeHtml(meta.school || '................................');
 
   const containerStyle = forWord
-    ? 'width: 100%; font-family: "Times New Roman", Times, serif; font-size: 8pt; line-height: 1.02; color: #000;'
+    ? 'width: 100%; font-family: "Times New Roman", Times, serif; font-size: 7.5pt; line-height: 1.0; color: #000;'
     : 'width: 100%; box-sizing: border-box; page-break-inside: avoid; break-inside: avoid; font-family: "Times New Roman", Times, serif; font-size: 8pt; line-height: 1.02; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact;';
+
+  const secGap = forWord ? 2 : 4;
+  const scoreBoxH = forWord ? 30 : 44;
+  const judgeBoxH = forWord ? 16 : 26;
+  const signBoxH = forWord ? 14 : 24;
+  const infoLineHeight = forWord ? 1.25 : 1.45;
 
   return `
     <div class="omr-a4-sheet" style="${containerStyle}">
       <!-- Hàng 1: Mốc góc trên + Tiêu đề -->
-      <table style="width:100%;border-collapse:collapse;margin-bottom:4px;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;margin-bottom:${secGap}px;">
         <tr>
           <td style="width:14px;vertical-align:top;padding:0;">${fiducial(10)}</td>
           <td style="text-align:center;vertical-align:top;padding:0 6px;">
-            <div style="font-size:11pt;font-weight:bold;text-transform:uppercase;letter-spacing:0.3px;">PHIẾU TRẢ LỜI TRẮC NGHIỆM</div>
-            <div style="font-size:8pt;margin-top:1px;">
+            <div style="font-size:${forWord ? '10.5pt' : '11pt'};font-weight:bold;text-transform:uppercase;letter-spacing:0.3px;">PHIẾU TRẢ LỜI TRẮC NGHIỆM</div>
+            <div style="font-size:${forWord ? '7.5pt' : '8pt'};margin-top:1px;">
               <strong>Kỳ thi:</strong> ${examTitle} &nbsp;|&nbsp; <strong>Môn:</strong> ${subjectText} &nbsp;|&nbsp; <strong>Ngày thi:</strong> ${dateText}
             </div>
           </td>
@@ -1169,34 +1307,34 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
       </table>
 
       <!-- Hàng 2: Khung Điểm/Giám khảo + Thông tin thí sinh (1..6) + Lưới SBD (6 cột) & Mã đề (4 cột) -->
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:${secGap}px;">
         <tr>
           <td style="width:17%;vertical-align:top;padding-right:4px;">
-            <table style="width:100%;border-collapse:collapse;border:1px solid #000;">
+            <table ${tblAttrs}style="width:100%;border-collapse:collapse;border:1px solid #000;">
               <tr>
-                <td style="border-bottom:1px solid #000;text-align:center;font-weight:bold;font-size:7.5pt;padding:2px;">ĐIỂM</td>
+                <td style="border-bottom:1px solid #000;text-align:center;font-weight:bold;font-size:7.5pt;padding:1.5px;">ĐIỂM</td>
               </tr>
               <tr>
-                <td style="height:44px;border-bottom:1px solid #000;">&nbsp;</td>
+                <td style="height:${scoreBoxH}px;border-bottom:1px solid #000;">&nbsp;</td>
               </tr>
               <tr>
-                <td style="text-align:center;font-size:7pt;font-weight:bold;padding:2px;border-bottom:0.5pt dashed #666;">Giám khảo 1<div style="height:26px;"></div></td>
+                <td style="text-align:center;font-size:7pt;font-weight:bold;padding:1.5px;border-bottom:0.5pt dashed #666;">Giám khảo 1<div style="height:${judgeBoxH}px;"></div></td>
               </tr>
               <tr>
-                <td style="text-align:center;font-size:7pt;font-weight:bold;padding:2px;">Giám khảo 2<div style="height:26px;"></div></td>
+                <td style="text-align:center;font-size:7pt;font-weight:bold;padding:1.5px;">Giám khảo 2<div style="height:${judgeBoxH}px;"></div></td>
               </tr>
             </table>
           </td>
           <td style="width:45%;vertical-align:top;padding-right:5px;">
-            <div style="border:1px solid #000;padding:4px 6px;font-size:8pt;line-height:1.45;">
+            <div style="border:1px solid #000;padding:${forWord ? '3px 5px' : '4px 6px'};font-size:${forWord ? '7.5pt' : '8pt'};line-height:${infoLineHeight};">
               <div><strong>1. Hội đồng thi / Trường:</strong> ${schoolText}</div>
               <div><strong>2. Điểm thi / Lớp:</strong> ....................................................</div>
               <div><strong>3. Phòng thi số:</strong> ................... &nbsp; <strong>Số bàn:</strong> .............</div>
               <div><strong>4. Họ và tên thí sinh (viết in hoa):</strong></div>
-              <div style="border-bottom:0.75pt dotted #000;height:14px;margin-bottom:2px;">&nbsp;</div>
+              <div style="border-bottom:0.75pt dotted #000;height:${forWord ? 11 : 14}px;margin-bottom:2px;">&nbsp;</div>
               <div><strong>5. Ngày sinh:</strong> ...../...../.......... &nbsp;&nbsp; <strong>Nam / Nữ:</strong> ............</div>
-              <div style="margin-top:2px;"><strong>6. Chữ ký của thí sinh:</strong></div>
-              <div style="height:24px;">&nbsp;</div>
+              <div style="margin-top:1px;"><strong>6. Chữ ký của thí sinh:</strong></div>
+              <div style="height:${signBoxH}px;">&nbsp;</div>
             </div>
           </td>
           <td style="width:23%;vertical-align:top;padding-right:4px;">
@@ -1209,7 +1347,7 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
       </table>
 
       <!-- Dải mốc định vị giữa + Lưu ý -->
-      <table style="width:100%;border-collapse:collapse;margin-bottom:3px;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;margin-bottom:${forWord ? 2 : 3}px;">
         <tr>
           <td style="width:12px;vertical-align:middle;padding:0;">${fiducial(8)}</td>
           <td style="text-align:center;font-size:7.5pt;font-weight:bold;text-transform:uppercase;padding:0 4px;">
@@ -1220,8 +1358,8 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
       </table>
 
       <!-- PHẦN I: Câu 1..40 -->
-      <div style="font-size:8pt;font-weight:bold;margin-bottom:2px;">PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn (Câu 1 đến Câu 40)</div>
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;">
+      <div style="font-size:${forWord ? '7.5pt' : '8pt'};font-weight:bold;margin-bottom:${forWord ? 1 : 2}px;">PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn (Câu 1 đến Câu 40)</div>
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:${secGap}px;">
         <tr>
           <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart1Col(1)}</td>
           <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart1Col(11)}</td>
@@ -1231,19 +1369,19 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
       </table>
 
       <!-- PHẦN II: Câu 1..8 × 4 ý Đúng/Sai -->
-      <table style="width:100%;border-collapse:collapse;margin-bottom:2px;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;margin-bottom:${forWord ? 1 : 2}px;">
         <tr>
           <td style="width:10px;vertical-align:middle;padding:0;">${fiducial(7)}</td>
-          <td style="font-size:8pt;font-weight:bold;padding-left:4px;">PHẦN II. Câu trắc nghiệm Đúng / Sai (Câu 1 đến Câu 8 — mỗi câu gồm 4 ý a, b, c, d)</td>
+          <td style="font-size:${forWord ? '7.5pt' : '8pt'};font-weight:bold;padding-left:4px;">PHẦN II. Câu trắc nghiệm Đúng / Sai (Câu 1 đến Câu 8 — mỗi câu gồm 4 ý a, b, c, d)</td>
           <td style="width:10px;vertical-align:middle;text-align:right;padding:0;">${fiducial(7)}</td>
         </tr>
       </table>
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:3px;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:${forWord ? 2 : 3}px;">
         <tr>
-          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:3px;">${buildPart2Card(1)}</td>
-          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:3px;">${buildPart2Card(2)}</td>
-          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:3px;">${buildPart2Card(3)}</td>
-          <td style="width:25%;vertical-align:top;padding-bottom:3px;">${buildPart2Card(4)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:${forWord ? 2 : 3}px;">${buildPart2Card(1)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:${forWord ? 2 : 3}px;">${buildPart2Card(2)}</td>
+          <td style="width:25%;vertical-align:top;padding-right:4px;padding-bottom:${forWord ? 2 : 3}px;">${buildPart2Card(3)}</td>
+          <td style="width:25%;vertical-align:top;padding-bottom:${forWord ? 2 : 3}px;">${buildPart2Card(4)}</td>
         </tr>
         <tr>
           <td style="width:25%;vertical-align:top;padding-right:4px;">${buildPart2Card(5)}</td>
@@ -1254,14 +1392,14 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
       </table>
 
       <!-- PHẦN III: Câu 1..6 (4 ô điền + cột bóng tròn '-', ',', '0..9') -->
-      <table style="width:100%;border-collapse:collapse;margin-bottom:2px;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;margin-bottom:${forWord ? 1 : 2}px;">
         <tr>
           <td style="width:10px;vertical-align:middle;padding:0;">${fiducial(7)}</td>
-          <td style="font-size:8pt;font-weight:bold;padding-left:4px;">PHẦN III. Câu trắc nghiệm trả lời ngắn (Câu 1 đến Câu 6 — viết đáp số vào ô trống và tô ô tròn tương ứng)</td>
+          <td style="font-size:${forWord ? '7.5pt' : '8pt'};font-weight:bold;padding-left:4px;">PHẦN III. Câu trắc nghiệm trả lời ngắn (Câu 1 đến Câu 6 — viết đáp số vào ô trống và tô ô tròn tương ứng)</td>
           <td style="width:10px;vertical-align:middle;text-align:right;padding:0;">${fiducial(7)}</td>
         </tr>
       </table>
-      <table style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:4px;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;table-layout:fixed;margin-bottom:${secGap}px;">
         <tr>
           <td style="width:16.66%;vertical-align:top;padding-right:3px;">${buildPart3Col(1)}</td>
           <td style="width:16.66%;vertical-align:top;padding-right:3px;">${buildPart3Col(2)}</td>
@@ -1273,7 +1411,7 @@ function renderOmrAnswerSheet2025(meta = {}, forWord = false) {
       </table>
 
       <!-- Hàng cuối: Mốc góc dưới -->
-      <table style="width:100%;border-collapse:collapse;">
+      <table ${tblAttrs}style="width:100%;border-collapse:collapse;">
         <tr>
           <td style="width:14px;vertical-align:bottom;padding:0;">${fiducial(10)}</td>
           <td style="text-align:center;font-size:7pt;font-style:italic;color:#333;">
@@ -1292,6 +1430,7 @@ export function buildExamDocumentHTML({
   meta = {},
   forWord = false,
   shuffleFirstVariant = false,
+  wordImgDims = null,
 } = {}) {
   const safeRole = roleMode === 'teacher' ? 'teacher' : 'student';
   const mergedMeta = { ...DEFAULT_PRINT_META, ...meta };
@@ -1327,7 +1466,7 @@ export function buildExamDocumentHTML({
       if (answerMode === 'inline_grid') {
         block += renderInlineAnswerGrid(variant);
       }
-      block += renderVariantBody(variant, mergedMeta, forWord);
+      block += renderVariantBody(variant, mergedMeta, forWord, wordImgDims);
       pageBlocks.push(block);
     });
   }
@@ -1382,13 +1521,12 @@ export function buildExamDocumentHTML({
          ${escapeHtml(STUDENT_BRAND_HEADER)}
        </div>`;
 
-  // Với Word (.doc), nối các khối bằng ngắt trang Word chuyên dụng
+  // Với Word (.doc), nối các khối bằng ngắt trang Word chuyên dụng (footer đã nằm ở mso-element:footer #f1)
   if (forWord) {
     const contentHtml = pageBlocks.join(renderPageBreak(true));
     return `
-      <div style="font-family: 'Times New Roman', Times, serif; font-size: ${fontSize}; color: #000; line-height: 1.4;">
+      <div style="font-family: 'Times New Roman', Times, serif; font-size: ${fontSize}; color: #000; line-height: 1.38;">
         ${contentHtml}
-        <div style="margin-top: 14px;">${footerCellHtml}</div>
       </div>
     `;
   }
@@ -1433,20 +1571,25 @@ export function buildWordFilename(meta = {}) {
 }
 
 /** Tải xuống file Word (.doc) */
-export function downloadExamWord({ questions, roleMode = 'teacher', meta = {}, shuffleFirstVariant = false }) {
+export async function downloadExamWord({ questions, roleMode = 'teacher', meta = {}, shuffleFirstVariant = false }) {
+  const wordImgDims = meta?.exportScope === 'omr_only'
+    ? {}
+    : await measureWordImages(questions);
   const bodyContent = buildExamDocumentHTML({
     questions,
     roleMode,
     meta,
     forWord: true,
     shuffleFirstVariant,
+    wordImgDims,
   });
   const filename = buildWordFilename(meta);
   const docTitle = filename.replace(/\.doc$/i, '').replace(/_/g, ' ');
   const footerText = roleMode === 'teacher' ? TEACHER_FOOTER_WATERMARK : STUDENT_BRAND_HEADER;
 
   const wordHtml = `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office"
+    <html xmlns:v="urn:schemas-microsoft-com:vml"
+          xmlns:o="urn:schemas-microsoft-com:office:office"
           xmlns:w="urn:schemas-microsoft-com:office:word"
           xmlns="http://www.w3.org/TR/REC-html40">
     <head>
@@ -1462,11 +1605,12 @@ export function downloadExamWord({ questions, roleMode = 'teacher', meta = {}, s
       </xml>
       <![endif]-->
       <style>
+        v\\:* { behavior: url(#default#VML); }
         @page Section1 {
           size: 21cm 29.7cm;
-          margin: 1.5cm 1.5cm 1.5cm 1.5cm;
-          mso-header-margin: 1cm;
-          mso-footer-margin: 0.8cm;
+          margin: 1.1cm 1.3cm 1.1cm 1.3cm;
+          mso-header-margin: 0.8cm;
+          mso-footer-margin: 0.6cm;
           mso-footer: f1;
         }
         div.Section1 { page: Section1; }
@@ -1481,6 +1625,18 @@ export function downloadExamWord({ questions, roleMode = 'teacher', meta = {}, s
           font-family: "Times New Roman", Times, serif;
           font-size: 12pt;
           color: #000000;
+        }
+        .omr-a4-sheet p, .omr-a4-sheet div {
+          margin: 0;
+          mso-para-margin: 0;
+        }
+        .omr-a4-sheet table {
+          border-collapse: collapse;
+          mso-table-lspace: 0pt;
+          mso-table-rspace: 0pt;
+        }
+        .omr-a4-sheet td {
+          mso-line-height-rule: exactly;
         }
       </style>
     </head>

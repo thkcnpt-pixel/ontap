@@ -82,6 +82,10 @@ import {
   buildZaloParentReportText,
   renderClassWorkspaceHtml,
   renderStudent360ModalHtml,
+  formatExamTimestamp,
+  formatAssignmentScopeInfo,
+  filterTeacherAssignments,
+  renderExamPreviewContentHtml,
 } from './teacher-analytics-azota.js';
 import { ADMIN_EMAIL } from '../core/firebase.js';
 import {
@@ -121,6 +125,327 @@ let activeClassWorkspaceTab = 'exams';
 let activeClassStudentFilter = 'all';
 let lastOpenedStudent360Profile = null;
 let selectedExportTemplate = 'exam_scores';
+let assignedExamsClassFilter = 'all';
+let assignedExamsSearch = '';
+let examPreviewReqSeq = 0;
+const knownSubmissionCountByExamId = new Map();
+
+function canManageAssignment(ex, user = getState('user')) {
+  return Boolean(user?.uid && ex && (ex.teacherId === user.uid || isCurrentUserAdmin(user)));
+}
+
+function getSubjectDisplayName(subjectId) {
+  const subjects = getState('subjects') || [];
+  const found = Array.isArray(subjects) ? subjects.find((s) => s.id === subjectId) : null;
+  return found?.name || subjectId || 'Tổng hợp';
+}
+
+function syncAnalyticsExamSelect(assignments = cachedTeacherAssignments) {
+  const analyticsExamSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-exam-select'));
+  if (!analyticsExamSel) return;
+  if (!assignments.length) {
+    analyticsExamSel.innerHTML = '<option value="">Chưa có đề thi nào</option>';
+    activeTeacherExamId = null;
+    return;
+  }
+  if (!activeTeacherExamId || !assignments.some((a) => a.id === activeTeacherExamId)) {
+    activeTeacherExamId = assignments[0].id;
+  }
+  analyticsExamSel.innerHTML = assignments
+    .map((a) => {
+      const cids = getAssignmentClassIds(a);
+      const scopeTag = cids.length === 0 ? '🌐' : cids.length === 1 ? '🏫' : `🏫×${cids.length}`;
+      return `<option value="${escapeHtml(a.id)}">${scopeTag} ${escapeHtml(a.title)} (Mã: ${escapeHtml(a.code)})</option>`;
+    })
+    .join('');
+  analyticsExamSel.value = activeTeacherExamId;
+}
+
+function syncAssignedExamsClassFilterOptions(classes = cachedTeacherClasses) {
+  const sel = /** @type {HTMLSelectElement|null} */ (document.getElementById('assigned-exams-class-filter'));
+  if (!sel) return;
+  const list = Array.isArray(classes) ? classes : [];
+  const options = [
+    '<option value="all">Tất cả lớp &amp; đề tự do</option>',
+    '<option value="free">🌐 Mở tự do (Mã 6 số)</option>',
+    ...list.map((c) => `<option value="${escapeHtml(c.id)}">🏫 Lớp ${escapeHtml(c.name)} (${escapeHtml(c.code)})</option>`),
+  ];
+  sel.innerHTML = options.join('');
+  const validValues = new Set(['all', 'free', ...list.map((c) => c.id)]);
+  if (!validValues.has(assignedExamsClassFilter)) {
+    assignedExamsClassFilter = 'all';
+  }
+  sel.value = assignedExamsClassFilter;
+}
+
+async function openAssignmentPreviewModal(ex) {
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('teacher-exam-preview-dialog'));
+  const titleEl = document.getElementById('exam-preview-title');
+  const subEl = document.getElementById('exam-preview-sub');
+  const bodyEl = document.getElementById('exam-preview-body');
+  if (!dialog || !bodyEl || !ex) return;
+
+  const reqSeq = ++examPreviewReqSeq;
+  const scopeInfo = formatAssignmentScopeInfo(ex, cachedTeacherClassesMap);
+  if (titleEl) titleEl.textContent = ex.title || `Đề thi ${ex.code || ''}`;
+  if (subEl) subEl.textContent = `Mã Đề: ${ex.code || '—'} · ${getSubjectDisplayName(ex.subjectId)} · ${scopeInfo.label}`;
+  bodyEl.innerHTML = '<p class="muted small" style="padding:12px">⏳ Đang tải nội dung câu hỏi của đề thi...</p>';
+
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+  document.body.classList.add('is-locked');
+
+  let questions = [];
+  try {
+    questions = await loadAssignmentQuestionsWithAnswersForTeacher(ex);
+  } catch (err) {
+    console.warn('[teacher-ui] Lỗi tải chi tiết đề thi:', err);
+  }
+  if (reqSeq !== examPreviewReqSeq) return;
+
+  bodyEl.innerHTML = renderExamPreviewContentHtml({
+    exam: ex,
+    questions,
+    classesMap: cachedTeacherClassesMap,
+    subjectLabel: getSubjectDisplayName(ex.subjectId),
+  });
+  renderKaTeXSafe(bodyEl);
+}
+
+async function handleDeleteAssignmentClick(ex, delBtn) {
+  if (!ex?.id) return;
+  if (!canManageAssignment(ex)) {
+    toastFn('Chỉ giáo viên tạo đề hoặc quản trị viên mới có quyền xóa đề thi này.', 'error');
+    return;
+  }
+  if (delBtn?.disabled) return;
+
+  const ok = await confirmFn({
+    title: 'Xác nhận xóa đề đã giao',
+    message: `Bạn có chắc muốn xóa đề "${ex.title || ex.code}" (Mã đề: ${ex.code || '—'})? Toàn bộ bài nộp của học sinh thuộc đề này cũng sẽ bị xóa. Hành động này không thể hoàn tác.`,
+    okText: 'Xác nhận xóa',
+    cancelText: 'Hủy',
+    emphasizeCancel: true,
+  });
+  if (!ok) return;
+
+  const origHtml = delBtn ? delBtn.innerHTML : '';
+  if (delBtn) {
+    delBtn.disabled = true;
+    delBtn.textContent = 'Đang xóa...';
+  }
+  try {
+    await deleteAssignment(ex.id);
+    cachedTeacherAssignments = cachedTeacherAssignments.filter((a) => a.id !== ex.id);
+    knownSubmissionCountByExamId.delete(ex.id);
+    if (activeTeacherExamId === ex.id) activeTeacherExamId = null;
+
+    syncAnalyticsExamSelect(cachedTeacherAssignments);
+    renderAssignedExamsViews();
+
+    toastFn(`Đã xóa đề "${ex.title || ex.code}" thành công.`, 'success');
+    await renderTeacherLmsScreen({ scope: 'assignments' });
+  } catch (err) {
+    toastFn(err?.message || 'Không thể xóa đề thi lúc này.', 'error');
+  } finally {
+    if (delBtn && delBtn.isConnected) {
+      delBtn.disabled = false;
+      delBtn.innerHTML = origHtml;
+    }
+  }
+}
+
+function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
+  const currentUser = getState('user');
+  const canManage = canManageAssignment(ex, currentUser);
+  const isSelected = highlightSelected && ex.id === activeTeacherExamId;
+  const isClosed = ex.status === 'closed';
+  const customBadge = ex.isCustomTeacherExam ? ' <span class="badge badge--warn">Đề riêng GV</span>' : '';
+  const statusBadge = isClosed
+    ? ' <span class="badge badge--bad">Đã đóng</span>'
+    : ' <span class="badge badge--ok">Đang mở</span>';
+  const hiddenScoreBadge = ex.scoreVisibility === 'after_release' && !ex.resultsReleased
+    ? ' <span class="badge badge--info">🔒 Đang ẩn điểm</span>'
+    : '';
+
+  const scopeInfo = formatAssignmentScopeInfo(ex, cachedTeacherClassesMap);
+  const createdStr = formatExamTimestamp(ex.createdAt);
+  const deadlineStr = formatExamTimestamp(ex.deadlineAt);
+  const qCount = Number(ex.questionCount) || (Array.isArray(ex.questionKeys) ? ex.questionKeys.length : 0);
+  const subjLabel = getSubjectDisplayName(ex.subjectId);
+
+  const rawSubCount = ex.submissionCount ?? ex.submittedCount;
+  const knownCount = Number.isFinite(Number(rawSubCount))
+    ? Number(rawSubCount)
+    : (knownSubmissionCountByExamId.has(ex.id) ? knownSubmissionCountByExamId.get(ex.id) : null);
+
+  const metaLine2Parts = [];
+  if (createdStr) metaLine2Parts.push(`Tạo: ${escapeHtml(createdStr)}`);
+  if (deadlineStr) metaLine2Parts.push(`Hạn nộp: ${escapeHtml(deadlineStr)}`);
+  if (Number.isFinite(knownCount)) metaLine2Parts.push(`${knownCount} lượt nộp`);
+
+  const item = document.createElement('div');
+  item.className = `lms-exam-item ${isSelected ? 'is-selected' : ''}`;
+  item.dataset.assignmentId = ex.id;
+  item.innerHTML = `
+    <div class="lms-exam-item__info">
+      <strong>${escapeHtml(ex.title || ex.code)}${customBadge}${statusBadge}${hiddenScoreBadge}</strong>
+      <small class="muted lms-exam-item__meta">
+        Mã Đề: <strong class="lms-exam-code">${escapeHtml(ex.code || '—')}</strong>
+        · ${escapeHtml(subjLabel)}
+        · ${qCount} câu
+        · ${Number(ex.durationMin) || 45} phút
+        · ${escapeHtml(scopeInfo.label)}
+      </small>
+      ${metaLine2Parts.length ? `<small class="muted lms-exam-item__meta">${metaLine2Parts.join(' · ')}</small>` : ''}
+    </div>
+    <div class="lms-exam-item__actions">
+      <button type="button" class="btn btn--primary btn--sm btn-preview-assignment" title="Xem thông tin và nội dung câu hỏi của đề">
+        <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#ic-2"/></svg>
+        <span>Xem đề</span>
+      </button>
+      <button type="button" class="btn btn--ghost btn--sm btn-qr-exam" title="Chiếu mã QR &amp; link vào phòng thi">📷 QR &amp; Link</button>
+      ${canManage ? `<button type="button" class="btn btn--ghost btn--sm btn-toggle-exam-status">${isClosed ? 'Mở lại đề' : 'Đóng nhận bài'}</button>` : ''}
+      <button type="button" class="btn btn--ghost btn--sm btn-view-analytics">Thống kê AI</button>
+      ${canManage ? `
+        <button type="button" class="btn btn--ghost btn--sm btn--danger btn-delete-assignment" aria-label="Xóa đề ${escapeHtml(ex.title || ex.code)}" title="Xóa đề đã giao này">
+          <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+          <span>Xóa đề</span>
+        </button>
+      ` : ''}
+    </div>
+  `;
+
+  item.querySelector('.btn-preview-assignment')?.addEventListener('click', () => {
+    openAssignmentPreviewModal(ex);
+  });
+
+  item.querySelector('.btn-qr-exam')?.addEventListener('click', () => {
+    const examUrl = `${window.location.origin}${window.location.pathname}?exam=${encodeURIComponent(ex.code)}`;
+    openQrShareModal({
+      title: `Mã QR vào thi: ${ex.title}`,
+      code: ex.code,
+      url: examUrl,
+      hint: `Mã Đề 6 số: ${ex.code} · ${qCount} câu · ${Number(ex.durationMin) || 45} phút`,
+    });
+  });
+
+  const toggleBtn = /** @type {HTMLButtonElement|null} */ (item.querySelector('.btn-toggle-exam-status'));
+  toggleBtn?.addEventListener('click', async () => {
+    if (toggleBtn.disabled) return;
+    toggleBtn.disabled = true;
+    try {
+      const nextStatus = isClosed ? 'open' : 'closed';
+      await toggleAssignmentStatus(ex.id, nextStatus);
+      toastFn(nextStatus === 'closed' ? `Đã đóng nhận bài đề "${ex.title}".` : `Đã mở lại đề "${ex.title}".`, 'info');
+      await renderTeacherLmsScreen({ scope: 'assignments' });
+    } catch (err) {
+      toastFn(err.message || 'Không đổi được trạng thái đề.', 'error');
+    } finally {
+      if (toggleBtn.isConnected) toggleBtn.disabled = false;
+    }
+  });
+
+  item.querySelector('.btn-view-analytics')?.addEventListener('click', async () => {
+    activeTeacherExamId = ex.id;
+    switchAnalyticsViewMode('exam');
+    activateTeacherTab('analytics');
+    await renderTeacherLmsScreen({ scope: 'analytics' });
+    document.querySelector('[data-teacher-pane="analytics"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  });
+
+  const delBtn = /** @type {HTMLButtonElement|null} */ (item.querySelector('.btn-delete-assignment'));
+  delBtn?.addEventListener('click', () => {
+    handleDeleteAssignmentClick(ex, delBtn);
+  });
+
+  return item;
+}
+
+function renderAssignedExamsViews() {
+  const assignments = Array.isArray(cachedTeacherAssignments) ? cachedTeacherAssignments : [];
+
+  const countBadge = document.getElementById('teacher-assigned-count-badge');
+  if (countBadge) {
+    countBadge.textContent = String(assignments.length);
+    countBadge.hidden = assignments.length === 0;
+  }
+
+  // 1) Tab Đề đã giao tập trung (có lọc lớp & tìm nhanh)
+  const centralContainer = document.getElementById('teacher-assigned-exams-list');
+  const statusEl = document.getElementById('assigned-exams-filter-status');
+  if (centralContainer) {
+    const filtered = filterTeacherAssignments(assignments, {
+      classFilter: assignedExamsClassFilter,
+      searchQuery: assignedExamsSearch,
+      classesMap: cachedTeacherClassesMap,
+    });
+    if (statusEl) {
+      statusEl.textContent = assignments.length === 0
+        ? 'Chưa có đề nào được giao.'
+        : `Đang hiển thị ${filtered.length} / ${assignments.length} đề đã giao`;
+    }
+
+    if (assignments.length === 0) {
+      centralContainer.innerHTML = `
+        <div class="assigned-exams-empty">
+          <strong>Chưa có đề thi nào được giao</strong>
+          <p class="small muted">Hãy tạo đề từ bảng Ma trận hoặc đưa đề riêng lên web để quản lý tập trung tại đây.</p>
+          <div class="assigned-exams-empty__actions">
+            <button type="button" class="btn btn--primary btn--sm" data-jump-teacher-tab="blueprint">Tạo đề Ma trận</button>
+            <button type="button" class="btn btn--ghost btn--sm" data-jump-teacher-tab="ingest">Đưa đề riêng</button>
+          </div>
+        </div>
+      `;
+      centralContainer.querySelectorAll('[data-jump-teacher-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activateTeacherTab(/** @type {HTMLElement} */ (btn).dataset.jumpTeacherTab || 'blueprint');
+        });
+      });
+    } else if (filtered.length === 0) {
+      centralContainer.innerHTML = `
+        <div class="assigned-exams-empty">
+          <strong>Không có đề nào khớp bộ lọc</strong>
+          <p class="small muted">Thử xóa từ khóa tìm kiếm hoặc chọn "Tất cả lớp &amp; đề tự do".</p>
+          <div class="assigned-exams-empty__actions">
+            <button type="button" class="btn btn--ghost btn--sm" id="btn-reset-assigned-filter">Xóa bộ lọc</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('btn-reset-assigned-filter')?.addEventListener('click', () => {
+        assignedExamsClassFilter = 'all';
+        assignedExamsSearch = '';
+        const clsEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('assigned-exams-class-filter'));
+        const searchEl = /** @type {HTMLInputElement|null} */ (document.getElementById('assigned-exams-search'));
+        if (clsEl) clsEl.value = 'all';
+        if (searchEl) searchEl.value = '';
+        renderAssignedExamsViews();
+      });
+    } else {
+      centralContainer.innerHTML = '';
+      filtered.forEach((ex) => {
+        centralContainer.appendChild(createAssignmentCardElement(ex, { highlightSelected: false }));
+      });
+    }
+  }
+
+  // 2) Danh sách nhanh dưới Tab Tạo đề Ma trận (đồng bộ cùng card chuẩn)
+  const examsContainer = document.getElementById('teacher-assignments-list');
+  if (examsContainer) {
+    if (assignments.length === 0) {
+      examsContainer.innerHTML = '<p class="muted small">Chưa có đề thi online nào. Hãy tạo đề ở khung phía trên để nhận Mã Đề 6 số.</p>';
+    } else {
+      examsContainer.innerHTML = '';
+      if (!activeTeacherExamId) activeTeacherExamId = assignments[0].id;
+      assignments.forEach((ex) => {
+        examsContainer.appendChild(createAssignmentCardElement(ex, { highlightSelected: true }));
+      });
+    }
+  }
+}
 
 async function copyTextWithToast(text, successMsg) {
   try {
@@ -236,8 +561,17 @@ function openQrShareModal({ title, code, url, hint }) {
   if (!dialog.open) dialog.showModal();
 }
 
+function isCurrentUserAdmin(user = getState('user')) {
+  return Boolean(
+    user && (user.role === 'admin' || String(user.email || '').trim().toLowerCase() === ADMIN_EMAIL)
+  );
+}
+
 function activateTeacherTab(tabKey) {
-  const key = tabKey || 'classes';
+  let key = tabKey || 'classes';
+  if (key === 'admin-teachers' && !isCurrentUserAdmin()) {
+    key = 'classes';
+  }
   document.querySelectorAll('[data-teacher-tab]').forEach((btn) => {
     const isMatch = /** @type {HTMLElement} */ (btn).dataset.teacherTab === key;
     btn.classList.toggle('is-active', isMatch);
@@ -254,9 +588,13 @@ function activateTeacherTab(tabKey) {
         samplePre.textContent = EXAM_TEMPLATE_SAMPLE;
       }).catch(() => {});
     }
+  } else if (key === 'assignments') {
+    renderAssignedExamsViews();
+    renderTeacherLmsScreen({ scope: 'assignments' }).catch(() => {});
   } else if (key === 'admin-teachers') {
     renderAdminTeacherRequestsPane().catch(() => {});
     renderAdminAiHealthCard().catch(() => {});
+    renderHarvesterAndErrataConsole().catch(() => {});
   } else if (key === 'print-studio') {
     initTeacherPrintStudio({ toast: toastFn });
   }
@@ -287,6 +625,31 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     btn.addEventListener('click', () => {
       activateTeacherTab(/** @type {HTMLElement} */ (btn).dataset.teacherTab || 'classes');
     });
+  });
+
+  // 1c) Bộ lọc & tìm kiếm danh sách Đề đã giao tập trung
+  document.getElementById('assigned-exams-class-filter')?.addEventListener('change', (e) => {
+    assignedExamsClassFilter = /** @type {HTMLSelectElement} */ (e.target).value || 'all';
+    renderAssignedExamsViews();
+  });
+  document.getElementById('assigned-exams-search')?.addEventListener('input', (e) => {
+    assignedExamsSearch = /** @type {HTMLInputElement} */ (e.target).value || '';
+    renderAssignedExamsViews();
+  });
+  document.getElementById('btn-refresh-assigned-exams')?.addEventListener('click', async (e) => {
+    const btn = /** @type {HTMLButtonElement} */ (e.currentTarget);
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const orig = btn.textContent;
+    btn.textContent = 'Đang tải...';
+    try {
+      await renderTeacherLmsScreen({ scope: 'assignments' });
+    } catch (err) {
+      toastFn(err?.message || 'Không làm mới được danh sách đề.', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = orig || 'Làm mới';
+    }
   });
 
   // 8) Giáo viên: Tạo lớp học mới
@@ -718,6 +1081,23 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     }
   });
   detailDialog?.addEventListener('close', () => document.body.classList.remove('is-locked'));
+
+  // Đóng popup xem nội dung đề đã giao
+  const examPreviewDialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('teacher-exam-preview-dialog'));
+  document.addEventListener('click', (e) => {
+    if (/** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-action="close-exam-preview"]')) {
+      if (examPreviewDialog?.open && typeof examPreviewDialog.close === 'function') examPreviewDialog.close();
+      else examPreviewDialog?.removeAttribute('open');
+      document.body.classList.remove('is-locked');
+    }
+  });
+  examPreviewDialog?.addEventListener('click', (e) => {
+    if (e.target === examPreviewDialog) {
+      if (examPreviewDialog.open && typeof examPreviewDialog.close === 'function') examPreviewDialog.close();
+      document.body.classList.remove('is-locked');
+    }
+  });
+  examPreviewDialog?.addEventListener('close', () => document.body.classList.remove('is-locked'));
 
   // 12) Xuất gói Lớp phủ Delta-Sync (`export-overlay.json`) về máy để gộp vào Git định kỳ
   document.getElementById('btn-export-overlay-json')?.addEventListener('click', async () => {
@@ -1181,27 +1561,11 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
   }
 
   // Cập nhật dropdown chọn đề trên Tab Thống kê
-  const analyticsExamSel = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-exam-select'));
-  if (analyticsExamSel) {
-    if (!assignments.length) {
-      analyticsExamSel.innerHTML = '<option value="">Chưa có đề thi nào</option>';
-    } else {
-      if (!activeTeacherExamId || !assignments.some((a) => a.id === activeTeacherExamId)) {
-        activeTeacherExamId = assignments[0].id;
-      }
-      analyticsExamSel.innerHTML = assignments
-        .map((a) => {
-          const cids = getAssignmentClassIds(a);
-          const scopeTag = cids.length === 0 ? '🌐' : cids.length === 1 ? '🏫' : `🏫×${cids.length}`;
-          return `<option value="${escapeHtml(a.id)}">${scopeTag} ${escapeHtml(a.title)} (Mã: ${escapeHtml(a.code)})</option>`;
-        })
-        .join('');
-      analyticsExamSel.value = activeTeacherExamId;
-    }
-  }
+  syncAnalyticsExamSelect(assignments);
 
   // 1) Cập nhật dropdown & checkbox chọn Lớp khi giao đề + chọn lớp ở Sổ điểm
   if (classes) {
+    syncAssignedExamsClassFilterOptions(classes);
     const classOptionsHtml = '<option value="">-- Chọn 1 lớp học --</option>' +
       classes.map((c) => `<option value="${escapeHtml(c.id)}">🏫 Lớp ${escapeHtml(c.name)} (Mã: ${escapeHtml(c.code)})</option>`).join('');
     const classSelect = /** @type {HTMLSelectElement} */ (document.getElementById('exam-class-select'));
@@ -1422,88 +1786,8 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
     }
   }
 
-  // 3) Render danh sách Đề Thi Online đã phát hành & Xem Báo cáo AI Toàn Lớp
-  const examsContainer = document.getElementById('teacher-assignments-list');
-  if (examsContainer) {
-    if (assignments.length === 0) {
-      examsContainer.innerHTML = '<p class="muted small">Chưa có đề thi online nào. Hãy tạo đề ở khung phía trên để nhận Mã Đề 6 số.</p>';
-    } else {
-      examsContainer.innerHTML = '';
-      if (!activeTeacherExamId) activeTeacherExamId = assignments[0].id;
-
-      assignments.forEach((ex) => {
-        const isSelected = ex.id === activeTeacherExamId;
-        const isClosed = ex.status === 'closed';
-        const customBadge = ex.isCustomTeacherExam ? ' <span class="badge badge--warn">Đề riêng GV</span>' : '';
-        const statusBadge = isClosed ? ' <span class="badge badge--bad">Đã đóng</span>' : '';
-        const hiddenScoreBadge = ex.scoreVisibility === 'after_release' && !ex.resultsReleased
-          ? ' <span class="badge badge--info">🔒 Đang ẩn điểm</span>'
-          : '';
-        const item = document.createElement('div');
-        item.className = `lms-exam-item ${isSelected ? 'is-selected' : ''}`;
-        item.innerHTML = `
-          <div class="lms-exam-item__info">
-            <strong>📋 ${escapeHtml(ex.title)}${customBadge}${statusBadge}${hiddenScoreBadge}</strong>
-            <small class="muted">Mã Đề: <strong style="color:#7aa2f7">${escapeHtml(ex.code)}</strong> · ${ex.questionCount} câu · ${ex.durationMin} phút</small>
-          </div>
-          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-            <button type="button" class="btn btn--ghost btn--sm btn-qr-exam" title="Chiếu mã QR &amp; link vào phòng thi">📷 QR &amp; Link đề</button>
-            <button type="button" class="btn btn--ghost btn--sm btn-toggle-exam-status">${isClosed ? 'Mở lại đề' : 'Đóng nhận bài'}</button>
-            <button type="button" class="btn btn--ghost btn--sm btn-view-analytics">Xem thống kê AI</button>
-            <button type="button" class="btn btn--ghost btn--sm btn--danger btn-delete-assignment" aria-label="Xóa đề thi ${escapeHtml(ex.title)}" title="Xóa đề thi này">
-              <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
-              <span>Xóa</span>
-            </button>
-          </div>
-        `;
-        item.querySelector('.btn-qr-exam')?.addEventListener('click', () => {
-          const examUrl = `${window.location.origin}${window.location.pathname}?exam=${encodeURIComponent(ex.code)}`;
-          openQrShareModal({
-            title: `Mã QR vào thi: ${ex.title}`,
-            code: ex.code,
-            url: examUrl,
-            hint: `Mã Đề 6 số: ${ex.code} · ${ex.questionCount} câu · ${ex.durationMin} phút`,
-          });
-        });
-        item.querySelector('.btn-toggle-exam-status')?.addEventListener('click', async () => {
-          try {
-            const nextStatus = isClosed ? 'open' : 'closed';
-            await toggleAssignmentStatus(ex.id, nextStatus);
-            toastFn(nextStatus === 'closed' ? `Đã đóng nhận bài đề "${ex.title}".` : `Đã mở lại đề "${ex.title}".`, 'info');
-            await renderTeacherLmsScreen({ scope: 'assignments' });
-          } catch (err) {
-            toastFn(err.message || 'Không đổi được trạng thái đề.', 'error');
-          }
-        });
-        item.querySelector('.btn-view-analytics')?.addEventListener('click', async () => {
-          activeTeacherExamId = ex.id;
-          switchAnalyticsViewMode('exam');
-          activateTeacherTab('analytics');
-          await renderTeacherLmsScreen({ scope: 'analytics' });
-          document.querySelector('[data-teacher-pane="analytics"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-        });
-        item.querySelector('.btn-delete-assignment')?.addEventListener('click', async () => {
-          const ok = await confirmFn({
-            title: 'Xóa đề thi',
-            message: `Xóa đề thi "${ex.title}" (Mã ${ex.code})? Hành động này không thể hoàn tác.`,
-            okText: 'Xóa đề',
-            cancelText: 'Hủy',
-            emphasizeCancel: true,
-          });
-          if (!ok) return;
-          try {
-            await deleteAssignment(ex.id);
-            if (activeTeacherExamId === ex.id) activeTeacherExamId = null;
-            toastFn(`Đã xóa đề thi "${ex.title}".`, 'success');
-            await renderTeacherLmsScreen();
-          } catch (err) {
-            toastFn(err.message || 'Không thể xóa đề thi.', 'error');
-          }
-        });
-        examsContainer.appendChild(item);
-      });
-    }
-  }
+  // 3) Render danh sách Đề Thi Online đã phát hành (cả tab Đề đã giao tập trung & tab Ma trận)
+  renderAssignedExamsViews();
 
   // 4) Hiển thị Tab Thống kê theo chế độ đang chọn (Theo Đề thi hoặc Sổ điểm theo Lớp)
   if (analyticsViewMode === 'class') {
@@ -1513,8 +1797,8 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
     await renderTeacherExamAnalytics(activeExam);
   }
 
-  // 5) Render Kho ứng viên thu nhận chọn lọc & Bảng xử lý báo lỗi câu hỏi (chỉ khi scope = all | analytics)
-  if (scope === 'all' || scope === 'analytics') {
+  // 5) Render Kho ứng viên thu nhận chọn lọc & Bảng xử lý báo lỗi câu hỏi (chỉ dành cho Admin)
+  if ((scope === 'all' || scope === 'analytics') && isCurrentUserAdmin()) {
     await renderHarvesterAndErrataConsole();
   }
 }
@@ -1814,6 +2098,13 @@ async function handleSaveAndPublishCustomExam() {
 async function renderHarvesterAndErrataConsole() {
   const candWrap = document.getElementById('teacher-candidates-list');
   const errWrap = document.getElementById('teacher-errata-list');
+  const isAdminMod = isCurrentUserAdmin();
+  if (!isAdminMod) {
+    if (candWrap) candWrap.innerHTML = '';
+    if (errWrap) errWrap.innerHTML = '';
+    return;
+  }
+
   const {
     fetchCandidateQuestions,
     manuallyPromoteOrRejectCandidate,
@@ -1824,11 +2115,6 @@ async function renderHarvesterAndErrataConsole() {
     deleteQuestionErrataReport,
     purgeQuestionErrataReports,
   } = await loadHarvester();
-
-  const currentModUser = getState('user');
-  const isAdminMod = Boolean(
-    currentModUser && (currentModUser.role === 'admin' || String(currentModUser.email || '').toLowerCase() === ADMIN_EMAIL)
-  );
 
   if (candWrap) {
     const candidates = await fetchCandidateQuestions({});
@@ -2376,6 +2662,9 @@ async function renderTeacherExamAnalytics(exam) {
   lastAnalyzedExam = exam;
   lastAnalyzedReport = report;
   lastAnalyzedSubmissions = submissions;
+  if (exam?.id && Array.isArray(submissions)) {
+    knownSubmissionCountByExamId.set(exam.id, submissions.length);
+  }
 
   // Xây dựng so sánh liên lớp & cập nhật dropdown lọc lớp
   const classCompareStats = buildClassComparisonStats(exam, submissions, cachedTeacherClassesMap, analyticsScoreMode);

@@ -160,23 +160,35 @@ export function initTeacherPrintStudio({ toast } = {}) {
     });
   });
 
-  document.getElementById('btn-studio-export-word')?.addEventListener('click', () => {
+  const exportWordBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-studio-export-word'));
+  exportWordBtn?.addEventListener('click', async () => {
+    if (exportWordBtn.disabled) return;
     const meta = buildPrintMeta();
     if (meta.exportScope !== 'omr_only' && !cartQuestions.length) {
       toastFn('Vui lòng chọn ít nhất 1 câu hỏi vào Giỏ trước khi xuất Word.', 'warning');
       return;
     }
-    downloadExamWord({
-      questions: cartQuestions,
-      roleMode: 'teacher',
-      meta,
-    });
-    toastFn(
-      meta.exportScope === 'omr_only'
-        ? '📄 Đã tải xuống Tờ Phiếu Trả Lời OMR (.doc) chuẩn A4!'
-        : '📄 Đã tải xuống file Word (.doc) chuẩn A4!',
-      'success'
-    );
+    const prevHtml = exportWordBtn.innerHTML;
+    exportWordBtn.disabled = true;
+    exportWordBtn.innerHTML = '⏳ Đang xuất Word...';
+    try {
+      await downloadExamWord({
+        questions: cartQuestions,
+        roleMode: 'teacher',
+        meta,
+      });
+      toastFn(
+        meta.exportScope === 'omr_only'
+          ? '📄 Đã tải xuống Tờ Phiếu Trả Lời OMR (.doc) chuẩn A4!'
+          : '📄 Đã tải xuống file Word (.doc) chuẩn A4!',
+        'success'
+      );
+    } catch (err) {
+      toastFn(err?.message || 'Không xuất được file Word.', 'error');
+    } finally {
+      exportWordBtn.disabled = false;
+      exportWordBtn.innerHTML = prevHtml;
+    }
   });
 
   loadStudioInitialData();
@@ -359,7 +371,6 @@ function addBlueprintRow() {
   if (!wrap) return;
   const row = document.createElement('div');
   row.className = 'studio-bp-row';
-  row.style.cssText = 'display:grid;grid-template-columns:minmax(140px,1.5fr) minmax(110px,1fr) repeat(4,minmax(62px,0.7fr)) auto;gap:6px;align-items:center;';
   row.innerHTML = `
     <select class="input studio-bp-topic" title="Chương / Chuyên đề">${buildTopicOptionsHtml()}</select>
     <select class="input studio-bp-part" title="Thể loại câu">
@@ -367,10 +378,10 @@ function addBlueprintRow() {
       <option value="2">Phần II (Đ/S)</option>
       <option value="3">Phần III (TLN)</option>
     </select>
-    <label class="small" style="display:flex;align-items:center;gap:3px">NB<input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="NB" style="width:46px;padding:3px 4px" /><span class="muted studio-bp-inv" data-lv="NB">/0</span></label>
-    <label class="small" style="display:flex;align-items:center;gap:3px">TH<input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="TH" style="width:46px;padding:3px 4px" /><span class="muted studio-bp-inv" data-lv="TH">/0</span></label>
-    <label class="small" style="display:flex;align-items:center;gap:3px">VD<input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="VD" style="width:46px;padding:3px 4px" /><span class="muted studio-bp-inv" data-lv="VD">/0</span></label>
-    <label class="small" style="display:flex;align-items:center;gap:3px">VDC<input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="VDC" style="width:46px;padding:3px 4px" /><span class="muted studio-bp-inv" data-lv="VDC">/0</span></label>
+    <label class="small studio-bp-lv-wrap"><span class="studio-bp-lv-label">NB</span><input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="NB" /><span class="muted studio-bp-inv" data-lv="NB">/0</span></label>
+    <label class="small studio-bp-lv-wrap"><span class="studio-bp-lv-label">TH</span><input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="TH" /><span class="muted studio-bp-inv" data-lv="TH">/0</span></label>
+    <label class="small studio-bp-lv-wrap"><span class="studio-bp-lv-label">VD</span><input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="VD" /><span class="muted studio-bp-inv" data-lv="VD">/0</span></label>
+    <label class="small studio-bp-lv-wrap"><span class="studio-bp-lv-label">VDC</span><input type="number" min="0" max="50" value="0" class="input studio-bp-lv" data-lv="VDC" /><span class="muted studio-bp-inv" data-lv="VDC">/0</span></label>
     <button type="button" class="btn btn--ghost btn--sm studio-bp-del" title="Xóa dòng">✕</button>
   `;
   row.querySelector('.studio-bp-topic')?.addEventListener('change', () => refreshBlueprintRowInventory(row));

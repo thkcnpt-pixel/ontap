@@ -300,6 +300,8 @@ function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
 
   const isBusyScreen = () => {
+    const loader = document.getElementById('app-loader');
+    if (loader && !loader.classList.contains('is-done')) return false;
     const scr = currentScreen();
     return scr === 'quiz' || scr === 'teacher' || Boolean(document.querySelector('dialog[open]'));
   };
@@ -1488,9 +1490,6 @@ export function showToast(message, type = 'info') {
   }, 3200);
 }
 
-/* Khởi chạy */
-bootstrap();
-
 
 /* --------------------------------------------------------------------------
    Luồng In Đề Ôn Luyện (PDF A4) dành cho Học sinh
@@ -1641,3 +1640,6 @@ function initStudentPrintFlow() {
     });
   });
 }
+
+/* Khởi chạy */
+bootstrap();

@@ -11,7 +11,7 @@
    Dev by Thkc
    ========================================================================== */
 
-import { escapeHtml } from '../core/dom.js';
+import { escapeHtml, isSafeResourceUrl } from '../core/dom.js';
 import { gradeQuestion } from '../quiz/grader.js';
 
 const OPT_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -253,7 +253,7 @@ export function analyzeQuestionMatrix(questions = [], submissions = [], subjectI
 }
 
 function getOptionText(opt) {
-  if (opt && typeof opt === 'object') return opt.text || '';
+  if (opt && typeof opt === 'object') return safeDisplayText(opt);
   return String(opt ?? '');
 }
 
@@ -1082,4 +1082,280 @@ export function renderStudent360ModalHtml({ profile, filterMode = 'all' }) {
       </table>
     </div>
   `;
+}
+
+/**
+ * Định dạng mốc thời gian đề thi (`number` | Firestore Timestamp | `Date`) sang `dd/mm/yyyy HH:mm`.
+ * @param {any} val
+ * @returns {string}
+ */
+export function formatExamTimestamp(val) {
+  if (!val) return '';
+  let ms = NaN;
+  if (typeof val === 'number') {
+    ms = val;
+  } else if (typeof val?.toMillis === 'function') {
+    ms = val.toMillis();
+  } else if (typeof val?.seconds === 'number') {
+    ms = val.seconds * 1000;
+  } else if (val instanceof Date) {
+    ms = val.getTime();
+  } else if (typeof val === 'string') {
+    ms = Date.parse(val);
+  }
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+}
+
+/**
+ * Lấy danh sách classId gắn với đề thi (hỗ trợ cả `classId` đơn và `classIds` mảng).
+ * @param {Object|null} exam
+ * @returns {string[]}
+ */
+export function extractAssignmentClassIds(exam) {
+  if (!exam || typeof exam !== 'object') return [];
+  const out = [];
+  if (Array.isArray(exam.classIds)) {
+    exam.classIds.forEach((id) => {
+      const clean = String(id || '').trim();
+      if (clean && !out.includes(clean)) out.push(clean);
+    });
+  }
+  const single = String(exam.classId || '').trim();
+  if (single && !out.includes(single)) out.push(single);
+  return out;
+}
+
+/**
+ * Mô tả phạm vi lớp được giao cho 1 đề thi (không gọi Firestore).
+ * @param {Object|null} exam
+ * @param {Map<string, Object>} [classesMap]
+ */
+export function formatAssignmentScopeInfo(exam, classesMap = new Map()) {
+  const classIds = extractAssignmentClassIds(exam);
+  if (classIds.length === 0) {
+    return { scopeType: 'free', classIds: [], classNames: [], label: 'Mở tự do (Mã 6 số)' };
+  }
+  const classNames = classIds.map((cid) => {
+    const cls = classesMap instanceof Map ? classesMap.get(cid) : classesMap?.[cid];
+    const rawName = cls?.name ? String(cls.name).trim() : '';
+    return rawName || `Lớp đã xóa (${cid.slice(0, 6)})`;
+  });
+  if (classIds.length === 1) {
+    const first = classNames[0];
+    const singleLabel = /^lớp(\s|$)/i.test(first) ? first : `Lớp ${first}`;
+    return { scopeType: 'single', classIds, classNames, label: singleLabel };
+  }
+  const shown = classNames.slice(0, 2).join(', ');
+  const extra = classNames.length > 2 ? ` +${classNames.length - 2}` : '';
+  return {
+    scopeType: 'multi',
+    classIds,
+    classNames,
+    label: `${classIds.length} lớp (${shown}${extra})`,
+  };
+}
+
+/**
+ * Lọc danh sách đề đã giao theo lớp và từ khóa tìm kiếm (tên đề, mã 6 số, tên lớp).
+ * @param {Array<Object>} assignments
+ * @param {{classFilter?: string, searchQuery?: string, classesMap?: Map<string, Object>}} [opts]
+ * @returns {Array<Object>}
+ */
+export function filterTeacherAssignments(
+  assignments = [],
+  { classFilter = 'all', searchQuery = '', classesMap = new Map() } = {}
+) {
+  const list = Array.isArray(assignments) ? assignments : [];
+  const clsFilter = String(classFilter || 'all').trim();
+  const q = String(searchQuery || '').trim().toLowerCase();
+
+  return list.filter((ex) => {
+    const cids = extractAssignmentClassIds(ex);
+    if (clsFilter === 'free') {
+      if (cids.length > 0) return false;
+    } else if (clsFilter && clsFilter !== 'all') {
+      if (!cids.includes(clsFilter)) return false;
+    }
+    if (!q) return true;
+    const scopeInfo = formatAssignmentScopeInfo(ex, classesMap);
+    const haystack = [
+      ex?.title || '',
+      ex?.code || '',
+      scopeInfo.classNames.join(' '),
+    ]
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
+}
+
+function safeDisplayText(val) {
+  if (val === null || val === undefined) return '';
+  if (Array.isArray(val)) {
+    return val.map((item) => safeDisplayText(item)).filter(Boolean).join(' ; ');
+  }
+  if (typeof val === 'object') {
+    return String(val.text ?? val.label ?? val.content ?? val.value ?? '');
+  }
+  return String(val);
+}
+
+/**
+ * Dựng HTML chi tiết xem đề thi đã giao cho Giáo viên (chống XSS, tránh `[object Object]`).
+ * @param {{exam: Object, questions?: Array<Object>, classesMap?: Map<string, Object>, subjectLabel?: string}} params
+ * @returns {string}
+ */
+export function renderExamPreviewContentHtml({
+  exam,
+  questions = [],
+  classesMap = new Map(),
+  subjectLabel = '',
+}) {
+  if (!exam) {
+    return '<p class="muted small" style="padding:12px">Không tìm thấy thông tin đề thi.</p>';
+  }
+
+  const scopeInfo = formatAssignmentScopeInfo(exam, classesMap);
+  const createdStr = formatExamTimestamp(exam.createdAt) || 'Chưa rõ';
+  const deadlineStr = formatExamTimestamp(exam.deadlineAt);
+  const isClosed = exam.status === 'closed';
+  const qCount = questions.length || Number(exam.questionCount) || (Array.isArray(exam.questionKeys) ? exam.questionKeys.length : 0);
+  const scoreVisLabel = exam.scoreVisibility === 'after_release'
+    ? (exam.resultsReleased ? 'Đã công bố điểm' : 'Ẩn điểm tới khi GV công bố')
+    : 'Hiện điểm ngay sau nộp';
+  const ansVisLabel = exam.answerVisibility === 'never'
+    ? 'Không hiện đáp án'
+    : (exam.answerVisibility === 'immediate' ? 'Hiện đáp án ngay sau nộp' : 'Hiện đáp án khi GV công bố');
+
+  const metaHtml = `
+    <div class="exam-preview-meta-grid">
+      <div class="lms-box">
+        <div class="xsmall muted">Mã đề 6 số</div>
+        <strong><code>${escapeHtml(exam.code || '—')}</code></strong>
+      </div>
+      <div class="lms-box">
+        <div class="xsmall muted">Phạm vi giao</div>
+        <strong>${escapeHtml(scopeInfo.label)}</strong>
+      </div>
+      <div class="lms-box">
+        <div class="xsmall muted">Môn · Thời lượng · Số câu</div>
+        <strong>${escapeHtml(subjectLabel || exam.subjectId || 'Tổng hợp')} · ${Number(exam.durationMin) || 45} phút · ${qCount} câu</strong>
+      </div>
+      <div class="lms-box">
+        <div class="xsmall muted">Trạng thái &amp; Thời gian</div>
+        <strong>${isClosed ? '🔒 Đã đóng' : '🟢 Đang mở'}</strong>
+        <div class="xsmall muted">Tạo: ${escapeHtml(createdStr)}${deadlineStr ? ` · Hạn nộp: ${escapeHtml(deadlineStr)}` : ''}</div>
+      </div>
+    </div>
+    <div class="exam-preview-flags">
+      <span class="badge">${escapeHtml(scoreVisLabel)}</span>
+      <span class="badge">${escapeHtml(ansVisLabel)}</span>
+      ${exam.forceShuffleQuestions ? '<span class="badge badge--info">Trộn câu hỏi</span>' : ''}
+      ${exam.forceShuffleOptions ? '<span class="badge badge--info">Trộn A/B/C/D</span>' : ''}
+      ${exam.allowRetake ? '<span class="badge badge--ok">Cho phép làm lại</span>' : ''}
+      ${exam.isCustomTeacherExam ? '<span class="badge badge--warn">Đề riêng GV</span>' : ''}
+    </div>
+  `;
+
+  if (!Array.isArray(questions) || questions.length === 0) {
+    return `${metaHtml}
+      <div class="lms-box" style="margin-top:10px">
+        <p class="muted small" style="margin:0">Không tải được danh sách câu hỏi của đề này (có thể đề chưa có câu hỏi hoặc đang ngoại tuyến).</p>
+      </div>`;
+  }
+
+  const questionsHtml = questions.map((q, idx) => {
+    const num = idx + 1;
+    const stem = safeDisplayText(q?.question ?? q?.prompt ?? q?.text ?? '');
+    const partNum = q?.part || (q?.type === 'truefalse' ? 2 : (q?.type === 'short' ? 3 : 1));
+    const partLabel = partNum === 2 ? 'Phần II (Đúng/Sai)' : (partNum === 3 ? 'Phần III (Trả lời ngắn)' : 'Phần I (MCQ)');
+    const qImgHtml = q?.image && isSafeResourceUrl(q.image)
+      ? `<img class="azota-q-img" src="${escapeHtml(q.image)}" alt="Hình câu ${num}" loading="lazy" />`
+      : '';
+
+    let bodyDetailHtml = '';
+    if (q?.type === 'truefalse' || partNum === 2 || Array.isArray(q?.statements)) {
+      const statements = Array.isArray(q?.statements) ? q.statements : [];
+      bodyDetailHtml = `
+        <ul class="azota-sheet-opts">
+          ${statements.map((st, sIdx) => {
+            const sid = typeof st === 'object' && st ? (st.id || String.fromCharCode(97 + sIdx)) : String.fromCharCode(97 + sIdx);
+            const stText = safeDisplayText(typeof st === 'object' && st ? (st.text ?? st.content ?? '') : st);
+            const ansBool = typeof st === 'object' && st && typeof st.answer === 'boolean'
+              ? st.answer
+              : (Array.isArray(q?.answer) && typeof q.answer[sIdx] === 'boolean' ? q.answer[sIdx] : undefined);
+            const ansBadge = typeof ansBool === 'boolean'
+              ? `<span class="badge ${ansBool ? 'badge--ok' : 'badge--bad'}">${ansBool ? 'Đúng' : 'Sai'}</span>`
+              : '<span class="badge">Chưa có đáp án</span>';
+            return `
+              <li class="${ansBool === true ? 'is-correct' : ''}">
+                <strong>${escapeHtml(String(sid).toLowerCase())})</strong>
+                <span class="math-content">${escapeHtml(stText)}</span>
+                ${ansBadge}
+              </li>
+            `;
+          }).join('')}
+        </ul>
+      `;
+    } else if (Array.isArray(q?.options) && q.options.length > 0) {
+      const ansIdx = typeof q.answer === 'number'
+        ? q.answer
+        : OPT_LETTERS.indexOf(String(q?.answer ?? '').trim().toUpperCase());
+      bodyDetailHtml = `
+        <ul class="azota-sheet-opts">
+          ${q.options.map((opt, oi) => {
+            const optText = getOptionText(opt);
+            const optImg = opt && typeof opt === 'object' && isSafeResourceUrl(opt.image) ? opt.image : '';
+            const isRight = oi === ansIdx;
+            return `
+              <li class="${isRight ? 'is-correct' : ''}">
+                <strong>${OPT_LETTERS[oi] || oi + 1}.</strong>
+                <span class="math-content">${escapeHtml(optText)}</span>
+                ${isRight ? ' <span class="badge badge--ok">Đáp án đúng</span>' : ''}
+                ${optImg ? `<img class="exam-preview-opt-img" src="${escapeHtml(optImg)}" alt="Hình đáp án ${OPT_LETTERS[oi] || oi + 1}" loading="lazy" />` : ''}
+              </li>
+            `;
+          }).join('')}
+        </ul>
+      `;
+    } else {
+      const ansText = safeDisplayText(q?.answer);
+      bodyDetailHtml = `
+        <div class="small" style="margin-top:6px">
+          Đáp án: <strong class="text-ok">${escapeHtml(ansText || 'Chưa có đáp án')}</strong>
+        </div>
+      `;
+    }
+
+    const explanationText = safeDisplayText(q?.explanation);
+    const explanationHtml = explanationText
+      ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">💡 Xem lời giải</summary><div class="math-content" style="margin-top:4px">${escapeHtml(explanationText)}</div></details>`
+      : '';
+
+    return `
+      <article class="azota-q-card">
+        <header class="azota-q-card__head">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <strong>Câu ${num}</strong>
+            <span class="badge">${escapeHtml(partLabel)}</span>
+            ${q?.levelId ? `<span class="badge badge--info">${escapeHtml(safeDisplayText(q.levelId))}</span>` : ''}
+          </div>
+          ${q?.id ? `<code class="xsmall muted">${escapeHtml(safeDisplayText(q.id))}</code>` : ''}
+        </header>
+        <div class="azota-q-card__stem math-content">${escapeHtml(stem)}</div>
+        ${qImgHtml}
+        ${bodyDetailHtml}
+        ${explanationHtml}
+      </article>
+    `;
+  }).join('');
+
+  return `${metaHtml}<div class="exam-preview-list">${questionsHtml}</div>`;
 }

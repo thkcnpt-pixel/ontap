@@ -11,6 +11,7 @@ Chi-huy đọc phần "Quyết định đã chốt" + ~15 dòng cuối. Thợ ch
 - Lao Công không xóa hẳn: chuyển vào thùng rác ngoài repo `..\_ontap-thung-rac\<lô>\`, hoàn tác bằng `thung-rac.cjs hoan-tac`. Xóa hẳn chỉ khi Form ghi `ĐỔ THÙNG RÁC: có`.
 - Phiếu cho Thợ Code do Kỹ Sư lập: mỗi phiếu nhỏ (≤5 file), đã grep kiểm neo, có số đo trước/sau; chi-huy giao nguyên file phiếu, không viết lại. Đổi ảnh sang WebP chỉ do Coder lập phiếu (đụng dữ liệu), Designer chỉ đề xuất.
 - Phân model (gợi ý tiết kiệm): mạnh cho Chi-huy, Kỹ Sư Coder, Kỹ Sư Designer, Thợ Test Code; rẻ cho Thợ Code, Lao Công; vừa cho Thợ Test Web (cần nhìn ảnh).
+- CỔNG XÁC NHẬN (chủ dự án chốt 2026-12-12): chi-huy phải báo cáo trước khi làm và chỉ giao việc sau khi chủ dự án nói rõ "xác nhận"; áp dụng cho mọi vai, mỗi bước một lần xác nhận (trừ khi chủ dự án nói "xác nhận cả chuỗi"). Deploy/dọn dữ liệu luôn xác nhận riêng.
 - Test web mặc định chạy bản local; test web thật chỉ sau khi đã deploy.
 
 ## Bẫy mới (thợ đọc trước khi code; chi-huy nối thêm 1 dòng/lỗi mới)
@@ -26,3 +27,26 @@ Chi-huy đọc phần "Quyết định đã chốt" + ~15 dòng cuối. Thợ ch
 2026-12-08 22:18 | CACHE-BUMP | CẦN-LÀM | kiem-tra.cjs báo: exam-print.service.js và teacher-print-studio.js được vá SAU lần tăng v5.9.1 → cần tăng CACHE_VERSION lên v5.9.2 trước khi deploy | service-worker.js (chỉ đổi số phiên bản) | thợ tự làm ở việc kế tiếp
 2026-12-08 22:55 | DOI-HINH | XONG | Thêm Cô Lao Công, Kỹ Sư Coder, Kỹ Sư Designer + 3 script (thung-rac, do-he-thong, soi-ui). Đã thử vòng dọn/hoàn tác/đổ thùng rác bằng file giả: chạy đúng | .agents/skills/* | CHƯA CHẠY vai nào trên việc thật
 2026-12-08 22:56 | QUET-LAN-1 | THONG-TIN | Lao Công: 0 file rác, 0 ảnh/ggb/js/css mồ côi; 27 nhóm ảnh trùng nội dung (~5.65MB, đều đang dùng nên là việc của Kỹ Sư Coder). Coder: JS tải ngay khi mở app 424KB/1126KB, precache CORE 760KB, hàm dài nhất initHeavyLmsOnce 470 dòng, classroom.service.js 48 lời gọi Firestore. Designer: 4 biến CSS chưa khai báo (--c-surface-2, --c-ok, --c-bad, --c-surface-alt ở teacher.css), ~20 ô nhập nghi thiếu nhãn, 95 style nội tuyến ở index.html, 681 ảnh PNG 104MB (90 ảnh >250KB) | bao-cao/ung-vien.json | chưa xử lý
+2026-12-10 19:56 | CACHE-BUMP | XONG | Tăng CACHE_VERSION từ thkc-quiz-v5.9.1 lên thkc-quiz-v5.9.2 để trình duyệt tự cập nhật bản mới của exam-print.service.js và teacher-print-studio.js | service-worker.js | Xác nhận caches.keys() trên trình duyệt mang bản v5.9.2 khi test Xuất đề & Phiếu OMR
+
+2026-12-10 19:59 | XUAT-DE-OMR | TEST-CODE | PASS | kiem-tra.cjs OK (v5.9.2); test Node ESM exam-print.service.js (0 câu, thiếu P2/P3, >15 câu, 3 chế độ PDF & Word, mã đề 3/4 số, XSS, 6 cột SBD + 4 cột Mã đề + 4 mốc góc không overflow:hidden); unwrap buildExamDraftFromBlueprint đúng, 0 Firestore trong vòng lặp.
+
+2026-12-10 21:45 | XUAT-DE-OMR-FIX1 | XONG | Sửa xuất Word (đo & khống chế width/height ảnh vừa A4, ô tô OMR bằng ảnh PNG tròn 48x48px + fallback VML oval, mốc đen PNG, tinh gọn cellpadding/lề 1.1cm để phiếu OMR vừa 1 mặt A4) + sửa bố cục bảng Bốc đề/Tên đề/Mẫu tiêu đề Xưởng in đề + tăng CACHE v5.9.3 | js/services/exam-print.service.js, js/ui/teacher-print-studio.js, index.html, css/teacher.css, service-worker.js | Mở Xưởng in đề (1440px + mobile) kiểm tra không chồng chữ, xuất Word (.doc) mở trên WPS/Word kiểm tra ảnh vừa lề A4, ô tô OMR tròn và phiếu OMR gọn 1 mặt A4
+2026-12-10 21:48 | XUAT-DE-OMR-FIX1 | TEST-CODE | FAIL | kiem-tra.cjs FAIL (teacher-lms-view.js & index.html mới hơn service-worker.js); nút xuất Word chưa khóa khi đang await; omr_only vẫn đo ảnh câu hỏi.
+
+2026-12-10 21:49 | XUAT-DE-OMR-FIX2 | XONG | Thêm guard disable nút xuất Word chống bấm đúp, bỏ qua đo ảnh khi exportScope=omr_only, tăng CACHE_VERSION lên thkc-quiz-v5.9.4 | js/ui/teacher-print-studio.js, js/services/exam-print.service.js, service-worker.js | Kiểm tra bấm nút Xuất Word (trạng thái đang xuất + không tải trùng) và xuất Phiếu OMR rời trên trình duyệt thật
+2026-12-10 21:51 | XUAT-DE-OMR-FIX2 | TEST-CODE | PASS | kiem-tra.cjs OK (v5.9.4 mới hơn mọi file); đã khóa #btn-studio-export-word chống bấm đúp + finally; omr_only bỏ qua measureWordImages.
+
+2026-12-11 21:11 | GV-QUAN-LY-DE | XONG | Bổ sung tab Đề đã giao tập trung (lọc lớp, tìm tên/mã), popup Xem đề an toàn XSS/KaTeX và nút Xóa đề có xác nhận + khóa chống bấm đúp + kiểm tra quyền | index.html, js/ui/teacher-lms-view.js, js/ui/teacher-analytics-azota.js, js/services/classroom.service.js, css/teacher.css, service-worker.js | Mở khu vực Giáo viên trên 1440px & 390px kiểm tra tab Đề đã giao, lọc lớp/tìm kiếm, Xem đề, Xóa đề (Hủy và Xác nhận), Console/Network
+
+2026-12-11 21:15 | GV-QUAN-LY-DE | TEST-CODE | FAIL | deleteAssignment khi offline bỏ qua Firestore nhưng vẫn báo xóa thành công (NẶNG); formatAssignmentScopeInfo lặp chữ "Lớp Lớp (...)" (NHẸ).
+
+2026-12-11 21:16 | GV-QUAN-LY-DE-FIX1 | XONG | Vá deleteAssignment chặn xóa local khi mất mạng (ném lỗi tiếng Việt giữ nguyên cache), sửa lặp chữ Lớp Lớp trong formatAssignmentScopeInfo và tăng CACHE v5.9.6 | js/services/classroom.service.js, js/ui/teacher-analytics-azota.js, service-worker.js | Kiểm tra lại xóa đề khi offline (báo lỗi & giữ đề), hiển thị phạm vi đề có lớp đã xóa và test trình duyệt 1440px/390px
+
+2026-12-11 21:18 | GV-QUAN-LY-DE-FIX1 | TEST-CODE | PASS | kiem-tra.cjs OK (v5.9.6); deleteAssignment chặn xóa khi offline/không có db và giữ nguyên cache; formatAssignmentScopeInfo hết lặp chữ Lớp.
+
+2026-12-11 21:19 | GV-QUAN-LY-DE-FIX1 | TEST-WEB | FAIL | Ứng dụng treo ở "Đang khởi động..." do Uncaught ReferenceError: Cannot access 'studentPrintBound' before initialization tại js/app.js:1068 (chặn toàn bộ T1-T7).
+
+2026-12-11 21:21 | GV-QUAN-LY-DE-FIX2 | XONG | Đưa bootstrap() xuống cuối js/app.js sau initStudentPrintFlow(), cho phép cập nhật SW khi #app-loader chưa tắt và tăng CACHE v5.9.7 (xác nhận không có biến studentPrintBound trong repo) | js/app.js, service-worker.js | Kiểm tra mở localhost:8765/#teacher (xóa cache SW cũ hoặc reload cứng nếu trình duyệt đang giữ bản SW cũ) trên 1440px và 390px, test tab Đề đã giao/Xem đề/Xóa đề
+
+2026-12-11 21:39 | GV-QUAN-LY-DE-FIX2 | TEST-WEB | PASS | Đã kiểm tra thực tế trên http://localhost:8777/#teacher (1440x900 & 390x844): tab Đề đã giao (7 đề), lọc theo lớp/tìm kiếm/trạng thái trống, modal Xem đề (146 câu & 26 câu có KaTeX sắc nét, không vỡ khung), hộp thoại Xác nhận xóa đề (Hủy giữ nguyên 7 đề), 0 lỗi Console/HTTP.
