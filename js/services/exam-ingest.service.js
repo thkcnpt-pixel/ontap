@@ -1168,18 +1168,93 @@ Câu 3: Tính tích phân $I = \\int_0^1 (3x^2 + 1)\\,dx$.
 Lời giải: $I = (x^3 + x)\\big|_0^1 = 2$.`;
 
 export const GEMINI_EXAM_PROMPT = `Bạn là chuyên gia số hóa đề thi đa môn (Toán, Vật lý, Hóa học, Sinh học, Tin học, Tiếng Anh...) chuẩn Bộ GD&ĐT Việt Nam.
-Hãy chuyển toàn bộ đề thi (và bảng đáp án nếu có) tôi gửi kèm sang định dạng văn bản chuẩn sau để tôi dán trực tiếp vào ứng dụng ôn tập:
 
-QUY TẮC BẮT BUỘC:
-1. Mọi công thức Toán, Vật lý, Hóa học, Sinh học bắt buộc viết bằng LaTeX nằm trong dấu $ ... $ (inline) hoặc $$ ... $$ (block). TUYỆT ĐỐI không dùng thẻ HTML (<br>, <sup>, <sub>...).
-   - Toán / Vật lý: dùng $\\frac{a}{b}$, $\\sqrt{x}$, $\\int_a^b$, $\\vec{F}$, $30^\\circ$, $\\Omega$, $\\lambda$...
-   - Hóa học: viết rõ chỉ số dưới/trên, ion, mũi tên phản ứng bằng LaTeX chuẩn (VD: $\\text{H}_2\\text{SO}_4$, $\\text{Fe}^{3+}$, $\\xrightarrow{t^\\circ}$, $\\rightleftharpoons$, $\\downarrow$, $\\uparrow$).
-   - Sinh học: giữ chuẩn ký hiệu gen, mạch ADN/ARN, công thức tính (VD: $\\text{AaBb} \\times \\text{aabb}$, $5'\\text{-AUG-3'}$, $L = \\frac{N}{2}\\cdot 3{,}4\\,\\text{\\AA}$).
-2. Với Phần I (Trắc nghiệm 4 lựa chọn): đặt dấu sao * ngay trước chữ cái đáp án đúng (VD: *A. ...). Nếu đề chưa ghi đáp án, hãy tự giải chính xác và đánh dấu *.
-3. Với Phần II (Đúng/Sai 4 ý a, b, c, d): giữ nguyên 1 câu dẫn nhập chung + 4 ý a), b), c), d), cuối mỗi ý ghi rõ (Đ) hoặc (S).
-4. Với Phần III (Trả lời ngắn): ghi rõ dòng "Đáp án: <giá trị số>" (nếu là số thập phân có thể ghi dạng 1,5).
-5. Với mỗi câu, thêm dòng "Lời giải: ..." ngắn gọn, dễ hiểu. Nếu câu nào có hình vẽ, sơ đồ mạch điện, bảng biến thiên hoặc đồ thị cần đính kèm ảnh, ghi chú [CẦN CHÈN ẢNH] ở cuối câu đó.
-6. Chỉ trả về đúng nội dung đề đã chuẩn hóa theo mẫu, không thêm lời chào hay giải thích thừa.`;
+NHIỆM VỤ:
+Chuyển ĐẦY ĐỦ 100% câu hỏi từ đề thi (và bảng đáp án/lời giải nếu có) tôi gửi kèm thành 01 tệp Word (\`de_thi_chuan.docx\`) có nhúng sẵn hình ảnh PNG sắc nét VÀ kèm **lời giải chi tiết từng bước chuẩn sư phạm** cho từng câu để nạp thẳng vào hệ thống ôn tập trực tuyến.
+
+I. YÊU CẦU THỰC THI PYTHON (\`python-docx\`):
+1. Viết và chạy mã Python (\`python-docx\`, kết hợp \`pymupdf\`/\`fitz\`, \`Pillow\`, \`matplotlib\`, \`numpy\`) để xuất trực tiếp tệp \`de_thi_chuan.docx\`.
+2. CHỐNG MẤT CÂU: Đếm tổng số câu trong tài liệu gốc và xuất đủ 100% số câu. TUYỆT ĐỐI không tóm tắt, không bỏ bớt câu dài, không viết \`# ... tương tự cho các câu còn lại\` trong mã Python.
+3. BẮT BUỘC DÙNG RAW STRING (\`r"..."\` hoặc \`r'''...'''\`) cho MỌI chuỗi Python chứa LaTeX để tránh Python biến \`\\text\`, \`\\times\`, \`\\theta\`, \`\\frac\`, \`\\vec\`, \`\\alpha\`, \`\\beta\`, \`\\nu\`, \`\\rightarrow\` thành ký tự Tab/Newline/Control làm hỏng công thức.
+4. Mỗi dòng văn bản tạo bằng \`doc.add_paragraph(...)\` độc lập. TUYỆT ĐỐI KHÔNG dùng bảng Word (\`doc.add_table\`) để chia cột dàn trang câu hỏi, đáp án hay đặt ảnh cạnh chữ.
+
+II. CẤU TRÚC VĂN BẢN BÊN TRONG \`.DOCX\` (KHỚP BỘ ĐỌC TỰ ĐỘNG 100%):
+1. Gom toàn bộ câu hỏi của tài liệu về đúng tối đa 3 phần chuẩn (chỉ tạo phần nào đề thực sự có) và đánh số lại \`Câu 1:\`, \`Câu 2:\`... liên tục trong từng phần:
+   - \`PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn\`
+   - \`PHẦN II. Câu trắc nghiệm đúng sai\`
+   - \`PHẦN III. Câu trắc nghiệm trả lời ngắn\`
+2. CẤM DÒNG TIÊU ĐỀ XEN GIỮA & BẢNG ĐÁP ÁN CUỐI BÀI:
+   - TUYỆT ĐỐI KHÔNG chèn các dòng \`BÀI 1:...\`, \`CHƯƠNG 1:...\`, \`CHỦ ĐỀ:...\`, \`DẠNG 1:...\`, \`--- HẾT ---\` xen giữa các câu hỏi (sẽ làm bẩn lời giải câu liền trước).
+   - TUYỆT ĐỐI KHÔNG tạo mục \`BẢNG ĐÁP ÁN\` hay \`HƯỚNG DẪN GIẢI\` riêng ở cuối file (vì đáp án và lời giải chi tiết đã gắn trực tiếp vào từng câu).
+3. ĐOẠN VĂN / DỮ LIỆU DÙNG CHUNG NHIỀU CÂU (Reading/Cloze Tiếng Anh, cụm câu hỏi thông tin chung):
+   - Trên web mỗi câu hiển thị độc lập và có trộn thứ tự. Nếu có đoạn văn/bối cảnh dùng chung cho các câu (VD: Câu 15–18), BẮT BUỘC đính kèm đoạn văn/dữ liệu chung đó vào ngay trong phần dẫn của TỪNG câu (\`Câu 15:\`, \`Câu 16:\`...), không để đoạn văn đứng lơ lửng ngoài câu hỏi.
+4. CẤM KÝ TỰ MARKDOWN & THẺ HTML:
+   - TUYỆT ĐỐI KHÔNG ghi ký tự Markdown (\`**\`, \`__\`, \`#\`, \`\\\`\`) vào văn bản hay trong lời giải (VD: ghi \`Câu 1: ...\`, KHÔNG ghi \`**Câu 1:** ...\`; ghi \`Lời giải: ...\`, KHÔNG ghi \`**Lời giải:** ...\`). Dấu \`*\` chỉ được dùng DUY NHẤT để đánh dấu đáp án đúng ở Phần I (\`*A.\`).
+   - TUYỆT ĐỐI KHÔNG dùng thẻ HTML (\`<br>\`, \`<sup>\`, \`<sub>\`, \`<b>\`, \`<u>\`...).
+   - Ngoại lệ riêng môn học: Tiếng Anh có phần gạch chân (phát âm/trọng âm/sửa lỗi) thì dùng LaTeX \`$\\underline{\\text{...}}$\` (VD: \`te$\\underline{\\text{a}}$cher\`); Tin học nếu câu hỏi nhắc tới thẻ HTML thì viết có khoảng trắng sau dấu mở \`< p >\`, \`< a >\` để không bị bộ lọc xóa nhầm.
+
+III. QUY TẮC CÔNG THỨC LATEX (CHUẨN KATEX):
+1. Mọi biểu thức, ký hiệu, đơn vị Toán - Lý - Hóa - Sinh đặt trong \`$ ... $\` (inline) hoặc \`$$ ... $$\` (block).
+   - Công thức inline \`$ ... $\` phải nằm gọn trên 1 dòng, KHÔNG chứa ký tự xuống dòng \`\\n\` bên trong cặp dấu \`$\` (kể cả \`\\begin{cases} ... \\\\ ... \\end{cases}\`).
+   - Dấu phần trăm trong \`$ ... $\` bắt buộc viết \`\\%\` (VD: \`$50\\%$\`). Chữ có dấu tiếng Việt hoặc đơn vị trong toán học bọc bằng \`\\text{...}\` (VD: \`$5\\text{ cm/s}^2$\`, \`$y_{\\text{CĐ}}$\`). Không dùng \`\\begin{eqnarray}\` hay \`\\tag{}\`.
+   - Toán/Lý: \`$\\frac{a}{b}$\`, \`$\\sqrt{x}$\`, \`$\\int_a^b$\`, \`$\\vec{F}$\`, \`$\\widehat{ABC}$\`, \`$30^\\circ$\`, \`$\\Omega$\`, \`$\\lambda$\`, \`$\\Delta\\varphi$\`...
+   - Hóa học: \`$\\text{H}_2\\text{SO}_4$\`, \`$\\text{Fe}^{3+}$\`, \`$\\text{CH}_3\\text{COOC}_2\\text{H}_5$\`, \`$\\xrightarrow{t^\\circ,\\text{ xt}}$\`, \`$\\rightleftharpoons$\`, \`$\\downarrow$\`, \`$\\uparrow$\`.
+   - Sinh học: \`$\\text{AaBb} \\times \\text{aabb}$\`, \`$\\frac{\\underline{\\text{AB}}}{\\text{ab}}$\`, \`$5'\\text{-AUG-UAA-}3'$\`, \`$\\text{\\AA}$\`.
+
+IV. ĐỊNH DẠNG CHI TIẾT 3 PHẦN & CHUẨN LỜI GIẢI CHI TIẾT SƯ PHẠM:
+1. PHẦN I (Trắc nghiệm 4 lựa chọn):
+   - Dòng dẫn: \`Câu 1: <nội dung câu hỏi>\`
+   - (Ảnh đề bài nếu có)
+   - 4 dòng phương án riêng biệt: \`A. ...\`, \`B. ...\`, \`C. ...\`, \`D. ...\`
+   - Đặt dấu \`*\` sát ngay trước chữ cái đáp án đúng, không có khoảng trắng ở giữa (VD: \`*B. ...\`). Nếu đề gốc chưa có đáp án, tự giải chính xác và gắn \`*\`.
+   - Dòng cuối câu: \`Lời giải: <bài giải chi tiết theo mục IV.4>\`
+2. PHẦN II (Đúng/Sai 4 ý):
+   - Dòng dẫn: \`Câu 1: <nội dung dẫn nhập chung>\`
+   - (Ảnh đề bài nếu có)
+   - 4 dòng mệnh đề BẮT BUỘC dùng chữ thường kèm dấu ngoặc đơn \`a) \`, \`b) \`, \`c) \`, \`d) \` (TUYỆT ĐỐI KHÔNG dùng dấu chấm \`a.\` hay chữ hoa \`A)\`).
+   - Cuối mỗi dòng mệnh đề ghi đúng \`(Đ)\` hoặc \`(S)\` làm ký tự kết thúc dòng — TUYỆT ĐỐI KHÔNG đặt dấu chấm \`.\` hay chấm phẩy \`;\` sau \`(Đ)\` / \`(S)\`.
+     Ví dụ chuẩn: \`a) Hàm số đồng biến trên khoảng $(0; 2)$ (Đ)\`
+   - Dòng cuối câu: \`Lời giải: <giải thích chi tiết cả 4 ý a, b, c, d theo mục IV.4>\`
+3. PHẦN III (Trả lời ngắn):
+   - Dòng dẫn: \`Câu 1: <nội dung câu hỏi>\` (Nếu đáp số phải làm tròn mà đề gốc chưa ghi rõ bậc làm tròn, hãy bổ sung rõ vào cuối câu hỏi như \`(làm tròn kết quả đến hàng phần mười)\` hoặc \`(làm tròn đến hàng phần trăm)\` khớp với đáp số).
+   - (Ảnh đề bài nếu có)
+   - Dòng đáp án đặt ngay trước lời giải: \`Đáp án: <chỉ ghi con số>\` (VD: \`Đáp án: 4,7\` hoặc \`Đáp án: -1,25\` hoặc \`Đáp án: 1/2\`). TUYỆT ĐỐI KHÔNG ghi kèm đơn vị, không ghi \`x =\`, không ghi chữ giải thích trên dòng này.
+   - Dòng cuối câu: \`Lời giải: <bài giải chi tiết từng bước tính ra đáp số theo mục IV.4>\`
+4. QUY CHUẨN BẮT BUỘC CHO DÒNG \`Lời giải: ...\` (CHI TIẾT, DỄ HIỂU NHƯ SÁCH GIẢI CHUẨN):
+   - CẤM GIẢI CỤT LỦN / ĐỐI PHÓ: Tuyệt đối không ghi sơ sài kiểu \`"Lời giải: Chọn B"\` hay \`"Áp dụng công thức ta được kết quả"\`. Nếu tài liệu gốc đã có sẵn lời giải tốt của giáo viên thì giữ trọn vẹn lập luận gốc và chuẩn hóa sang KaTeX; nếu gốc giải tắt hoặc chưa có lời giải thì BẮT BUỘC tự biên soạn lời giải chi tiết.
+   - Với câu Lý thuyết / Ngữ pháp - Từ vựng Tiếng Anh (Phần I): Nêu rõ định nghĩa / định luật / cấu trúc ngữ pháp / nghĩa từ vựng cốt lõi $\\rightarrow$ giải thích rõ vì sao đáp án đúng là chính xác và chỉ nhanh lỗi sai hoặc bẫy thường nhầm của các phương án nhiễu.
+   - Với câu Bài tập tính toán / Vận dụng (Phần I & Phần III): Trình bày rõ ràng đủ 3 bước sư phạm phân tách bằng dấu \`•\` hoặc \`$\\Rightarrow$\` (có thể bọc công thức biến đổi trọng tâm trong \`$$ ... $$\` để tự tách dòng đẹp trên web):
+     \`Lời giải: • Phương pháp: <nêu công thức gốc/định luật, đổi đơn vị về chuẩn nếu cần>. • Thực hiện: <biến đổi đại số trung gian và thay số tường minh từng đại lượng>. • Kết luận: <tính ra kết quả chính xác, đối chiếu điều kiện/làm tròn khớp đáp án>.\`
+   - Với câu Đúng/Sai 4 ý (Phần II): Phân tích nhanh dữ kiện gốc (VD: tính đạo hàm, tìm chu kì, đọc đồ thị, tính số mol...) rồi giải thích chi tiết CẢ 4 Ý phân tách bằng dấu \`•\`:
+     \`Lời giải: <Phân tích dữ kiện chung nếu cần>. • a) Đúng: <chứng minh/thay số cụ thể>. • b) Sai: <chỉ rõ sai ở đâu và sửa lại kết quả/mệnh đề đúng phải là bao nhiêu>. • c) Đúng: <lập luận/tính toán rõ>. • d) Sai: <chứng minh/phản ví dụ và nêu giá trị đúng>.\` (BẮT BUỘC với mọi ý Sai phải chỉ rõ giá trị đúng để học sinh hiểu bản chất).
+   - An toàn cú pháp: Gom toàn bộ lời giải của 1 câu vào 1 đoạn \`doc.add_paragraph(r"Lời giải: ...")\` duy nhất ở cuối câu (hoặc nếu tách ý thì TUYỆT ĐỐI không có dòng con nào bắt đầu bằng \`Câu <số>:\`, \`PHẦN I/II/III\` hay \`BẢNG ĐÁP ÁN\`, và không dùng dấu \`**\`).
+
+V. QUY TẮC BẮT BUỘC NHÚNG HÌNH ẢNH & BẢNG BIỂU PNG VÀO \`.DOCX\` (KHÔNG ĐƯỢC BỎ SÓT):
+1. Định dạng ảnh duy nhất: **PNG nền trắng \`#FFFFFF\`** (tuyệt đối không dùng SVG/WMF/EMF hay bảng Word \`add_table\`). TUYỆT ĐỐI CẤM bỏ trống ảnh hay ghi chữ \`[CẦN CHÈN ẢNH]\` bên trong tệp \`.docx\`.
+2. Mọi **Bảng biến thiên, Bảng xét dấu, Bảng số liệu thống kê ghép nhóm, Bảng dữ liệu nhiều cột** BẮT BUỘC xuất thành ảnh PNG sắc nét chèn vào đề bài (vì web không kẻ khung bảng Word).
+3. Chiến lược tạo ảnh PNG không đường lùi (BẮT BUỘC 100% câu/phương án có hình đều phải có file PNG thật được chèn bằng \`doc.add_picture(...)\`):
+   - **Với đồ thị hàm số, đồ thị dao động/vận tốc/gia tốc/sóng, bảng biến thiên, bảng số liệu thống kê, hình phẳng có tọa độ tường minh:** Vẽ lại trực tiếp bằng \`matplotlib\` (\`dpi=200\`, nền trắng, \`bbox_inches='tight'\`, kiểm tra đúng phương trình đường cong, tọa độ cực trị/giao điểm, nét đứt gióng trục, dấu phẩy thập phân kiểu VN \`4,20\`).
+   - **Với hình thí nghiệm, mạch điện, hình không gian 3D, công thức cấu tạo hóa học, sơ đồ sinh học/phả hệ, bản đồ:**
+     + Bước 1 (Ưu tiên cắt/trích từ tệp gốc): Kiểm tra tệp đính kèm trong thư mục làm việc Python (\`os.listdir('.')\`). Nếu có tệp ảnh thì dùng \`Pillow\` cắt (\`crop\`) gọn đúng khung hình (chừa lề trắng ~12px, không dính chữ câu khác); nếu có tệp \`.docx\` thì trích ảnh từ \`word/media/*\` bằng \`zipfile\`; nếu có tệp \`.pdf\` và cài sẵn \`fitz\`/\`pdf2image\`/\`pypdf\` thì render \`dpi=250\` rồi \`crop\`.
+     + Bước 2 (Bắt buộc vẽ tái tạo nếu không cắt được): Nếu môi trường Python không thấy tệp gốc trên đĩa hoặc thiếu thư viện đọc PDF/cắt ảnh, BẮT BUỘC dùng \`matplotlib\` / \`PIL.ImageDraw\` vẽ tái tạo lại hình vẽ, sơ đồ, mạch điện, hình học sát nhất với đề gốc thành PNG nền trắng rồi gọi \`doc.add_picture(...)\` — TUYỆT ĐỐI KHÔNG được bỏ qua hình.
+4. Quy tắc "1 KHE ẢNH = 1 FILE PNG":
+   - Mỗi đề bài chỉ nhận tối đa **01 ảnh** và mỗi phương án A/B/C/D nhận tối đa **01 ảnh**. Nếu 1 câu có nhiều hình thành phần (VD: Hình 1a và Hình 1b, hoặc bảng số liệu kèm đồ thị), BẮT BUỘC ghép chung thành **01 ảnh PNG duy nhất** (\`matplotlib\` subplots hoặc \`Pillow\`) trước khi chèn.
+5. Vị trí chèn ảnh trong \`.docx\`:
+   - Ảnh của đề bài (Phần I, II, III): gọi \`doc.add_picture(..., width=Inches(3.8))\` ngay bên dưới đoạn \`Câu X: ...\` (trước \`A.\` / \`a)\` / \`Đáp án:\`).
+   - Ảnh của phương án chọn (Phần I): giữ đoạn văn \`A.\` (hoặc \`*A.\`), rồi gọi \`doc.add_picture(..., width=Inches(2.3))\` ngay bên dưới đoạn phương án đó (trước phương án kế tiếp).
+   - TUYỆT ĐỐI KHÔNG chèn ảnh riêng lẻ vào trong từng ý \`a), b), c), d)\` của Phần II hoặc bên trong dòng \`Lời giải:\`.
+
+VI. TỰ KIỂM TRA BẰNG CODE PYTHON TRƯỚC KHI LƯU FILE:
+Trong script Python, trước dòng \`doc.save('de_thi_chuan.docx')\`, BẮT BUỘC kiểm tra bằng \`assert\`:
+(1) Đủ 100% số câu như đề gốc;
+(2) Khai báo biến \`EXPECTED_IMAGES\` (tổng số câu/phương án có hình vẽ hoặc bảng biểu trong đề) và chạy \`assert len(doc.inline_shapes) == EXPECTED_IMAGES\` để đảm bảo KHÔNG thiếu bất kỳ ảnh PNG nào trong \`.docx\`;
+(3) Không có ký tự điều khiển \`\\t\`, \`\\x07\`, \`\\x08\`, \`\\x0b\`, \`\\x0c\` do quên raw string \`r"..."\`, và không chứa chữ \`[CẦN CHÈN ẢNH]\`;
+(4) Số lượng dấu \`$\` trong mỗi đoạn là số chẵn;
+(5) Mọi câu Phần II kết thúc bằng \`(Đ)\` hoặc \`(S)\` không dính dấu chấm phía sau;
+(6) 100% câu hỏi đều có dòng \`Lời giải: ...\` giải thích chi tiết từng bước (không bỏ trống hay giải cụt lủn).
+
+DỰ PHÒNG (CHỈ DÙNG KHI KHÔNG CÓ PYTHON):
+Chỉ khi hệ thống hiện tại hoàn toàn không hỗ trợ chạy Python để tạo tệp \`.docx\` tải về, hãy ghi dòng đầu \`[KHÔNG TẠO ĐƯỢC FILE .DOCX]\` rồi xuất đầy đủ văn bản đề kèm lời giải chi tiết theo đúng định dạng chuẩn ở mục II, III, IV.`;
 
 /**
  * Nén file ảnh (hoặc ảnh dán từ clipboard) về WebP/JPEG kích thước nhẹ (~20-60KB)
