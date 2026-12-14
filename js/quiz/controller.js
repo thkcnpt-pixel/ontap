@@ -413,7 +413,7 @@ export async function startQuiz({
     assignmentId: assignmentId || null,
     analyticsTier: analyticsTier === 'basic' ? 'basic' : 'deep',
     scoreVisibility: scoreVisibility === 'after_release' ? 'after_release' : 'immediate',
-    answerVisibility: ['after_release', 'never'].includes(answerVisibility) ? answerVisibility : 'immediate',
+    answerVisibility: ['instant', 'after_release', 'never'].includes(answerVisibility) ? answerVisibility : 'immediate',
     resultsReleased: Boolean(resultsReleased),
     allowRetake: allowRetake !== false,
     studentCode: String(studentCode || '').trim().toUpperCase(),
@@ -508,7 +508,7 @@ function renderQuizScreen() {
   const frag = document.createDocumentFragment();
 
   quiz.questions.forEach((q, idx) => {
-    const isChecked = !quiz.assignmentId && Boolean(quiz.checked?.[q.key]);
+    const isChecked = (!quiz.assignmentId || quiz.answerVisibility === 'instant') && Boolean(quiz.checked?.[q.key]);
     const userAnswer = quiz.answers?.[q.key];
     const grade = isChecked ? gradeQuestion(q, userAnswer, { subjectId: quiz.subjectId }) : null;
     const card = createQuestionCard(q, idx, {
@@ -582,8 +582,10 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
     saveQuizDraft(quiz);
   }
 
-  // Bài giao lớp học (assignmentId) luôn cưỡng bức chế độ thi nghiêm ngặt ('after')
-  const explainMode = quiz.assignmentId ? 'after' : getState('settings').explainMode;
+  // Bài giao lớp học (assignmentId) mặc định chế độ thi nghiêm ngặt ('after'), trừ khi GV bật chế độ luyện tập ('instant')
+  const explainMode = quiz.assignmentId
+    ? (quiz.answerVisibility === 'instant' ? 'instant' : 'after')
+    : getState('settings').explainMode;
   const shouldInstantCheck =
     explainMode === 'instant' &&
     isAnswered(value, question) &&
@@ -1134,7 +1136,7 @@ export function updateResultSyncBadge(status) {
 function renderResultScreen(result) {
   const isDeferred = Boolean(result.deferredGrading);
   const canShowScore = !isDeferred && (!result.assignmentId || result.resultsReleased === true || (result.scoreVisibility || 'immediate') === 'immediate');
-  const canShowAnswers = !isDeferred && (!result.assignmentId || (result.answerVisibility || 'immediate') === 'immediate' || (result.answerVisibility === 'after_release' && result.resultsReleased === true));
+  const canShowAnswers = !isDeferred && (!result.assignmentId || (result.answerVisibility || 'immediate') === 'immediate' || result.answerVisibility === 'instant' || (result.answerVisibility === 'after_release' && result.resultsReleased === true));
 
   // Vòng điểm
   const ringEl = /** @type {HTMLElement} */ (document.querySelector('.score-ring'));

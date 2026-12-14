@@ -83,10 +83,13 @@ async function openExamEntryConfirmation(exam, questions, matchedClass = null) {
     if (titleEl) titleEl.textContent = exam.title || 'Xác nhận vào phòng thi';
     if (metaEl) {
       const notes = [
-        `⏱️ Thời gian: ${exam.durationMin || 45} phút`,
+        `⏱️ Thời gian: ${Number(exam.durationMin) === 0 ? 'Không giới hạn' : `${exam.durationMin || 45} phút`}`,
         `📝 Số câu: ${questions.length} câu`,
         exam.allowRetake === false ? '🔒 Chỉ được làm 1 lần' : '🔄 Cho phép làm lại',
       ];
+      if (exam.answerVisibility === 'instant') {
+        notes.push('⚡ Hiện đáp án ngay khi chọn');
+      }
       if (exam.scoreVisibility === 'after_release' && !exam.resultsReleased) {
         notes.push('🙈 Điểm & đáp án sẽ công bố sau khi kết thúc');
       }
@@ -136,7 +139,7 @@ async function openExamEntryConfirmation(exam, questions, matchedClass = null) {
     }
   }
 
-  toastFn(`🚀 Bắt đầu đề thi: ${exam.title} (${exam.durationMin} phút)`, 'success');
+  toastFn(`🚀 Bắt đầu đề thi: ${exam.title} (${Number(exam.durationMin) === 0 ? 'Không giới hạn' : `${exam.durationMin || 45} phút`})`, 'success');
   await startQuiz({
     subjectId: exam.subjectId,
     subjectName: `📋 ${String(exam.title || '').trim()}`.slice(0, 100),
@@ -552,7 +555,7 @@ export async function refreshStudentClassroomWidget() {
       row.innerHTML = `
         <div class="lms-exam-item__info">
           <strong>📋 ${escapeHtml(ex.title)}</strong>
-          <small class="muted">Mã đề: <code>${escapeHtml(ex.code)}</code> · ${ex.questionCount || 0} câu · ${ex.durationMin || 45} phút</small>
+          <small class="muted">Mã đề: <code>${escapeHtml(ex.code)}</code> · ${ex.questionCount || 0} câu · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${ex.durationMin || 45} phút`}</small>
         </div>
         <button type="button" class="btn ${lockedByNoRetake ? 'btn--ghost' : 'btn--primary'} btn--sm" ${lockedByNoRetake ? 'disabled' : ''}>
           ${lockedByNoRetake ? '✓ Đã nộp bài' : 'Làm đề ngay ›'}

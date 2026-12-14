@@ -1089,7 +1089,7 @@ export async function createOnlineAssignment({
     assignmentScope: scopeInfo.assignmentScope,
     teacherId: user.uid,
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
-    durationMin: Math.max(5, Number(durationMin) || 45),
+    durationMin: Number(durationMin) === 0 ? 0 : Math.max(5, Math.min(300, Number(durationMin) || 45)),
     questionKeys: selectedKeys,
     questionCount: selectedKeys.length,
     requireApproval: Boolean(requireApproval),
@@ -1097,7 +1097,7 @@ export async function createOnlineAssignment({
     deadlineAt: Number(deadlineAt) > 0 ? Number(deadlineAt) : null,
     maxAttempts: Number(maxAttempts) > 0 ? Number(maxAttempts) : null,
     scoreVisibility: scoreVisibility === 'after_release' ? 'after_release' : 'immediate',
-    answerVisibility: ['after_release', 'never'].includes(answerVisibility) ? answerVisibility : 'immediate',
+    answerVisibility: ['instant', 'after_release', 'never'].includes(answerVisibility) ? answerVisibility : 'immediate',
     resultsReleased: Boolean(resultsReleased),
     forceShuffleQuestions: Boolean(forceShuffleQuestions),
     forceShuffleOptions: Boolean(forceShuffleOptions),
@@ -1639,6 +1639,19 @@ export async function loadQuestionsForAssignment(exam, { stripAnswersForExam = f
   }
 
   if (stripAnswersForExam && qs.length > 0) {
+    if (exam.answerVisibility === 'instant') {
+      const needsKeyMerge = qs.some(
+        (q) => q.answer === undefined && !(Array.isArray(q.statements) && q.statements.some((s) => typeof s.answer === 'boolean'))
+      );
+      if (needsKeyMerge) {
+        try {
+          const { loadCustomTeacherExamAnswerKey } = await import('./exam-ingest.service.js');
+          const keyDoc = await loadCustomTeacherExamAnswerKey(exam.customExamRef || exam.id);
+          if (keyDoc) qs = mergeExamAnswerKey(qs, keyDoc);
+        } catch { /* ignore */ }
+      }
+      return qs;
+    }
     const hasInlineAnswers = qs.some(
       (q) => q.answer !== undefined || (Array.isArray(q.statements) && q.statements.some((s) => typeof s.answer === 'boolean'))
     );
@@ -1855,7 +1868,7 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
   const allowRetake = meta.allowRetake !== false;
   const canStudentRevealKeyNow =
     ansVis !== 'never' &&
-    (released || (ansVis === 'immediate' && scoreVis === 'immediate' && !allowRetake));
+    (ansVis === 'instant' || released || (ansVis === 'immediate' && scoreVis === 'immediate' && !allowRetake));
 
   if (canStudentRevealKeyNow) {
     if (examSecretKeysCache.has(assignmentId)) {

@@ -838,8 +838,8 @@
                   <select id="exam-subject-select" class="input"></select>
                 </div>
                 <div style="width:120px">
-                  <label class="form__label" for="exam-duration-input">Thời gian (phút)</label>
-                  <input id="exam-duration-input" type="number" class="input" min="5" max="180" value="90" />
+                  <label class="form__label" for="exam-duration-input">Thời gian (0 = ∞)</label>
+                  <input id="exam-duration-input" type="number" class="input" min="0" max="300" value="90" title="Nhập 0 nếu không giới hạn thời gian" />
                 </div>
               </div>
 
@@ -918,7 +918,7 @@
                   <label class="form__label small" for="exam-answer-visibility">Chế độ hiện đáp án</label>
                   <select id="exam-answer-visibility" class="input">
                     <option value="after_release" selected>Chỉ hiện đáp án khi GV công bố</option>
-                    <option value="immediate">Hiện đáp án ngay sau khi nộp</option>
+                    <option value="immediate">Hiện đáp án ngay sau khi nộp</option><option value="instant">Hiện đáp án ngay khi chọn (Luyện tập)</option>
                     <option value="never">Không hiện đáp án</option>
                   </select>
                 </div>
@@ -983,8 +983,8 @@
                   <select id="custom-exam-subject" class="input"></select>
                 </div>
                 <div style="width:115px">
-                  <label class="form__label" for="custom-exam-duration">Phút</label>
-                  <input id="custom-exam-duration" type="number" class="input" min="5" max="180" value="45" />
+                  <label class="form__label" for="custom-exam-duration">Phút (0 = ∞)</label>
+                  <input id="custom-exam-duration" type="number" class="input" min="0" max="300" value="45" title="Nhập 0 nếu không giới hạn thời gian" />
                 </div>
               </div>
 
@@ -1047,7 +1047,7 @@
                   <label class="form__label small" for="custom-exam-answer-visibility">Chế độ hiện đáp án</label>
                   <select id="custom-exam-answer-visibility" class="input">
                     <option value="after_release" selected>Chỉ hiện đáp án khi GV công bố</option>
-                    <option value="immediate">Hiện đáp án ngay sau khi nộp</option>
+                    <option value="immediate">Hiện đáp án ngay sau khi nộp</option><option value="instant">Hiện đáp án ngay khi chọn (Luyện tập)</option>
                     <option value="never">Không hiện đáp án</option>
                   </select>
                 </div>

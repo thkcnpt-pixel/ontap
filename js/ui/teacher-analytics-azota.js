@@ -1232,7 +1232,9 @@ export function renderExamPreviewContentHtml({
     : 'Hiện điểm ngay sau nộp';
   const ansVisLabel = exam.answerVisibility === 'never'
     ? 'Không hiện đáp án'
-    : (exam.answerVisibility === 'immediate' ? 'Hiện đáp án ngay sau nộp' : 'Hiện đáp án khi GV công bố');
+    : (exam.answerVisibility === 'instant'
+      ? 'Hiện đáp án ngay khi chọn'
+      : (exam.answerVisibility === 'immediate' ? 'Hiện đáp án ngay sau nộp' : 'Hiện đáp án khi GV công bố'));
 
   const metaHtml = `
     <div class="exam-preview-meta-grid">
@@ -1246,7 +1248,7 @@ export function renderExamPreviewContentHtml({
       </div>
       <div class="lms-box">
         <div class="xsmall muted">Môn · Thời lượng · Số câu</div>
-        <strong>${escapeHtml(subjectLabel || exam.subjectId || 'Tổng hợp')} · ${Number(exam.durationMin) || 45} phút · ${qCount} câu</strong>
+        <strong>${escapeHtml(subjectLabel || exam.subjectId || 'Tổng hợp')} · ${Number(exam.durationMin) === 0 ? 'Không giới hạn' : `${Number(exam.durationMin) || 45} phút`} · ${qCount} câu</strong>
       </div>
       <div class="lms-box">
         <div class="xsmall muted">Trạng thái &amp; Thời gian</div>

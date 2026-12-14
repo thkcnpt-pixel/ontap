@@ -910,10 +910,10 @@ export async function saveTeacherCustomExam({
   const effectiveAnalyticsTier = !isPublicHarvest ? 'basic' : (analyticsTier || 'deep');
 
   const safeScoreVis = scoreVisibility === 'after_release' ? 'after_release' : 'immediate';
-  const safeAnswerVis = ['immediate', 'after_release', 'never'].includes(answerVisibility)
+  const safeAnswerVis = ['instant', 'immediate', 'after_release', 'never'].includes(answerVisibility)
     ? answerVisibility
     : 'after_release';
-  const initialReleased = safeScoreVis === 'immediate' && safeAnswerVis === 'immediate';
+  const initialReleased = safeScoreVis === 'immediate' && (safeAnswerVis === 'immediate' || safeAnswerVis === 'instant');
 
   const normalizedClassIds = [];
   if (Array.isArray(classIds)) {
@@ -936,7 +936,7 @@ export async function saveTeacherCustomExam({
     isCustomTeacherExam: true,
     title: cleanTitle,
     subjectId,
-    durationMin: Math.max(5, Number(durationMin) || 45),
+    durationMin: Number(durationMin) === 0 ? 0 : Math.max(5, Math.min(300, Number(durationMin) || 45)),
     classId: effectiveClassId,
     classIds: limitedClassIds,
     assignmentScope,

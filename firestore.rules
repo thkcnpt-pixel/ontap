@@ -327,14 +327,25 @@ service cloud.firestore {
       let subRef = /databases/$(database)/documents/assignments/$(examId)/submissions/$(request.auth.uid);
       return isSignedIn()
         && exists(examRef)
-        && exists(subRef)
-        && get(examRef).data.get('answerVisibility', 'immediate') != 'never'
         && (
-          get(examRef).data.get('resultsReleased', false) == true
+          (
+            get(examRef).data.get('answerVisibility', 'immediate') == 'instant'
+            && (
+              get(examRef).data.get('status', 'open') == 'open'
+              || exists(subRef)
+            )
+          )
           || (
-            get(examRef).data.get('answerVisibility', 'immediate') == 'immediate'
-            && get(examRef).data.get('scoreVisibility', 'immediate') == 'immediate'
-            && get(examRef).data.get('allowRetake', true) == false
+            exists(subRef)
+            && get(examRef).data.get('answerVisibility', 'immediate') != 'never'
+            && (
+              get(examRef).data.get('resultsReleased', false) == true
+              || (
+                get(examRef).data.get('answerVisibility', 'immediate') == 'immediate'
+                && get(examRef).data.get('scoreVisibility', 'immediate') == 'immediate'
+                && get(examRef).data.get('allowRetake', true) == false
+              )
+            )
           )
         );
     }
@@ -363,7 +374,7 @@ service cloud.firestore {
         && (!('classIds' in data) || data.classIds == null || isValidList(data.classIds, 20))
         && data.teacherId is string && data.teacherId.size() > 0 && data.teacherId.size() <= 128
         && isValidOptionalString(data, 'teacherName', 100)
-        && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 300))
+        && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 0 && data.durationMin <= 300))
         && (!('questionKeys' in data) || isValidList(data.questionKeys, 300))
         && (!('questionCount' in data) || (data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 300))
         && (!('requireApproval' in data) || data.requireApproval is bool)
@@ -376,7 +387,7 @@ service cloud.firestore {
         && (!('allowSelectiveHarvest' in data) || data.allowSelectiveHarvest is bool)
         && isValidOptionalString(data, 'analyticsTier', 30)
         && (!('scoreVisibility' in data) || data.scoreVisibility in ['immediate', 'after_release'])
-        && (!('answerVisibility' in data) || data.answerVisibility in ['immediate', 'after_release', 'never'])
+        && (!('answerVisibility' in data) || data.answerVisibility in ['instant', 'immediate', 'after_release', 'never'])
         && (!('resultsReleased' in data) || data.resultsReleased is bool)
         && (!('forceShuffleQuestions' in data) || data.forceShuffleQuestions is bool)
         && (!('forceShuffleOptions' in data) || data.forceShuffleOptions is bool)
@@ -513,7 +524,7 @@ service cloud.firestore {
         && (!('hasSeparateKeys' in data) || data.hasSeparateKeys is bool)
         && data.title is string && data.title.size() > 0 && data.title.size() <= 200
         && data.subjectId is string && data.subjectId.size() <= 50
-        && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 1 && data.durationMin <= 300))
+        && (!('durationMin' in data) || (data.durationMin is number && data.durationMin >= 0 && data.durationMin <= 300))
         && isValidNullableString(data, 'classId', 100)
         && (!('assignmentScope' in data) || data.assignmentScope in ['free', 'single_class', 'multi_class'])
         && (!('classIds' in data) || data.classIds == null || isValidList(data.classIds, 20))

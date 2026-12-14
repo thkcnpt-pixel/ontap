@@ -297,7 +297,7 @@ function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
         Mã Đề: <strong class="lms-exam-code">${escapeHtml(ex.code || '—')}</strong>
         · ${escapeHtml(subjLabel)}
         · ${qCount} câu
-        · ${Number(ex.durationMin) || 45} phút
+        · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${Number(ex.durationMin) || 45} phút`}
         · ${escapeHtml(scopeInfo.label)}
       </small>
       ${metaLine2Parts.length ? `<small class="muted lms-exam-item__meta">${metaLine2Parts.join(' · ')}</small>` : ''}
@@ -329,7 +329,7 @@ function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
       title: `Mã QR vào thi: ${ex.title}`,
       code: ex.code,
       url: examUrl,
-      hint: `Mã Đề 6 số: ${ex.code} · ${qCount} câu · ${Number(ex.durationMin) || 45} phút`,
+      hint: `Mã Đề 6 số: ${ex.code} · ${qCount} câu · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${Number(ex.durationMin) || 45} phút`}`,
     });
   });
 
@@ -763,7 +763,11 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
         subjectId: subjEl?.value || 'toan',
         classId: chosenClassIds.length === 1 ? chosenClassIds[0] : null,
         classIds: chosenClassIds,
-        durationMin: Number(durEl?.value) || 90,
+        durationMin: (() => {
+          const raw = String(durEl?.value ?? '').trim();
+          const n = Number(raw);
+          return raw !== '' && Number.isFinite(n) && n >= 0 ? Math.min(300, Math.floor(n)) : 90;
+        })(),
         requireApproval: approvalEl ? approvalEl.checked : false,
         scoreVisibility: scoreVisEl?.value || 'immediate',
         answerVisibility: answerVisEl?.value || 'after_release',
@@ -2059,7 +2063,11 @@ async function handleSaveAndPublishCustomExam() {
     const { teacherExamDoc, preparedQuestions } = await saveTeacherCustomExam({
       title: titleEl?.value || 'Đề riêng của Giáo viên',
       subjectId: subjEl?.value || 'toan',
-      durationMin: Number(durEl?.value) || 45,
+      durationMin: (() => {
+        const raw = String(durEl?.value ?? '').trim();
+        const n = Number(raw);
+        return raw !== '' && Number.isFinite(n) && n >= 0 ? Math.min(300, Math.floor(n)) : 45;
+      })(),
       classId: chosenCustomClassIds.length === 1 ? chosenCustomClassIds[0] : null,
       classIds: chosenCustomClassIds,
       requireApproval: false,
