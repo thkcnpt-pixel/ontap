@@ -1121,6 +1121,68 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
       toastFn(err.message || 'Không xuất được gói đồng bộ.', 'error');
     }
   });
+
+  // 13) Chuyển tab con trong panel Duyệt Admin (Ứng viên / Báo lỗi / Hàng đợi GeoGebra)
+  const modTabsWrap = document.getElementById('admin-mod-tabs');
+  modTabsWrap?.addEventListener('click', (e) => {
+    const btn = /** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-mod-tab]');
+    if (!btn) return;
+    const activeTab = btn.getAttribute('data-mod-tab') || 'candidates';
+    modTabsWrap.querySelectorAll('[data-mod-tab]').forEach((el) => {
+      const isAct = el.getAttribute('data-mod-tab') === activeTab;
+      el.classList.toggle('btn--primary', isAct);
+      el.classList.toggle('btn--ghost', !isAct);
+      el.setAttribute('aria-selected', isAct ? 'true' : 'false');
+    });
+    document.querySelectorAll('#admin-moderation-panel [data-mod-pane]').forEach((pane) => {
+      /** @type {HTMLElement} */ (pane).hidden = pane.getAttribute('data-mod-pane') !== activeTab;
+    });
+  });
+
+  document.getElementById('btn-copy-ggb-prompt')?.addEventListener('click', async () => {
+    if (!latestGeoGebraQueueItems.length) {
+      toastFn('Hàng đợi GeoGebra đang trống.', 'info');
+      return;
+    }
+    const promptText = buildGeoGebraPromptFromQueue(latestGeoGebraQueueItems);
+    try {
+      await navigator.clipboard.writeText(promptText);
+      toastFn(`📋 Đã copy Prompt cho ${latestGeoGebraQueueItems.length} câu! Dán vào Antigravity hoặc Gemini Web để dựng .ggb.`, 'success');
+    } catch {
+      toastFn('Trình duyệt chặn copy tự động — hãy dùng nút Xuất JSON hàng đợi.', 'warning');
+    }
+  });
+
+  document.getElementById('btn-export-ggb-queue')?.addEventListener('click', () => {
+    if (!latestGeoGebraQueueItems.length) {
+      toastFn('Hàng đợi GeoGebra đang trống.', 'info');
+      return;
+    }
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      total: latestGeoGebraQueueItems.length,
+      items: latestGeoGebraQueueItems.map((c) => ({
+        candidateId: c.id,
+        examId: c.examId || '',
+        examTitle: c.examTitle || '',
+        topicId: c.topicId || '',
+        levelId: c.levelId || '',
+        mode: c.questionData?.geogebraMode === '3d' ? '3d' : '2d',
+        question: c.questionData?.question || '',
+        explanation: c.questionData?.explanation || '',
+      })),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `geogebra-queue-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toastFn(`⬇ Đã xuất ${latestGeoGebraQueueItems.length} câu trong hàng đợi GeoGebra!`, 'success');
+  });
 }
 function renderKaTeXSafe(el) {
   if (!el || typeof window.renderMathInElement !== 'function') return;
@@ -1838,7 +1900,11 @@ async function renderCustomIngestPreview() {
     head.className = 'blueprint-draft-item__head';
 
     const label = document.createElement('strong');
-    label.textContent = `Câu ${idx + 1} · Phần ${q.part || 1} (${q.type || 'mcq'})`;
+    const isMathSubj = (subjEl?.value || 'toan') === 'toan';
+    const ggbTag = isMathSubj && q.needsGeoGebra
+      ? ` · 📐 Chờ GeoGebra (${q.geogebraMode === '3d' ? '3D' : '2D'})`
+      : '';
+    label.textContent = `Câu ${idx + 1} · Phần ${q.part || 1} (${q.type || 'mcq'})${ggbTag}`;
 
     const tagControls = document.createElement('div');
     tagControls.style.display = 'inline-flex';
@@ -2103,19 +2169,45 @@ async function handleSaveAndPublishCustomExam() {
   }
 }
 
+let latestGeoGebraQueueItems = [];
+
+function buildGeoGebraPromptFromQueue(items) {
+  const header = [
+    'Hãy dựng file GeoGebra (.ggb) chuẩn bài giảng (tỉ lệ gốc 1:1 cho 3D; đúng hàm gốc & chỉnh tỉ lệ trục Ox:Oy cho 2D, KHÔNG nhân hệ số scale vào công thức, mở sẵn khung Algebra và thanh trượt tương tác) cho các câu Toán sau:',
+    '',
+  ];
+  items.forEach((c, i) => {
+    const mode = c.questionData?.geogebraMode === '3d' ? '3D' : '2D';
+    header.push(`### ${i + 1}. [${c.id}] (${mode} · ${c.topicId || 'TOAN'} · ${c.levelId || ''})`);
+    header.push(`- Đề bài: ${c.questionData?.question || ''}`);
+    if (c.questionData?.explanation) {
+      header.push(`- Lời giải: ${c.questionData.explanation}`);
+    }
+    header.push('');
+  });
+  return header.join('\n');
+}
+
 async function renderHarvesterAndErrataConsole() {
   const candWrap = document.getElementById('teacher-candidates-list');
   const errWrap = document.getElementById('teacher-errata-list');
+  const ggbWrap = document.getElementById('admin-geogebra-queue-list');
+  const badgeCand = document.getElementById('mod-badge-candidates');
+  const badgeErr = document.getElementById('mod-badge-errata');
+  const badgeGgb = document.getElementById('mod-badge-geogebra');
   const isAdminMod = isCurrentUserAdmin();
   if (!isAdminMod) {
     if (candWrap) candWrap.innerHTML = '';
     if (errWrap) errWrap.innerHTML = '';
+    if (ggbWrap) ggbWrap.innerHTML = '';
+    latestGeoGebraQueueItems = [];
     return;
   }
 
   const {
     fetchCandidateQuestions,
     manuallyPromoteOrRejectCandidate,
+    updateCandidateGeoGebraQueue,
     deleteCandidateQuestion,
     purgeCandidateQuestions,
     fetchQuestionErrataReports,
@@ -2124,8 +2216,10 @@ async function renderHarvesterAndErrataConsole() {
     purgeQuestionErrataReports,
   } = await loadHarvester();
 
+  const candidates = (candWrap || ggbWrap) ? await fetchCandidateQuestions({}) : [];
+  if (badgeCand) badgeCand.textContent = String(candidates.length);
+
   if (candWrap) {
-    const candidates = await fetchCandidateQuestions({});
     if (!candidates.length) {
       candWrap.innerHTML = '<p class="muted small">Chưa có câu ứng viên nào. Khi giáo viên đăng Đề riêng và bật cho phép chọn lọc, câu hỏi sẽ xuất hiện tại đây.</p>';
     } else {
@@ -2210,6 +2304,25 @@ async function renderHarvesterAndErrataConsole() {
           });
           act.appendChild(okBtn);
         }
+        if (act && isAdminMod && c.subjectId === 'toan') {
+          const inQueue = Boolean(c.questionData?.needsGeoGebra);
+          const hasGgb = Boolean(c.questionData?.geogebra?.file);
+          const ggbBtn = document.createElement('button');
+          ggbBtn.type = 'button';
+          ggbBtn.className = 'btn btn--ghost btn--sm';
+          ggbBtn.textContent = hasGgb ? '📐 Đã có GGB' : (inQueue ? '✓ Trong hàng đợi GGB' : '📐 Cần GeoGebra');
+          ggbBtn.title = inQueue ? 'Gỡ khỏi hàng đợi GeoGebra' : 'Đưa câu Toán này vào hàng đợi dựng hình GeoGebra';
+          ggbBtn.addEventListener('click', async () => {
+            try {
+              await updateCandidateGeoGebraQueue(c.id, { needsGeoGebra: !inQueue, mode: c.questionData?.geogebraMode || '2d' });
+              toastFn(!inQueue ? `📐 Đã đưa ${c.id} vào hàng đợi GeoGebra.` : `Đã gỡ ${c.id} khỏi hàng đợi GeoGebra.`, 'success');
+              await renderHarvesterAndErrataConsole();
+            } catch (err) {
+              toastFn(err.message || 'Không cập nhật được hàng đợi GeoGebra.', 'error');
+            }
+          });
+          act.appendChild(ggbBtn);
+        }
         if (act && isAdminMod) {
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
@@ -2237,9 +2350,87 @@ async function renderHarvesterAndErrataConsole() {
     }
   }
 
+  if (ggbWrap) {
+    latestGeoGebraQueueItems = candidates.filter((c) => c.subjectId === 'toan' && c.questionData?.needsGeoGebra);
+    if (badgeGgb) badgeGgb.textContent = String(latestGeoGebraQueueItems.length);
+    if (!latestGeoGebraQueueItems.length) {
+      ggbWrap.innerHTML = '<p class="muted small">Chưa có câu Toán nào trong hàng đợi GeoGebra. Giáo viên có thể tích "Cần hình minh họa GeoGebra" khi soạn câu môn Toán, hoặc Admin bấm "📐 Cần GeoGebra" ngay ở tab Ứng viên.</p>';
+    } else {
+      ggbWrap.innerHTML = '';
+      latestGeoGebraQueueItems.forEach((c) => {
+        const card = document.createElement('div');
+        card.className = 'blueprint-draft-item';
+        const curMode = c.questionData?.geogebraMode === '3d' ? '3d' : '2d';
+        card.innerHTML = `
+          <div class="blueprint-draft-item__head">
+            <div>
+              <strong>📐 <code>${escapeHtml(c.id)}</code></strong>
+              <span class="badge">${escapeHtml(curMode.toUpperCase())}</span>
+              <small class="muted"> · ${escapeHtml(c.topicId || 'TOAN')} · ${escapeHtml(c.levelId || '')}${c.examTitle ? ` · ${escapeHtml(c.examTitle)}` : ''}</small>
+            </div>
+            <div style="display:inline-flex;gap:4px">
+              <button type="button" class="btn btn--ghost btn--sm btn-ggb-remove" title="Gỡ khỏi hàng đợi">✕ Gỡ</button>
+            </div>
+          </div>
+          <div class="blueprint-draft-item__text ggb-q-text"></div>
+          <div class="lms-inline-form" style="margin-top:6px;gap:6px;flex-wrap:wrap">
+            <select class="input ggb-mode-sel" style="width:auto;min-width:95px" aria-label="Loại hình">
+              <option value="2d">2D</option>
+              <option value="3d">3D</option>
+            </select>
+            <input type="text" class="input ggb-file-inp" value="${escapeHtml(c.questionData?.geogebra?.file || '')}" placeholder="assets/geogebra/toan/.../cau.ggb" style="flex:1;min-width:210px" />
+            <button type="button" class="btn btn--primary btn--sm btn-ggb-attach">🔗 Gắn .ggb &amp; Xong</button>
+          </div>
+        `;
+        const qTextEl = card.querySelector('.ggb-q-text');
+        if (qTextEl) qTextEl.textContent = c.questionData?.question || '';
+        const modeSel = /** @type {HTMLSelectElement|null} */ (card.querySelector('.ggb-mode-sel'));
+        if (modeSel) {
+          modeSel.value = curMode;
+          modeSel.addEventListener('change', async () => {
+            try {
+              await updateCandidateGeoGebraQueue(c.id, { mode: /** @type {'2d'|'3d'} */ (modeSel.value) });
+              await renderHarvesterAndErrataConsole();
+            } catch (err) {
+              toastFn(err.message || 'Không đổi được loại hình.', 'error');
+            }
+          });
+        }
+        card.querySelector('.btn-ggb-attach')?.addEventListener('click', async () => {
+          const fileVal = /** @type {HTMLInputElement|null} */ (card.querySelector('.ggb-file-inp'))?.value.trim() || '';
+          if (!fileVal) {
+            toastFn('Vui lòng nhập đường dẫn file dạng assets/geogebra/.../*.ggb', 'warning');
+            return;
+          }
+          try {
+            await updateCandidateGeoGebraQueue(c.id, {
+              file: fileVal,
+              mode: /** @type {'2d'|'3d'} */ (modeSel?.value || curMode),
+            });
+            toastFn(`🔗 Đã gắn ${fileVal} cho câu ${c.id} và hoàn tất hàng đợi!`, 'success');
+            await renderHarvesterAndErrataConsole();
+          } catch (err) {
+            toastFn(err.message || 'Không gắn được file GeoGebra.', 'error');
+          }
+        });
+        card.querySelector('.btn-ggb-remove')?.addEventListener('click', async () => {
+          try {
+            await updateCandidateGeoGebraQueue(c.id, { needsGeoGebra: false });
+            toastFn(`Đã gỡ ${c.id} khỏi hàng đợi GeoGebra.`, 'info');
+            await renderHarvesterAndErrataConsole();
+          } catch (err) {
+            toastFn(err.message || 'Không gỡ được khỏi hàng đợi.', 'error');
+          }
+        });
+        ggbWrap.appendChild(card);
+      });
+    }
+  }
+
   if (errWrap) {
     const reports = await fetchQuestionErrataReports();
     const openReports = reports.filter((r) => r.status !== 'resolved');
+    if (badgeErr) badgeErr.textContent = String(openReports.length);
     const resolvedCount = reports.length - openReports.length;
     errWrap.innerHTML = '';
 
@@ -3902,6 +4093,19 @@ function openQuestionEditor(idx) {
   if (expEl) expEl.value = existing?.explanation || '';
   qeQuestionImage = existing?.image || '';
 
+  // Ô tích Cần hình GeoGebra: CHỈ hiện khi đang chọn môn Toán
+  const customSubjVal = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'))?.value || 'toan';
+  const isMathSubject = (existing?.subjectId || customSubjVal) === 'toan';
+  const ggbWrapEl = document.getElementById('qe-geogebra-wrap');
+  const ggbCheckEl = /** @type {HTMLInputElement|null} */ (document.getElementById('qe-needs-geogebra'));
+  const ggbModeEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('qe-geogebra-mode'));
+  if (ggbWrapEl) ggbWrapEl.hidden = !isMathSubject;
+  if (ggbCheckEl) ggbCheckEl.checked = Boolean(isMathSubject && existing?.needsGeoGebra);
+  if (ggbModeEl) {
+    ggbModeEl.value = existing?.geogebraMode === '3d' ? '3d' : '2d';
+    ggbModeEl.hidden = !(ggbCheckEl && ggbCheckEl.checked);
+  }
+
   qeOptionsState = [0, 1, 2, 3].map((i) => {
     const src = existing?.options?.[i];
     return {
@@ -3975,6 +4179,12 @@ function initQuestionEditorEvents() {
   dialog.addEventListener('close', () => document.body.classList.remove('is-locked'));
 
   partEl?.addEventListener('change', () => syncQuestionEditorPartVisibility(Number(partEl.value)));
+
+  const ggbCheckEl = /** @type {HTMLInputElement|null} */ (document.getElementById('qe-needs-geogebra'));
+  const ggbModeEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('qe-geogebra-mode'));
+  ggbCheckEl?.addEventListener('change', () => {
+    if (ggbModeEl) ggbModeEl.hidden = !ggbCheckEl.checked;
+  });
 
   let liveMathTimer = null;
   qEl?.addEventListener('focus', () => { qeActiveInput = qEl; });
@@ -4080,6 +4290,16 @@ function initQuestionEditorEvents() {
     delete nextQ.aiSuggestedAnswer;
     delete nextQ.microTrace;
     delete nextQ.rubricLevel;
+
+    const curSubj = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'))?.value || 'toan';
+    const isMathSubj = (nextQ.subjectId || curSubj) === 'toan';
+    if (isMathSubj && ggbCheckEl?.checked) {
+      nextQ.needsGeoGebra = true;
+      nextQ.geogebraMode = ggbModeEl?.value === '3d' ? '3d' : '2d';
+    } else {
+      delete nextQ.needsGeoGebra;
+      delete nextQ.geogebraMode;
+    }
 
     if (qeEditingIndex >= 0) {
       customIngestQuestions[qeEditingIndex] = nextQ;

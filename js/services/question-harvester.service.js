@@ -1336,6 +1336,8 @@ export async function manuallyPromoteOrRejectCandidate(candidateId, decision = '
     const promotedId = rewritePromotedQuestionId(qToPromote.id || target.id, pid);
     qToPromote = { ...qToPromote, id: promotedId, key: promotedId, status: 'active' };
     delete qToPromote.microTrace;
+    delete qToPromote.needsGeoGebra;
+    delete qToPromote.geogebraMode;
     await upsertQuestionsToPackOverlay(pid, [qToPromote]);
     target.status = 'promoted';
     target.decisionNote = `Đã được duyệt thăng hạng vào kho chung (${pid}).`;
@@ -1361,8 +1363,56 @@ export async function manuallyPromoteOrRejectCandidate(candidateId, decision = '
 }
 
 /**
- * Tải danh sách câu hỏi ứng viên (của riêng giáo viên hoặc toàn bộ nếu là Admin).
+ * Cập nhật trạng thái hàng đợi GeoGebra cho câu hỏi ứng viên (chỉ Admin).
+ * Lưu bên trong `questionData` để tương thích 100% Firestore Rules hiện hành.
+ * @param {string} candidateId
+ * @param {{ needsGeoGebra?: boolean, mode?: '2d'|'3d', file?: string, title?: string }} opts
  */
+export async function updateCandidateGeoGebraQueue(candidateId, opts = {}) {
+  assertAdminVerified();
+  const all = await fetchCandidateQuestions({});
+  const target = all.find((c) => c.id === candidateId);
+  if (!target) throw new Error('Không tìm thấy câu hỏi ứng viên.');
+
+  const qData = { ...(target.questionData || {}) };
+  if (typeof opts.needsGeoGebra === 'boolean') {
+    if (opts.needsGeoGebra) qData.needsGeoGebra = true;
+    else delete qData.needsGeoGebra;
+  }
+  if (opts.mode === '2d' || opts.mode === '3d') {
+    qData.geogebraMode = opts.mode;
+  }
+  if (typeof opts.file === 'string') {
+    const cleanFile = opts.file.trim();
+    if (cleanFile) {
+      if (!/^assets\/geogebra\/[a-zA-Z0-9_/-]+\.ggb$/.test(cleanFile)) {
+        throw new Error('Đường dẫn file phải có dạng assets/geogebra/.../*.ggb');
+      }
+      qData.geogebra = {
+        file: cleanFile,
+        app: (opts.mode || qData.geogebraMode) === '3d' ? '3d' : 'classic',
+        title: (opts.title || '').trim() || `Câu ${target.id} · GeoGebra`,
+      };
+      delete qData.needsGeoGebra;
+    } else {
+      delete qData.geogebra;
+    }
+  }
+
+  target.questionData = qData;
+
+  const localMap = new Map(readLocalList(LOCAL_CANDIDATES_KEY).map((c) => [c.id, c]));
+  localMap.set(target.id, target);
+  writeLocalList(LOCAL_CANDIDATES_KEY, [...localMap.values()]);
+
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    await updateDoc(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, target.id), {
+      questionData: qData,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  return target;
+}
 export async function fetchCandidateQuestions({ examId = null } = {}) {
   const user = getState('user') || auth.currentUser;
   const isAdmin = user?.email === ADMIN_EMAIL || user?.role === 'admin';
