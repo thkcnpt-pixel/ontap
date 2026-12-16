@@ -382,7 +382,7 @@ export async function startQuiz({
         restoredTimeMap = draft.timePerQuestion && typeof draft.timePerQuestion === 'object' ? { ...draft.timePerQuestion } : {};
         restoredTabSwitches = Number(draft.tabSwitches) || 0;
         restoredFocusLossCount = Number(draft.focusLossCount) || 0;
-        if (draft.checked && typeof draft.checked === 'object' && !assignmentId) {
+        if (draft.checked && typeof draft.checked === 'object' && (!assignmentId || answerVisibility === 'instant')) {
           Object.entries(draft.checked).forEach(([k, v]) => {
             if (validKeys.has(k) && v) restoredChecked[k] = true;
           });
