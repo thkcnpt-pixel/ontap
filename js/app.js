@@ -1580,6 +1580,8 @@ export function showConfirm({
  * @param {'info'|'success'|'warning'|'error'} [type='info']
  */
 export function showToast(message, type = 'info') {
+  if (document.body.dataset.screen === 'quiz' && document.documentElement.hasAttribute('data-dnd') &&
+      (type === 'info' || type === 'success')) return;
   const container = document.getElementById('toast-container');
   if (!container || !message) return;
 

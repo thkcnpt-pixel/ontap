@@ -143,7 +143,7 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
       textEl.textContent = opt.text || '';
       if (kbdEl) {
         if (pos < 4) {
-          kbdEl.textContent = String(pos + 1);
+          kbdEl.textContent = (document.documentElement.dataset.digits || '1234')[pos];
           btn.title = `Phím tắt: ${pos + 1}`;
         } else {
           kbdEl.hidden = true;

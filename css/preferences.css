@@ -46,3 +46,13 @@ body[data-screen=quiz] .study-dock { bottom:calc(94px + var(--safe-bottom)) }
  .pref-row input[type=range] { width:80px }
 }
 @media print { .study-dock { display:none } }
+:root[data-subject-list] #subject-list { grid-template-columns:minmax(0,1fr) }
+:root[data-subject-list] #subject-list .subject-card { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; min-height:0; gap:12px }
+:root[data-subject-list] #subject-list .subject-card__meta { margin-left:auto }
+:root[data-static-bar] .topbar { position:static }
+:root[data-disable-keys] #quiz-hotkey-bar,:root[data-disable-keys] #screen-quiz .kbd-hint { display:none }
+#quiz-container[data-grouped] .is-current-question { outline:2px solid var(--c-primary); outline-offset:-2px }
+@media(min-width:1024px) {
+  :root[data-left-panel] .container--quiz { grid-template-columns:300px minmax(0,1fr) }
+  :root[data-left-panel] .quiz-sidebar { order:-1 }
+}

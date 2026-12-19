@@ -65,3 +65,8 @@
 2026-12-19 21:11 | QUAN-LY-DE-LINH-HOAT | TEST-WEB | PASS | UI local 127.0.0.1:8765 đạt (0 lỗi Console/404, rút câu/kẹp biên/sửa câu mượt); chưa test ghi Firestore thật do rules chưa deploy; 1 lỗi nhẹ tràn ngang mobile ở danh sách câu Studio
 2026-12-19 14:26 | DEPLOY-2026-12-19 | KẸT | Máy thiếu git/gh CLI và CACHE_VERSION đã là v5.10.0 (live v5.9.12) nên không commit/push được | service-worker.js | Chủ dự án cài git hoặc push thủ công
 2026-12-19 21:26 | CH-01 | THỢ CODE PASS 57d1c71b5aa54fd1b44dd4ec | Cài đặt chung, nhạc cục bộ | preferences.js | CẦN THỢ TEST WEB SOI dialog và player
+2026-12-19 21:29 | CH-01 | THỢ CODE PASS 9b25da1c0a163d95f4669b85 | Bổ sung nhóm câu, phím tắt và âm nhạc | preferences.js | CẦN THỢ TEST WEB SOI
+
+2026-12-19 21:30 | DEPLOY-20261219 | KẸT | Deploy firestore.rules OK, merge main 8876a25 (v5.10.0), kẹt git push cần auth GitHub | firestore.rules, service-worker.js | Push rồi Test Web2026-12-19 21:30 | CH-01 | THỢ CODE PASS d37235f20b3cc47b3e7875f1 | SW v5.10.1 và báo phút cuối một lần | controller.js | CẦN THỢ TEST WEB SOI
+2026-12-19 21:30 | CH-01 | TEST CODE PASS d37235f20b3cc47b3e7875f1 | cache 5.10.1, cảnh báo 60s, lọc JSON
+2026-12-19 21:30 | CH-01 | TEST WEB PASS | Chrome fixture 390/1440, WAV IndexedDB, nhóm 2-2-1, phím, mục tiêu, chưa thử Firebase

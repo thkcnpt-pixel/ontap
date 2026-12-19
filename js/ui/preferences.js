@@ -32,19 +32,29 @@ const sections = {
     density:['Mật độ',['Tiêu chuẩn','Thu gọn','Rộng rãi']],
     gap:['Giữa các câu (px)',8,48,16], options:['Giữa đáp án (px)',4,24,12],
     columns:['Đáp án',['Tự động','Một cột','Hai cột']],
-    noClock:['Ẩn đồng hồ làm bài'], noProgress:['Ẩn thanh tiến trình']
+    subjectList:['Hiện môn học dạng danh sách'], leftPanel:['Bảng câu hỏi bên trái trên máy tính'],
+    staticBar:['Cuộn thanh đầu trang cùng nội dung'],
+    noClock:['Ẩn đồng hồ làm bài'], noProgress:['Ẩn thanh tiến trình'], percent:['Hiện tiến độ theo phần trăm']
   },
   'Âm thanh': {},
   'Tập trung': {
     quiet:['Ẩn gợi ý phím khi làm bài'], dim:['Làm mờ câu khác khi chọn câu'],
     work:['Thời gian học (phút)',1,120,25], rest:['Nghỉ (phút)',1,30,5],
-    eye:['Nhắc nghỉ mắt (phút, 0 để tắt)',0,60,0]
+    eye:['Nhắc nghỉ mắt (phút, 0 để tắt)',0,60,0],
+    goal:['Mục tiêu số câu mỗi bài (0 để tắt)',0,200,0],
+    dnd:['Không làm phiền khi làm bài (giữ cảnh báo thi và lỗi)']
   },
-  'Làm bài': { advance:['Tự chuyển câu đơn (giây, 0 để tắt)',0,5,0,.5] },
+  'Làm bài': {
+    group:['Số câu cùng hiện ở chế độ Từng câu',1,10,1],
+    advance:['Tự chuyển câu đơn (giây, 0 để tắt)',0,5,0,.5],
+    quickSubmit:['Bỏ xác nhận khi tự luyện và đã trả lời đủ']
+  },
   'Phím tắt': {
     disabled:['Tắt phím tắt học tập'],
     music:['Phát / dừng nhạc',['P','M','K','U']],
-    focus:['Bật / tắt tối giản',['Q','T','J','H']]
+    focus:['Bật / tắt tối giản',['Q','T','J','H']],
+    previous:['Câu trước',['A','Z','B']], next:['Câu sau',['D','X','N']],
+    flag:['Đánh dấu',['F','V','G']], digits:['Chọn đáp án',['1234','5678']]
   },
   'Hồ sơ': {}
 };
@@ -91,6 +101,9 @@ export function initPreferences(dialog, form, toast) {
     for (const [name,value] of Object.entries({quiet:d.quiet,dim:d.dim,still:d.still,'no-clock':d.noClock}))
       root.toggleAttribute('data-'+name,!!value);
     root.dataset.columns = String(schema.columns[1].indexOf(d.columns));
+    root.toggleAttribute('data-subject-list',!!d.subjectList);
+    root.toggleAttribute('data-left-panel',!!d.leftPanel);
+    root.toggleAttribute('data-static-bar',!!d.staticBar);
     const rules = [];
     const set = (selector,prop,value) => {
       if (value!=null) rules.push(selector+'{'+prop+':'+value+'!important}');
@@ -161,7 +174,7 @@ export function initPreferences(dialog, form, toast) {
     pages[name]={pane,tab}; main.append(pane);
     if(name==='Văn bản') pane.innerHTML='<div class="pref-preview"><small>XEM TRƯỚC</small><strong class="question-card__body">Thủ đô của Việt Nam là gì?</strong><span class="option__text">A. Hà Nội</span><span class="accordion__text">Hà Nội là thủ đô của Việt Nam.</span></div><small>Cỡ riêng trên thiết bị ưu tiên hơn cỡ chữ đồng bộ. Phông chữ cần có sẵn trên máy.</small>';
     if(name==='Giao diện') pane.innerHTML='<small>Lưu riêng trên trình duyệt này. Chủ đề màu có chế độ sáng hoặc tối riêng.</small>';
-    if(name==='Phím tắt') pane.innerHTML='<small>Trong bài • 1–4 chọn đáp án, A/D hoặc ←/→ chuyển câu, F đánh dấu. Esc đóng cài đặt.</small>';
+    if(name==='Phím tắt') pane.innerHTML='<small>← và → chuyển câu. Esc đóng cài đặt. Mỗi thao tác có bộ phím riêng để tránh trùng.</small>';
     for(const [k,[label,type,max,def,step=1]] of Object.entries(fields)) {
       const row=document.createElement('div');
       row.className='pref-row'; pane.append(row);
@@ -273,6 +286,7 @@ export function initPreferences(dialog, form, toast) {
       let seconds=Math.floor((Date.now()-from)/1000);
       if(!countUp && seconds>=(resting?rest:work)*60) {
         resting=!resting; from=Date.now();seconds=eye=0;
+        document.dispatchEvent(new CustomEvent('study-tone',{detail:'break'}));
         toast?.(resting?'Đến giờ nghỉ. Đồng hồ thi vẫn chạy.':'Tiếp tục học.','info');
       }
       if(!resting&&remind&&seconds-eye>=remind*60) {eye=seconds; toast?.('Hãy nhìn ra xa để mắt nghỉ ngơi.','info');}
@@ -302,6 +316,21 @@ export function initPreferences(dialog, form, toast) {
   function apply() {
     root.toggleAttribute('data-disable-keys',!!saved.disabled);
     root.dataset.advance=saved.advance||0;
+    root.dataset.group=saved.group||1;
+    root.dataset.goal=saved.goal||0;
+    root.toggleAttribute('data-percent',!!saved.percent);
+    root.toggleAttribute('data-dnd',!!saved.dnd);
+    root.toggleAttribute('data-quick-submit',!!saved.quickSubmit);
+    for (const k of ['previous','next','flag','digits']) root.dataset[k]=saved[k]||schema[k][1][0];
+    const {previous,next,flag,digits}=root.dataset;
+    const hints=document.querySelectorAll('#quiz-hotkey-bar kbd');
+    [digits[0],digits[3],previous,'←',next,'→',flag].forEach((v,i)=>{if(hints[i]) hints[i].textContent=v;});
+    const back=document.querySelector('#btn-prev kbd'), forward=document.querySelector('#btn-next kbd');
+    if(back) back.textContent=previous+' / ←';
+    if(forward) forward.textContent=next+' / →';
+    document.querySelectorAll('#quiz-container .question-card__options').forEach(row=>{
+      row.querySelectorAll('.option__kbd').forEach((hint,i)=>{if(i<4)hint.textContent=digits[i];});
+    });
     paint();
   }
   apply();

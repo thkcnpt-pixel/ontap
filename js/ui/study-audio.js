@@ -28,7 +28,7 @@ export function initStudyAudio(pane,dock,report) {
   try {settings=JSON.parse(localStorage.getItem(key))||{};} catch {}
   if(typeof settings!=='object'||Array.isArray(settings)) settings={};
   function validateLevels(record) {
-    for(const k of ['master','music','waves','rain','wind','white','pink','brown']) {
+    for(const k of ['master','music','waves','rain','wind','white','pink','brown','piano','ambient']) {
       if(!Number.isFinite(record[k])) delete record[k];
       else record[k]=Math.max(0,Math.min(100,record[k]));
     }
@@ -67,7 +67,7 @@ export function initStudyAudio(pane,dock,report) {
     <div id="sound-volume"></div>
     <label>Hẹn dừng (phút, 0 để hủy) <input type="number" min="0" max="720" value="0"></label>
     <button type="button" id="sound-sleep">Hẹn giờ</button>
-    <label><input type="checkbox"> Âm báo chọn đáp án và chấm ngay</label>`;
+    <strong>Âm báo</strong>`;
   const $=s=>pane.querySelector(s);
   const seek=$('input[type=range]'), track=$('#sound-tracks'), list=$('#sound-list'), order=$('#sound-order');
   const player=new Audio();
@@ -125,13 +125,43 @@ export function initStudyAudio(pane,dock,report) {
     node.start();
     return {gain,stop(){node.stop();lfo?.stop();swell.disconnect();}};
   }
-  const types={rain:'Mưa',waves:'Sóng biển',wind:'Gió',white:'Nhiễu trắng',pink:'Nhiễu hồng',brown:'Nhiễu nâu'};
+  function melody(style) {
+    const gain=ctx.createGain();
+    gain.gain.value=0;gain.connect(master);
+    const soft=style==='ambient';
+    const notes=soft?[48,55,64,59,45,52,60,55,41,48,57,52,43,50,59,57]:
+      [60,67,72,76,74,67,64,67,57,64,69,72,76,72,69,64,53,60,67,69,72,69,67,60,55,62,67,71,74,71,67,62];
+    let i=0,at=ctx.currentTime;
+    function schedule(){
+      if(paused)return;
+      at=Math.max(at,ctx.currentTime);
+      while(at<ctx.currentTime+.45) {
+        const hz=440*2**((notes[i++%notes.length]-69)/12);
+        const envelope=ctx.createGain();
+        envelope.connect(gain);
+        envelope.gain.setValueAtTime(.0001,at);
+        envelope.gain.linearRampToValueAtTime(soft?.14:.27,at+(soft?.9:.012));
+        envelope.gain.exponentialRampToValueAtTime(.0001,at+(soft?6:3));
+        for(const partial of soft?[1]:[1,2,3]){
+          const note=ctx.createOscillator(),weight=ctx.createGain();
+          note.frequency.value=hz*partial;weight.gain.value=1/(partial*partial);
+          note.connect(weight).connect(envelope);
+          note.start(at);note.stop(at+(soft?6:3));
+        }
+        at+=soft?1.6:.59;
+      }
+    }
+    schedule();
+    const timer=setInterval(schedule,180);
+    return {gain,stop(){clearInterval(timer);gain.disconnect();}};
+  }
+  const types={piano:'Phím đàn',ambient:'Ambient',rain:'Mưa',waves:'Sóng biển',wind:'Gió',white:'Nhiễu trắng',pink:'Nhiễu hồng',brown:'Nhiễu nâu'};
   function mix() {
     mixOn=Object.keys(types).some(k=>settings[k]>0);
     if(mixOn) context();
     for(const k in types) {
       if(settings[k]>0) {
-        if(!channels.has(k)) channels.set(k,noise(k));
+        if(!channels.has(k)) channels.set(k,['piano','ambient'].includes(k)?melody(k):noise(k));
         channels.get(k).gain.gain.setTargetAtTime(settings[k]/250,ctx.currentTime,.04);
       } else {channels.get(k)?.stop();channels.delete(k);}
     }
@@ -284,13 +314,19 @@ export function initStudyAudio(pane,dock,report) {
       if(!fade)halt();
     },500);
   };
-  const alerts=$('input[type=checkbox]');
-  alerts.checked=!!settings.alerts;alerts.onchange=()=>{settings.alerts=alerts.checked;save();};
+  for(const [id,label] of Object.entries({alerts:'Chọn đáp án',feedback:'Chấm đúng / sai khi chấm ngay',finish:'Hoàn thành bài',warning:'Còn một phút',break:'Học và nghỉ'})){
+    const row=document.createElement('label');
+    const input=document.createElement('input');input.type='checkbox';
+    input.checked=settings[id]===true;input.onchange=()=>{settings[id]=input.checked;save();};
+    row.append(input,' '+label);pane.append(row);
+  }
   document.addEventListener('study-tone',event=>{
-    if(!settings.alerts||settings.master===0)return;
+    const action=typeof event.detail==='boolean'?'feedback':event.detail||'alerts';
+    if(settings[action]!==true||settings.master===0)return;
+    if(document.documentElement.hasAttribute('data-dnd')&&document.body.dataset.screen==='quiz'&&action!=='warning')return;
     context();
     const tone=ctx.createOscillator(),gain=ctx.createGain();
-    tone.frequency.value=event.detail===true?740:event.detail===false?240:480;
+    tone.frequency.value=event.detail===true?740:event.detail===false?240:({finish:880,warning:600,break:360})[action]||480;
     gain.gain.value=.001+(settings.master??50)*.001;
     gain.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+.18);
     tone.connect(gain).connect(ctx.destination);tone.start();tone.stop(ctx.currentTime+.2);

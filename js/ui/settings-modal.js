@@ -9,7 +9,7 @@
 
 import { getState, subscribe } from '../core/state.js';
 import { saveSettings } from '../services/profile.service.js';
-import { applyLiveSettingsToQuiz } from '../quiz/controller.js';
+import { applyLiveSettingsToQuiz, refreshQuizPreferences } from '../quiz/controller.js';
 import { initPreferences } from './preferences.js';
 
 let initialized = false;
@@ -67,6 +67,7 @@ export function initSettingsModal({ toast } = {}) {
     const localSaved = prefs.commit();
     if (!prefs.quizChanged()) {
       if (!localSaved) return;
+      refreshQuizPreferences();
       closeSettingsModal();
       toastFn?.('Đã lưu trên thiết bị.', 'success');
       return;

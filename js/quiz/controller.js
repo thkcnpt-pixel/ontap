@@ -131,20 +131,21 @@ export function initQuizController({ confirm, toast } = {}) {
     ) return;
 
     const code = e.code || '';
-    const lowerKey = String(e.key || '').toLowerCase();
+    const pressed = String(e.key || '').toUpperCase();
+    const keys = document.documentElement.dataset;
 
-    if (e.key === 'ArrowLeft' || code === 'KeyA' || lowerKey === 'a') {
+    if (e.key === 'ArrowLeft' || pressed === (keys.previous || 'A')) {
       e.preventDefault();
       prevQuestion();
       return;
     }
-    if (e.key === 'ArrowRight' || code === 'KeyD' || lowerKey === 'd') {
+    if (e.key === 'ArrowRight' || pressed === (keys.next || 'D')) {
       e.preventDefault();
       nextQuestion();
       return;
     }
 
-    if (code === 'KeyF' || lowerKey === 'f') {
+    if (pressed === (keys.flag || 'F')) {
       const quiz = getState('quiz');
       const curQ = quiz?.questions?.[quiz.currentIndex || 0];
       if (curQ && !quiz.submitted) {
@@ -159,14 +160,8 @@ export function initQuizController({ confirm, toast } = {}) {
 
     let optIdx = -1;
     if (!e.shiftKey) {
-      if (code === 'Digit1' || code === 'Numpad1') optIdx = 0;
-      else if (code === 'Digit2' || code === 'Numpad2') optIdx = 1;
-      else if (code === 'Digit3' || code === 'Numpad3') optIdx = 2;
-      else if (code === 'Digit4' || code === 'Numpad4') optIdx = 3;
-      else if (e.key === '1') optIdx = 0;
-      else if (e.key === '2') optIdx = 1;
-      else if (e.key === '3') optIdx = 2;
-      else if (e.key === '4') optIdx = 3;
+      const digit = /^(?:Digit|Numpad)[1-8]$/.test(code) ? code.slice(-1) : pressed;
+      if (digit.length === 1) optIdx = (keys.digits || '1234').indexOf(digit);
     }
 
     if (optIdx >= 0) {
@@ -688,6 +683,13 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
 
 let advanceTimer;
 
+export function refreshQuizPreferences() {
+  if (document.body.dataset.screen !== 'quiz') return;
+  clearTimeout(advanceTimer);
+  if (getQuizViewMode() === 'single') goToQuestion(getState('quiz').currentIndex || 0, {direction:'none'});
+  else updateProgressUI();
+}
+
 /**
  * Áp lại cài đặt ngay khi người dùng chỉnh Popup Cài đặt giữa lúc đang làm bài.
  */
@@ -716,7 +718,10 @@ export function setViewMode(mode, opts = {}) {
   const navEl = document.getElementById('quiz-nav');
   const toggleEl = /** @type {HTMLInputElement} */ (document.getElementById('toggle-view-mode'));
 
-  if (container) container.dataset.mode = cleanMode;
+  if (container) {
+    container.dataset.mode = cleanMode;
+    if (cleanMode==='scroll') container.removeAttribute('data-grouped');
+  }
   if (toggleEl) toggleEl.checked = cleanMode === 'single';
   if (navEl) navEl.hidden = cleanMode !== 'single';
 
@@ -746,6 +751,7 @@ export function setViewMode(mode, opts = {}) {
  * @param {{direction?: 'next'|'prev'|'none', fromPalette?: boolean}} [opts]
  */
 export function goToQuestion(index, opts = {}) {
+  clearTimeout(advanceTimer);
   const quiz = getState('quiz');
   const total = quiz.questions.length;
   if (!total) return;
@@ -773,11 +779,15 @@ export function goToQuestion(index, opts = {}) {
   if (getQuizViewMode() === 'single') {
     const dir = opts.direction || (target > prevIdx ? 'next' : target < prevIdx ? 'prev' : 'none');
 
+    const group = Number(document.documentElement.dataset.group) || 1;
+    const first = Math.floor(target / group) * group;
+    const visible = new Set(quiz.questions.slice(first, first + group).map(q => q.key));
+    document.getElementById('quiz-container')?.toggleAttribute('data-grouped', group > 1);
     cardMap.forEach((card, key) => {
-      const active = key === targetQ.key;
+      const active = visible.has(key);
       card.classList.toggle('is-active', active);
       card.classList.remove('slide-from-left', 'slide-from-right');
-      if (active && dir !== 'none') {
+      if (active && group === 1 && dir !== 'none') {
         card.classList.add(dir === 'next' ? 'slide-from-right' : 'slide-from-left');
       }
     });
@@ -790,7 +800,8 @@ export function goToQuestion(index, opts = {}) {
     if (prevBtn) prevBtn.disabled = target <= 0;
     if (nextBtn) nextBtn.disabled = target >= total - 1;
 
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (group > 1) targetCard?.scrollIntoView({behavior:'smooth',block:'center'});
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
   } else if (targetCard) {
     // Chế độ cuộn: cuộn mượt tới thẻ câu hỏi và nháy viền
     targetCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -836,7 +847,19 @@ function updateProgressUI() {
   const barEl = document.getElementById('quiz-progress-bar');
   const progressWrap = barEl?.parentElement;
 
-  if (textEl) textEl.textContent = `${answeredCount}/${total} câu đã làm`;
+  const root = document.documentElement;
+  const goal = Math.min(total,Number(root.dataset.goal)||0);
+  const units = root.hasAttribute('data-percent') ? percent+'%' : answeredCount+'/'+total+' câu đã làm';
+  if (textEl) textEl.textContent = units + (goal ? (answeredCount>=goal?' · ✓ ':' · Mục tiêu ')+goal : '');
+  if (getQuizViewMode()==='single' && Number(root.dataset.group)>1) {
+    const index=quiz.currentIndex || 0;
+    cardMap.forEach((card,key)=>card.classList.toggle('is-current-question',key===quiz.questions[index]?.key));
+    const pos=document.getElementById('quiz-position');
+    if(pos)pos.textContent=(index+1)+' / '+total;
+    const prev=document.getElementById('btn-prev'), next=document.getElementById('btn-next');
+    if(prev)prev.disabled=index<=0;
+    if(next)next.disabled=index>=total-1;
+  }
   if (barEl) barEl.style.width = `${percent}%`;
   if (progressWrap) progressWrap.setAttribute('aria-valuenow', String(percent));
 
@@ -883,6 +906,7 @@ function formatTime(totalSeconds) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+const warnedAtOneMinute = new WeakSet();
 function startTimer() {
   stopTimer();
   const timerEl = document.getElementById('quiz-timer');
@@ -902,6 +926,10 @@ function startTimer() {
     }
 
     const remaining = quiz.durationSec - elapsedSec;
+    if (remaining > 0 && remaining <= 60 && !warnedAtOneMinute.has(quiz)) {
+      warnedAtOneMinute.add(quiz);
+      document.dispatchEvent(new CustomEvent('study-tone',{detail:'warning'}));
+    }
     timerEl.textContent = formatTime(remaining);
 
     timerEl.classList.remove('is-unlimited', 'is-warning', 'is-danger');
@@ -1005,6 +1033,9 @@ async function requestSubmitQuiz() {
   const total = quiz.questions.length;
   const answeredCount = quiz.questions.filter((q) => isAnswered(quiz.answers[q.key], q)).length;
   const remaining = total - answeredCount;
+  if (!quiz.assignmentId && remaining === 0 && document.documentElement.hasAttribute('data-quick-submit')) {
+    return submitQuiz({auto:false});
+  }
 
   const message = remaining > 0
     ? `Bạn còn ${remaining}/${total} câu chưa trả lời. Bạn có chắc chắn muốn nộp bài ngay?`
@@ -1131,6 +1162,7 @@ export async function submitQuiz(opts = {}) {
   setState('lastResult', fullResult);
   renderResultScreen(fullResult);
   await navigate('result', { replace: true, force: true });
+  document.dispatchEvent(new CustomEvent('study-tone',{detail:'finish'}));
 
   // Lưu lên Firestore (nếu rớt mạng -> history.service tự xếp vào localStorage)
   const syncEl = document.getElementById('result-sync-status');
