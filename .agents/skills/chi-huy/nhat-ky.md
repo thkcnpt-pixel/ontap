@@ -63,3 +63,5 @@
 2026-12-19 21:10 | QUAN-LY-DE-LINH-HOAT-FIX1 | XONG | Sửa 4 lỗi CSV rút câu, duyệt HS ngoài lớp, giữ private sửa đề, lọc lớp xóa trước arrayRemove (v5.9.21) | 5 file | Test Code v2 + Test Web
 2026-12-19 21:05 | QUAN-LY-DE-LINH-HOAT | TEST-CODE | PASS | Đã xác minh sửa sạch 4/4 lỗi (CSV %, approvalStatus, sửa đề private, lớp đã xóa); kiem-tra OK v5.9.21
 2026-12-19 21:11 | QUAN-LY-DE-LINH-HOAT | TEST-WEB | PASS | UI local 127.0.0.1:8765 đạt (0 lỗi Console/404, rút câu/kẹp biên/sửa câu mượt); chưa test ghi Firestore thật do rules chưa deploy; 1 lỗi nhẹ tràn ngang mobile ở danh sách câu Studio
+2026-12-19 14:26 | DEPLOY-2026-12-19 | KẸT | Máy thiếu git/gh CLI và CACHE_VERSION đã là v5.10.0 (live v5.9.12) nên không commit/push được | service-worker.js | Chủ dự án cài git hoặc push thủ công
+2026-12-19 21:26 | CH-01 | THỢ CODE PASS 57d1c71b5aa54fd1b44dd4ec | Cài đặt chung, nhạc cục bộ | preferences.js | CẦN THỢ TEST WEB SOI dialog và player

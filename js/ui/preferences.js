@@ -1,0 +1,318 @@
+import { applyTheme, getCurrentTheme } from './theme.js';
+import { initStudyAudio } from './study-audio.js';
+
+const key = 'ontap.device.v1';
+const root = document.documentElement;
+const system = matchMedia('(prefers-color-scheme: light)');
+const palettes = {
+  OLED: ['#000000','#0c0c0c','#191919'],
+  'Giấy vàng': ['#f5ead1','#fff8e6','#f4e6c9'],
+  'Rừng': ['#071b17','#102d25','#183f33'],
+  'Biển': ['#06152a','#102848','#163963'],
+  'Tím': ['#efeafa','#faf7ff','#e7def7']
+};
+const sections = {
+  'Giao diện': {
+    mode:['Chế độ',['Theo nút sáng/tối','Hệ thống','Sáng','Tối']],
+    palette:['Chủ đề',['Mặc định', ...Object.keys(palettes)]],
+    accent:['Màu nhấn','color'], contrast:['Tương phản cao'],
+    radius:['Bo góc',0,24,12], still:['Giảm chuyển động'],
+    opacity:['Độ rõ ảnh nền (%)',0,100,35], blur:['Làm mờ (px)',0,30,0]
+  },
+  'Văn bản': {
+    base:['Toàn trang (px)',12,28,16], question:['Câu hỏi (px)',14,36,17],
+    answer:['Đáp án (px)',14,32,16], linked:['Dùng cỡ chữ câu hỏi cho đáp án'],
+    explanation:['Lời giải (px)',12,32,16], line:['Giãn dòng',1,2.5,1.65,.05],
+    spacing:['Giãn chữ (px)',0,3,0,.1], weight:['Độ đậm',300,800,400,100],
+    font:['Phông chữ',['Mặc định','system-ui','Arial','Georgia','Roboto','Inter','Nunito']],
+    align:['Căn chữ',['Mặc định','Trái','Giữa','Đều hai bên']]
+  },
+  'Bố cục': {
+    width:['Chiều rộng (px)',600,1600,780,10],
+    density:['Mật độ',['Tiêu chuẩn','Thu gọn','Rộng rãi']],
+    gap:['Giữa các câu (px)',8,48,16], options:['Giữa đáp án (px)',4,24,12],
+    columns:['Đáp án',['Tự động','Một cột','Hai cột']],
+    noClock:['Ẩn đồng hồ làm bài'], noProgress:['Ẩn thanh tiến trình']
+  },
+  'Âm thanh': {},
+  'Tập trung': {
+    quiet:['Ẩn gợi ý phím khi làm bài'], dim:['Làm mờ câu khác khi chọn câu'],
+    work:['Thời gian học (phút)',1,120,25], rest:['Nghỉ (phút)',1,30,5],
+    eye:['Nhắc nghỉ mắt (phút, 0 để tắt)',0,60,0]
+  },
+  'Làm bài': { advance:['Tự chuyển câu đơn (giây, 0 để tắt)',0,5,0,.5] },
+  'Phím tắt': {
+    disabled:['Tắt phím tắt học tập'],
+    music:['Phát / dừng nhạc',['P','M','K','U']],
+    focus:['Bật / tắt tối giản',['Q','T','J','H']]
+  },
+  'Hồ sơ': {}
+};
+const schema = Object.assign({}, ...Object.values(sections));
+function clean(data) {
+  const output = {};
+  for (const [k,[,type,max,,step=1]] of Object.entries(schema)) {
+    const v = data?.[k];
+    if (Array.isArray(type) ? type.includes(v) :
+        type === 'color' ? typeof v === 'string' && /^#[a-f0-9]{6}$/i.test(v) :
+        type === undefined ? typeof v === 'boolean' :
+        Number.isFinite(v) && v >= type && v <= max &&
+        Math.abs((v-type)/step-Math.round((v-type)/step))<1e-7) output[k] = v;
+  }
+  return output;
+}
+function read(name) {
+  try { return JSON.parse(localStorage.getItem(name)); } catch { return null; }
+}
+const savedTheme = () => {
+  try { return localStorage.getItem('thkc_theme') || getCurrentTheme(); }
+  catch { return getCurrentTheme(); }
+};
+
+export function initPreferences(dialog, form, toast) {
+  const css = document.createElement('style');
+  document.head.append(css);
+  let saved = clean(read(key)), draft = {...saved}, theme = savedTheme(), initial;
+  let image = read(key+'.image'), picture = image;
+  if (typeof image !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(image)) picture = image = '';
+  const message = document.createElement('small');
+  message.setAttribute('role','status');
+  form.querySelector('footer').before(message);
+  function report(text) { message.textContent = text; }
+  function write(name,value) {
+    try { localStorage.setItem(name,JSON.stringify(value)); return true; }
+    catch { report('Không đủ bộ nhớ hoặc trình duyệt đang chặn lưu trữ.'); return false; }
+  }
+  function paint() {
+    const d = draft, colors = palettes[d.palette];
+    const light = colors ? ['Giấy vàng','Tím'].includes(d.palette)
+      : d.mode==='Hệ thống' ? system.matches : d.mode==='Sáng' || (d.mode!=='Tối' && theme==='light');
+    root.dataset.theme = light?'light':'dark';
+    for (const [name,value] of Object.entries({quiet:d.quiet,dim:d.dim,still:d.still,'no-clock':d.noClock}))
+      root.toggleAttribute('data-'+name,!!value);
+    root.dataset.columns = String(schema.columns[1].indexOf(d.columns));
+    const rules = [];
+    const set = (selector,prop,value) => {
+      if (value!=null) rules.push(selector+'{'+prop+':'+value+'!important}');
+    };
+    const token = (name,value) => set(':root','--'+name,value);
+    const px = n => n==null ? null : n+'px';
+    colors?.forEach((v,i)=>token(['c-bg','c-bg-elevated','c-surface'][i],v));
+    if(d.accent) {
+      const mix = 'color-mix(in srgb,'+d.accent+' 55%,'+(light?'black':'white')+')';
+      for(const name of ['primary','primary-hover','primary-text','accent']) token('c-'+name,mix);
+      token('c-primary-soft','color-mix(in srgb,'+d.accent+' 15%,transparent)');
+      token('c-text-invert',light?'white':'black');
+    }
+    if(d.contrast) for(const n of ['text','text-muted','text-faint','border-strong']) token('c-'+n,light?'black':'white');
+    for(const n of ['sm','md','lg','xl']) token('radius-'+n,px(d.radius));
+    if(picture) {
+      set('body::before','content','""');
+      rules.push('body::before{position:fixed;inset:0;pointer-events:none;z-index:-1;background:center/cover url("'+picture+'");opacity:'+((d.opacity??35)/100)+';filter:blur('+(d.blur??0)+'px)}');
+    }
+    set(':root','font-size',px(d.base));
+    if(d.font && d.font!=='Mặc định') token('font-sans',d.font+',system-ui,sans-serif');
+    const q='.question-card__body', a='.option__text,.tf-row__text', e='.accordion__text';
+    set(q,'font-size',px(d.question)); set(a,'font-size',d.linked&&!d.question?'var(--fs-md)':px(d.linked?d.question:d.answer));
+    set(e,'font-size',px(d.explanation));
+    for (const [prop,v] of Object.entries({'line-height':d.line,'font-weight':d.weight,'letter-spacing':px(d.spacing),
+      'text-align':[null,'left','center','justify'][schema.align[1].indexOf(d.align)]})) set([q,a,e].join(','),prop,v);
+    token('container-max',px(d.width)); token('option-gap',px(d.options));
+    set('#quiz-container','gap',px(d.gap)); set('.question-card__options','gap',px(d.options));
+    if (d.density==='Thu gọn'||d.density==='Rộng rãi') set('.question-card,.panel', 'padding', d.density==='Thu gọn'?'12px':'24px');
+    if(d.noProgress) set('#screen-quiz .progress','display','none');
+    css.textContent = rules.join('\n');
+  }
+  system.addEventListener('change',paint);
+  document.addEventListener('click',event=>{
+    if (!event.target.closest?.('[data-action="toggle-theme"]')) return;
+    theme=getCurrentTheme();
+    delete saved.mode; delete saved.palette;
+    draft={...saved}; write(key,saved); paint();
+  });
+  const quiz = form.querySelector('.modal__body');
+  const main = document.createElement('div');
+  main.className='pref-main';
+  quiz.before(main);
+  const nav = document.createElement('nav');
+  nav.setAttribute('aria-label','Nhóm cài đặt');
+  main.append(nav);
+  const pages={}, controls={};
+  function button(parent,title,handler) {
+    const b=document.createElement('button');
+    b.type='button'; b.textContent=title; b.onclick=handler; parent.append(b);
+    return b;
+  }
+  function show(name) {
+    Object.entries(pages).forEach(([n,{pane,tab}])=>{
+      pane.hidden=n!==name; tab.setAttribute('aria-current',String(n===name));
+    });
+    pages[name].pane.scrollTop=0;
+    report('');
+  }
+  const sync = () => {
+    for(const fn of Object.values(controls)) fn();
+    paint();
+  };
+  for(const [name,fields] of Object.entries(sections)) {
+    const pane = name==='Làm bài'?quiz:document.createElement('section');
+    if(pane!==quiz) pane.className='pref-pane';
+    const tab=button(nav,name,()=>show(name));
+    pages[name]={pane,tab}; main.append(pane);
+    if(name==='Văn bản') pane.innerHTML='<div class="pref-preview"><small>XEM TRƯỚC</small><strong class="question-card__body">Thủ đô của Việt Nam là gì?</strong><span class="option__text">A. Hà Nội</span><span class="accordion__text">Hà Nội là thủ đô của Việt Nam.</span></div><small>Cỡ riêng trên thiết bị ưu tiên hơn cỡ chữ đồng bộ. Phông chữ cần có sẵn trên máy.</small>';
+    if(name==='Giao diện') pane.innerHTML='<small>Lưu riêng trên trình duyệt này. Chủ đề màu có chế độ sáng hoặc tối riêng.</small>';
+    if(name==='Phím tắt') pane.innerHTML='<small>Trong bài • 1–4 chọn đáp án, A/D hoặc ←/→ chuyển câu, F đánh dấu. Esc đóng cài đặt.</small>';
+    for(const [k,[label,type,max,def,step=1]] of Object.entries(fields)) {
+      const row=document.createElement('div');
+      row.className='pref-row'; pane.append(row);
+      const title=document.createElement('span'); title.textContent=label; row.append(title);
+      const select=Array.isArray(type);
+      const input=document.createElement(select?'select':'input');
+      input.setAttribute('aria-label',label);
+      if(select) for(const opt of type) input.add(new Option(opt,opt));
+      else input.type=type===undefined?'checkbox':type==='color'?'color':'range';
+      let num;
+      if(input.type==='range') {
+        title.style.width='100%';
+        Object.assign(input,{min:type,max,step});
+        num=input.cloneNode(); num.type='number'; num.setAttribute('aria-label',label+' • nhập số');
+        num.onchange=()=>{ input.value=num.value||String(def); input.oninput(); };
+        button(row,'−',()=>{ input.stepDown(); input.oninput(); }).setAttribute('aria-label','Giảm '+label);
+        row.append(input);
+        button(row,'+',()=>{ input.stepUp(); input.oninput(); }).setAttribute('aria-label','Tăng '+label);
+        row.append(num);
+        button(row,'↺',()=>{delete draft[k];sync();}).setAttribute('aria-label','Đặt lại '+label);
+      } else row.append(input);
+      controls[k]=()=>{
+        if(input.type==='checkbox') input.checked=!!draft[k];
+        else {
+          const desktop=matchMedia('(min-width:768px)').matches;
+          const fallback=k==='question'&&desktop?18:k==='width'&&desktop?(innerWidth>=1024?1120:920):def;
+          input.value=draft[k]??(select?type[0]:fallback??'#10b981');
+        }
+        if(num) num.value=input.value;
+      };
+      input.oninput=()=>{
+        draft[k]=input.type==='checkbox'?input.checked:num?Number(input.value):input.value;
+        if(k==='mode') { delete draft.palette; controls.palette(); }
+        if(num) num.value=input.value;
+        paint();
+      };
+    }
+    if(Object.keys(fields).length) button(pane,'Đặt lại '+name.toLowerCase()+' trên máy',()=>{
+      for(const k in fields) delete draft[k];
+      if(name==='Giao diện') picture='';
+      sync();
+    });
+  }
+
+  const upload = document.createElement('input');
+  upload.type='file'; upload.accept='image/png,image/jpeg,image/webp';
+  upload.setAttribute('aria-label','Ảnh nền');
+  const design=pages['Giao diện'].pane;
+  design.append('Ảnh nền • PNG, JPEG, WebP tối đa 1 MB',upload);
+  upload.onchange=()=>{
+    const file=upload.files[0];
+    upload.value='';
+    if(!file) return;
+    if(file.size>1048576||!/^image\/(png|jpeg|webp)$/.test(file.type)) return report('Ảnh không hợp lệ hoặc quá lớn.');
+    const reader=new FileReader();
+    reader.onload=()=>{ if(dialog.open) {picture=reader.result; paint();} };
+    reader.readAsDataURL(file);
+  };
+  button(design,'Bỏ ảnh nền',()=>{picture=''; paint();});
+  const profiles=pages['Hồ sơ'].pane;
+  profiles.innerHTML='<small>Hồ sơ gồm giao diện, văn bản, bố cục, tập trung và phím tắt. Không chứa nhạc, ảnh hay dữ liệu tài khoản. Quản lý hồ sơ có hiệu lực ngay.</small><input maxlength="50" placeholder="Tên hồ sơ" aria-label="Tên hồ sơ"><select aria-label="Hồ sơ"></select>';
+  const title=profiles.querySelector('input'), list=profiles.querySelector('select');
+  const bank = new Map(Object.entries(read(key+'.profiles')||{}));
+  const refresh=()=>list.replaceChildren(...Array.from(bank.keys(),name=>new Option(name,name)));
+  refresh();
+  button(profiles,'Lưu thành hồ sơ',()=>{
+    const n=title.value.trim();
+    if(!n) return report('Nhập tên hồ sơ.');
+    if(bank.has(n)&&!confirm('Thay thế hồ sơ này?')) return;
+    bank.set(n,{...draft});
+    if(write(key+'.profiles',Object.fromEntries(bank))) { refresh(); list.value=n; report('Đã lưu hồ sơ.'); }
+  });
+  button(profiles,'Xem thử hồ sơ',()=>{if(list.value){draft=clean(bank.get(list.value));sync();report('Chọn Lưu cài đặt để áp dụng.');}});
+  button(profiles,'Xóa hồ sơ',()=>{
+    if(list.value&&confirm('Xóa hồ sơ đã chọn?')) {bank.delete(list.value);write(key+'.profiles',Object.fromEntries(bank));refresh();}
+  });
+  button(profiles,'Xuất tùy chỉnh JSON',()=>{
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([JSON.stringify(draft)],{type:'application/json'}));
+    a.download='ontap.json'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  });
+  const file=document.createElement('input');
+  file.type='file';file.accept='.json';profiles.append('Nhập tùy chỉnh JSON',file);
+  file.onchange=async()=>{
+    try {
+      const f=file.files[0]; file.value='';
+      if(!f||f.size>32000) throw Error();
+      const data=JSON.parse(await f.text());
+      if(!data||Array.isArray(data)||typeof data!=='object'||Object.keys(data).length!==Object.keys(clean(data)).length) throw Error();
+      if(dialog.open){draft=clean(data);sync();report('Chọn Lưu cài đặt để áp dụng.');}
+    } catch {report('Tệp cấu hình không hợp lệ.');}
+  };
+  const dock=document.createElement('aside');
+  dock.className='study-dock pref-row';dock.hidden=true;document.body.append(dock);
+  const clock=document.createElement('button'); clock.type='button'; clock.hidden=true; dock.append(clock);
+  const audio=initStudyAudio(pages['Âm thanh'].pane,dock,report);
+  const focus=pages['Tập trung'].pane;
+  let timer;
+  const info=document.createElement('small'); focus.append(info);
+  function stop() {
+    clearInterval(timer); clock.hidden=true; audio.update(); info.textContent='Đồng hồ học độc lập với giờ thi. Hẹn giờ có hiệu lực ngay.';
+  }
+  stop();
+  function start(countUp) {
+    stop();
+    let from=Date.now(), resting=false, eye=0;
+    const work=draft.work||25, rest=draft.rest||5, remind=draft.eye;
+    function tick() {
+      let seconds=Math.floor((Date.now()-from)/1000);
+      if(!countUp && seconds>=(resting?rest:work)*60) {
+        resting=!resting; from=Date.now();seconds=eye=0;
+        toast?.(resting?'Đến giờ nghỉ. Đồng hồ thi vẫn chạy.':'Tiếp tục học.','info');
+      }
+      if(!resting&&remind&&seconds-eye>=remind*60) {eye=seconds; toast?.('Hãy nhìn ra xa để mắt nghỉ ngơi.','info');}
+      const t=countUp?seconds:(resting?rest:work)*60-seconds;
+      clock.textContent=info.textContent=(resting?'Nghỉ ':'Học ')+Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
+    }
+    clock.hidden=false;dock.hidden=false;tick();timer=setInterval(tick,1000);
+  }
+  button(focus,'Bắt đầu Pomodoro',()=>start(false));
+  button(focus,'Bắt đầu đếm xuôi',()=>start(true));
+  button(focus,'Dừng đồng hồ học',stop);
+  button(focus,'Bật / tắt toàn màn hình',async()=>{
+    try { if(document.fullscreenElement) await document.exitFullscreen(); else await root.requestFullscreen(); }
+    catch {report('Trình duyệt chưa hỗ trợ toàn màn hình.');}
+  });
+  clock.onclick=()=>{document.querySelector('[data-action="open-settings"]')?.click();show('Tập trung');};
+  window.addEventListener('keydown',e=>{
+    if(saved.disabled||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||document.querySelector('dialog[open],.modal:not(dialog):not([hidden])')||e.target.closest?.('input,textarea,select,[contenteditable]')) return;
+    if(e.key.toUpperCase()===(saved.music||'P')) audio.toggle();
+    if(e.key.toUpperCase()===(saved.focus||'Q')) root.toggleAttribute('data-quiet');
+  });
+  const snapshot=()=>JSON.stringify([...new FormData(form)]);
+  form.addEventListener('preferences-open',()=>{
+    initial=snapshot();draft={...saved};picture=image;sync();show('Giao diện');
+  });
+  dialog.addEventListener('close',()=>{ draft={...saved}; picture=image; paint(); });
+  function apply() {
+    root.toggleAttribute('data-disable-keys',!!saved.disabled);
+    root.dataset.advance=saved.advance||0;
+    paint();
+  }
+  apply();
+  return {
+    quizChanged:()=>snapshot()!==initial,
+    commit() {
+      if(picture!==image&&!write(key+'.image',picture)) return false;
+      if(!write(key,draft)) return false;
+      image=picture; saved={...draft}; apply();
+      applyTheme(getCurrentTheme());
+      return true;
+    }
+  };
+}

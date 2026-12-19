@@ -11,6 +11,7 @@
 - service-worker.js (cache/offline; bump cache version when assets change)
 
 ## Modules
+- `js/ui/preferences.js`, `css/preferences.css` — cài đặt thiết bị, hồ sơ, giao diện, bộ đếm học. `js/ui/study-audio.js` — Web Audio và thư viện IndexedDB riêng. Cả hai khởi tạo từ `js/ui/settings-modal.js`.
 - js/core/: ai-config, dom, firebase, router, state, storage
 - js/quiz/: controller, grader, renderer, shuffle
 - js/services/: auth, classroom, data, history, profile, offline, audit, ai-diagnostic,

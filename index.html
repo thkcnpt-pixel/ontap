@@ -87,6 +87,7 @@
   <link rel="stylesheet" href="css/base.css" />
   <link rel="stylesheet" href="css/layout.css" />
   <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/preferences.css" />
 </head>
 
 <body>
@@ -457,7 +458,7 @@
                 <label for="step3-time" class="form__label">
                   Thời gian làm bài: <strong><output id="step3-time-output" for="step3-time">15</output> phút</strong>
                 </label>
-                <input type="range" id="step3-time" min="0" max="180" step="5" value="15" class="range" />
+                <input type="range" id="step3-time" min="0" max="180" step="1" value="15" class="range" />
                 <p class="form__hint">Kéo về 0 để làm bài không giới hạn thời gian.</p>
               </div>
 
@@ -616,6 +617,7 @@
     <section id="screen-result" class="screen" data-screen="result" hidden>
       <header class="topbar">
         <h1 class="topbar__heading">Kết quả</h1>
+        <button type="button" class="btn btn--ghost btn--sm" data-action="open-settings">Cài đặt</button>
       </header>
 
       <main class="container">
@@ -1683,7 +1685,7 @@
   <dialog id="settings-dialog" class="modal" aria-labelledby="settings-title">
     <form id="settings-form" class="modal__content" method="dialog">
       <header class="modal__header">
-        <h2 id="settings-title">Cài đặt làm bài</h2>
+        <h2 id="settings-title">Cài đặt</h2>
         <button type="button" class="icon-btn" data-action="close-settings" aria-label="Đóng" title="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
       </header>
 
@@ -1692,7 +1694,8 @@
           <label for="set-time" class="form__label">
             Thời gian làm bài: <strong><output id="set-time-output" for="set-time">15</output> phút</strong>
           </label>
-          <input type="range" id="set-time" name="timeLimit" min="0" max="180" step="5" value="15" class="range" />
+          <input type="range" id="set-time" name="timeLimit" min="0" max="180" step="1" value="15" class="range" />
+          <input type="number" id="set-minutes" min="0" max="180" class="input" aria-label="Nhập số phút làm bài" />
           <p class="form__hint">Đặt 0 để làm bài không giới hạn thời gian.</p>
         </div>
 

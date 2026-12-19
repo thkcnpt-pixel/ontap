@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.9.21';
+const CACHE_VERSION = 'thkc-quiz-v5.10.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -31,6 +31,9 @@ const CORE_SHELL_ASSETS = [
   './css/base.css',
   './css/layout.css',
   './css/components.css',
+  './css/preferences.css',
+  './js/ui/preferences.js',
+  './js/ui/study-audio.js',
 
   // JS Core
   './js/app.js',

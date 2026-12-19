@@ -107,6 +107,7 @@ export function initQuizController({ confirm, toast } = {}) {
 
   // Hỗ trợ phím tắt trên máy tính: 1-4 chọn A-D (Phần I), A/← câu trước, D/→ câu tiếp, F gắn cờ
   window.addEventListener('keydown', (e) => {
+    if (document.documentElement.hasAttribute('data-disable-keys')) return;
     const quizScreen = document.getElementById('screen-quiz');
     if (document.body.dataset.screen !== 'quiz' || !quizScreen || quizScreen.hidden) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
@@ -653,6 +654,7 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
     quiz.checked[questionKey] = true;
     saveQuizDraft(quiz);
     const grade = gradeQuestion(question, value, { subjectId: quiz.subjectId });
+    document.dispatchEvent(new CustomEvent('study-tone', { detail: grade.isCorrect }));
     syncQuestionCardState(card, question, {
       userAnswer: value,
       revealed: true,
@@ -662,6 +664,7 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
       subjectId: quiz.subjectId,
     });
   } else {
+    if (question.type === 'mcq' || meta.commit) document.dispatchEvent(new CustomEvent('study-tone'));
     syncQuestionCardState(card, question, {
       userAnswer: value,
       revealed: false,
@@ -671,8 +674,19 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
     });
   }
 
+  const delay = Number(document.documentElement.dataset.advance);
+  if (delay > 0 && question.type === 'mcq' && getQuizViewMode() === 'single') {
+    clearTimeout(advanceTimer);
+    advanceTimer = setTimeout(() => {
+      if (getState('quiz') === quiz && !quiz.submitted && quiz.currentIndex === qIdx &&
+          document.body.dataset.screen === 'quiz' && !document.querySelector('dialog[open]') &&
+          getQuizViewMode() === 'single' && !document.hidden) nextQuestion();
+    }, delay * 1000);
+  }
   updateProgressUI();
 }
+
+let advanceTimer;
 
 /**
  * Áp lại cài đặt ngay khi người dùng chỉnh Popup Cài đặt giữa lúc đang làm bài.

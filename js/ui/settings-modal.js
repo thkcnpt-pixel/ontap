@@ -10,6 +10,7 @@
 import { getState, subscribe } from '../core/state.js';
 import { saveSettings } from '../services/profile.service.js';
 import { applyLiveSettingsToQuiz } from '../quiz/controller.js';
+import { initPreferences } from './preferences.js';
 
 let initialized = false;
 /** @type {((msg: string, type?: string) => void)|null} */
@@ -28,6 +29,12 @@ export function initSettingsModal({ toast } = {}) {
   const form = /** @type {HTMLFormElement} */ (document.getElementById('settings-form'));
   const timeInput = /** @type {HTMLInputElement} */ (document.getElementById('set-time'));
   const timeOutput = /** @type {HTMLOutputElement} */ (document.getElementById('set-time-output'));
+  const prefs = initPreferences(dialog, form, toastFn);
+  const minutes = document.getElementById('set-minutes');
+  minutes.onchange = () => {
+    timeInput.value = minutes.value || '0';
+    timeInput.dispatchEvent(new Event('input'));
+  };
 
   // Mọi nút có data-action="open-settings" (ở Topbar, Bước 3 và Header Làm bài)
   document.addEventListener('click', (e) => {
@@ -50,12 +57,20 @@ export function initSettingsModal({ toast } = {}) {
 
   // Cập nhật số phút hiển thị ngay khi kéo thanh trượt trong Popup
   timeInput?.addEventListener('input', () => {
+    minutes.value = timeInput.value;
     updateTimeLabel(Number(timeInput.value), timeOutput);
   });
 
   // Lưu cài đặt từ Popup
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const localSaved = prefs.commit();
+    if (!prefs.quizChanged()) {
+      if (!localSaved) return;
+      closeSettingsModal();
+      toastFn?.('Đã lưu trên thiết bị.', 'success');
+      return;
+    }
     const saveBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-save-settings'));
     saveBtn?.classList.add('is-loading');
 
@@ -74,7 +89,9 @@ export function initSettingsModal({ toast } = {}) {
       applyLiveSettingsToQuiz();
       closeSettingsModal();
 
-      if (status === 'synced') {
+      if (!localSaved) {
+        toastFn?.('Đã áp dụng tùy chọn làm bài. Không thể lưu tùy chỉnh thiết bị.', 'info');
+      } else if (status === 'synced') {
         toastFn?.('Đã lưu & đồng bộ cài đặt.', 'success');
       } else if (status === 'queued') {
         toastFn?.('Đã lưu cài đặt trên máy (sẽ đồng bộ khi có mạng).', 'info');
@@ -199,6 +216,7 @@ export function openSettingsModal() {
 
   if (timeInput) {
     timeInput.value = String(s.timeLimit);
+    document.getElementById('set-minutes').value = timeInput.value;
     updateTimeLabel(s.timeLimit, timeOutput);
   }
   if (shuffleQ) shuffleQ.checked = Boolean(s.shuffleQuestions);
@@ -207,6 +225,7 @@ export function openSettingsModal() {
   setRadioValue(form, 'viewMode', s.viewMode);
   setRadioValue(form, 'explainMode', s.explainMode);
   setRadioValue(form, 'fontSize', s.fontSize || 'md');
+  form.dispatchEvent(new Event('preferences-open'));
 
   document.body.classList.add('is-locked');
   if (!dialog.open) dialog.showModal();
