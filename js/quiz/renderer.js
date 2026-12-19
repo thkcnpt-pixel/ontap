@@ -125,6 +125,11 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
     optionsWrap.setAttribute('role', 'radiogroup');
     optionsWrap.setAttribute('aria-label', `Đáp án câu ${displayIndex + 1}`);
 
+    const canUseCompactGrid =
+      question.options.length === 4 &&
+      question.options.every((opt) => !opt?.image && String(opt?.text || '').trim().length <= 90);
+    optionsWrap.classList.toggle('question-card__options--grid', canUseCompactGrid);
+
     question.options.forEach((opt, pos) => {
       const btn = /** @type {HTMLButtonElement} */ (optTpl.content.firstElementChild.cloneNode(true));
       const optIndex = Number.isInteger(opt?.index) ? opt.index : pos;
@@ -132,9 +137,18 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
 
       const labelEl = btn.querySelector('.option__label');
       const textEl = btn.querySelector('.option__text');
+      const kbdEl = /** @type {HTMLElement|null} */ (btn.querySelector('.option__kbd'));
 
       labelEl.textContent = String.fromCharCode(65 + pos); // A, B, C, D luôn theo thứ tự hiển thị
       textEl.textContent = opt.text || '';
+      if (kbdEl) {
+        if (pos < 4) {
+          kbdEl.textContent = String(pos + 1);
+          btn.title = `Phím tắt: ${pos + 1}`;
+        } else {
+          kbdEl.hidden = true;
+        }
+      }
       if (opt.image && isSafeResourceUrl(opt.image)) {
         const optImg = document.createElement('img');
         optImg.className = 'option__image';

@@ -530,6 +530,112 @@ body.has-quiz-nav #screen-quiz #btn-submit {
   min-height: 50px;
 }
 
+/* Wrapper giữ nguyên luồng flex 1 cột trên mobile/tablet (<1024px) */
+.quiz-stage,
+.quiz-sidebar {
+  display: contents;
+}
+
+/* Nút Toàn màn hình: chỉ hiện trên máy tính/tablet ngang (>=768px) */
+.btn.btn-fullscreen {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .btn.btn-fullscreen {
+    display: none !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .btn.btn-fullscreen:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+}
+
+/* Bố cục làm bài toàn màn hình 2 cột trên máy tính (>=1024px) */
+@media (min-width: 1024px) {
+  #screen-quiz .smart-header {
+    padding-inline: var(--sp-6);
+  }
+
+  #screen-quiz .smart-header__row {
+    max-width: min(1400px, 96vw);
+    min-height: 44px;
+  }
+
+  #screen-quiz .smart-header__row--tools {
+    min-height: 36px;
+    gap: var(--sp-2);
+  }
+
+  .container--quiz {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    align-items: start;
+    gap: var(--sp-6);
+    max-width: min(1400px, 96vw);
+    padding: var(--sp-4) var(--sp-6) var(--sp-6);
+  }
+
+  .quiz-stage {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    min-width: 0;
+  }
+
+  .quiz-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-3);
+    min-width: 0;
+    position: sticky;
+    top: calc(var(--smart-header-h) + var(--sp-3));
+  }
+
+  .quiz-container[data-mode="single"] {
+    min-height: 0;
+  }
+
+  .quiz-nav {
+    margin-inline: 0;
+    padding: var(--sp-2) var(--sp-4);
+    border: 1px solid var(--c-border);
+    border-radius: var(--radius-lg);
+    bottom: var(--sp-3);
+    box-shadow: var(--shadow-sm);
+  }
+
+  body:not(.has-quiz-nav) #screen-quiz #btn-submit,
+  body.has-quiz-nav #screen-quiz #btn-submit {
+    position: static;
+    min-height: 48px;
+  }
+}
+
+@media (min-width: 1360px) {
+  .container--quiz {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
+
+/* Tinh gọn thêm khi bật chế độ Fullscreen trên máy tính */
+@media (min-width: 1024px) {
+  body.is-fullscreen #screen-quiz .smart-header__row,
+  body.is-fullscreen .container--quiz {
+    max-width: min(1480px, 96vw);
+  }
+
+  body.is-fullscreen .container--quiz {
+    padding-top: var(--sp-3);
+    padding-bottom: var(--sp-4);
+  }
+}
+
 /* ---------- Màn hình kết quả ---------- */
 .result-hero {
   align-items: center;

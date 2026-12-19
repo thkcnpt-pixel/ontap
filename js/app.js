@@ -289,6 +289,7 @@ function bootstrap() {
 
   // 2) Khởi tạo các module UI & Offline
   initThemeToggle();
+  initFullscreenToggle();
   initGuideModal();
   initOfflineSync();
   initSmartHeader();
@@ -317,6 +318,63 @@ function bootstrap() {
 
   // 4) Lắng nghe trạng thái xác thực Firebase
   watchAuth(handleAuthStateChange);
+}
+
+let fullscreenInitialized = false;
+
+function initFullscreenToggle() {
+  if (fullscreenInitialized) return;
+  fullscreenInitialized = true;
+
+  const buttons = /** @type {NodeListOf<HTMLButtonElement>} */ (
+    document.querySelectorAll('[data-action="toggle-fullscreen"]')
+  );
+  if (!buttons.length) return;
+
+  const supported = Boolean(
+    document.fullscreenEnabled &&
+    typeof document.documentElement?.requestFullscreen === 'function'
+  );
+  if (!supported) {
+    buttons.forEach((btn) => { btn.hidden = true; });
+    return;
+  }
+
+  const syncFullscreenUI = () => {
+    const isFs = Boolean(document.fullscreenElement);
+    document.body.classList.toggle('is-fullscreen', isFs);
+    const label = isFs ? 'Thoát toàn màn hình' : 'Toàn màn hình';
+    buttons.forEach((btn) => {
+      btn.setAttribute('aria-pressed', isFs ? 'true' : 'false');
+      btn.setAttribute('aria-label', label);
+      btn.title = label;
+      const enterIcon = btn.querySelector('.btn-fullscreen__icon-enter');
+      const exitIcon = btn.querySelector('.btn-fullscreen__icon-exit');
+      const textEl = btn.querySelector('.btn-fullscreen__label');
+      if (enterIcon) enterIcon.hidden = isFs;
+      if (exitIcon) exitIcon.hidden = !isFs;
+      if (textEl) textEl.textContent = label;
+    });
+  };
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      try {
+        if (!document.fullscreenElement) {
+          const p = document.documentElement.requestFullscreen();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } else if (typeof document.exitFullscreen === 'function') {
+          const p = document.exitFullscreen();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch (_) {
+        // Trình duyệt từ chối fullscreen trong ngữ cảnh hiện tại
+      }
+    });
+  });
+
+  document.addEventListener('fullscreenchange', syncFullscreenUI);
+  syncFullscreenUI();
 }
 
 /* ==========================================================================

@@ -3615,6 +3615,111 @@ html[data-quiz-font="lg"] { --quiz-font-scale: 1.12; }
   color: var(--c-warning);
 }
 
+/* ==========================================================================
+   PHÍM TẮT & TỐI ƯU LÀM BÀI DESKTOP (>=768px / >=1024px)
+   ========================================================================== */
+.kbd-hint,
+.quiz-hotkey-bar {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .kbd-hint {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--c-border-strong);
+    background: var(--c-bg-elevated);
+    color: var(--c-text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: var(--fw-semi);
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .option__kbd {
+    margin-left: auto;
+    align-self: center;
+    opacity: 0.72;
+  }
+
+  .option:hover:not(:disabled) .option__kbd,
+  .option[aria-checked="true"] .option__kbd,
+  .option.is-selected .option__kbd {
+    opacity: 1;
+    border-color: var(--c-primary-ring);
+    color: var(--c-primary-text);
+  }
+
+  .quiz-hotkey-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2) var(--sp-4);
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--c-border);
+    border-radius: var(--radius-md);
+    background: var(--c-bg-elevated);
+    color: var(--c-text-muted);
+    font-size: var(--fs-xs);
+  }
+
+  .quiz-hotkey-bar > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1024px) {
+  #screen-quiz .question-card {
+    padding: var(--sp-4) var(--sp-6);
+    gap: var(--sp-3);
+  }
+
+  #screen-quiz .question-card__body {
+    max-width: 78ch;
+  }
+
+  #screen-quiz .question-card__image {
+    max-height: 40vh;
+  }
+
+  #screen-quiz .question-card__options--grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sp-3);
+  }
+
+  #screen-quiz .question-card__options--grid .option {
+    height: 100%;
+    align-items: center;
+  }
+
+  #screen-quiz .palette__grid {
+    grid-template-columns: repeat(auto-fill, minmax(40px, 1fr));
+    gap: 6px;
+    max-height: calc(100vh - 300px);
+    overflow-y: auto;
+  }
+
+  #screen-quiz .palette__item {
+    height: 38px;
+    min-height: 38px;
+  }
+
+  body.is-fullscreen #screen-quiz .question-card__image {
+    max-height: 44vh;
+  }
+}
+
 @media print {
   @page {
     size: A4 portrait;

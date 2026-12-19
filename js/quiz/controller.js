@@ -105,26 +105,45 @@ export function initQuizController({ confirm, toast } = {}) {
     updateProgressUI();
   });
 
-  // Hỗ trợ phím mũi tên Trái/Phải, 1-4 / A-D chọn đáp án & F gắn cờ ở chế độ Từng câu
+  // Hỗ trợ phím tắt trên máy tính: 1-4 chọn A-D (Phần I), A/← câu trước, D/→ câu tiếp, F gắn cờ
   window.addEventListener('keydown', (e) => {
-    if (document.body.dataset.screen !== 'quiz') return;
+    const quizScreen = document.getElementById('screen-quiz');
+    if (document.body.dataset.screen !== 'quiz' || !quizScreen || quizScreen.hidden) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+
     const activeEl = /** @type {HTMLElement|null} */ (document.activeElement);
-    const tag = activeEl?.tagName;
+    const targetEl = /** @type {HTMLElement|null} */ (e.target);
+    const nonTextInputTypes = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'range']);
+    const isEditable = (el) => {
+      if (!el) return false;
+      const t = el.tagName;
+      if (t === 'INPUT') {
+        const inputType = String(/** @type {HTMLInputElement} */ (el).type || 'text').toLowerCase();
+        return !nonTextInputTypes.has(inputType);
+      }
+      return t === 'TEXTAREA' || t === 'SELECT' || Boolean(el.isContentEditable);
+    };
     if (
-      tag === 'INPUT' ||
-      tag === 'TEXTAREA' ||
-      tag === 'SELECT' ||
-      activeEl?.isContentEditable ||
-      document.querySelector('dialog[open]')
+      isEditable(activeEl) ||
+      isEditable(targetEl) ||
+      document.querySelector('dialog[open], .modal:not(dialog):not([hidden]), .ggb-modal:not([hidden])')
     ) return;
-    if (getQuizViewMode() !== 'single') return;
 
-    if (e.key === 'ArrowLeft') { e.preventDefault(); prevQuestion(); return; }
-    if (e.key === 'ArrowRight') { e.preventDefault(); nextQuestion(); return; }
-
+    const code = e.code || '';
     const lowerKey = String(e.key || '').toLowerCase();
-    if (lowerKey === 'f') {
+
+    if (e.key === 'ArrowLeft' || code === 'KeyA' || lowerKey === 'a') {
+      e.preventDefault();
+      prevQuestion();
+      return;
+    }
+    if (e.key === 'ArrowRight' || code === 'KeyD' || lowerKey === 'd') {
+      e.preventDefault();
+      nextQuestion();
+      return;
+    }
+
+    if (code === 'KeyF' || lowerKey === 'f') {
       const quiz = getState('quiz');
       const curQ = quiz?.questions?.[quiz.currentIndex || 0];
       if (curQ && !quiz.submitted) {
@@ -137,14 +156,24 @@ export function initQuizController({ confirm, toast } = {}) {
       return;
     }
 
-    const keyMap = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 };
-    const optIdx = keyMap[lowerKey];
-    if (optIdx !== undefined) {
+    let optIdx = -1;
+    if (!e.shiftKey) {
+      if (code === 'Digit1' || code === 'Numpad1') optIdx = 0;
+      else if (code === 'Digit2' || code === 'Numpad2') optIdx = 1;
+      else if (code === 'Digit3' || code === 'Numpad3') optIdx = 2;
+      else if (code === 'Digit4' || code === 'Numpad4') optIdx = 3;
+      else if (e.key === '1') optIdx = 0;
+      else if (e.key === '2') optIdx = 1;
+      else if (e.key === '3') optIdx = 2;
+      else if (e.key === '4') optIdx = 3;
+    }
+
+    if (optIdx >= 0) {
       const quiz = getState('quiz');
       const curQ = quiz?.questions?.[quiz.currentIndex || 0];
       if (curQ?.type === 'mcq' && !quiz.submitted && !quiz.checked?.[curQ.key]) {
         const card = cardMap.get(curQ.key);
-        const btn = card?.querySelectorAll('.option')?.[optIdx];
+        const btn = /** @type {HTMLButtonElement|undefined} */ (card?.querySelectorAll('.option')?.[optIdx]);
         if (btn && !btn.disabled) {
           e.preventDefault();
           const origIdx = Number(btn.dataset.index);
@@ -534,9 +563,13 @@ function renderQuizScreen() {
   });
   container.appendChild(frag);
 
-  // Dựng bảng câu hỏi (Palette)
+  // Dựng bảng câu hỏi (Palette) — tự mở sẵn trên desktop để tận dụng cột phải
   const paletteEl = document.getElementById('quiz-palette');
   renderPalette(paletteEl, quiz.questions, (idx) => goToQuestion(idx, { fromPalette: true }));
+  const paletteDetails = document.querySelector('#screen-quiz .palette');
+  if (paletteDetails && window.innerWidth >= 1024) {
+    paletteDetails.setAttribute('open', '');
+  }
 
   // Áp chế độ hiển thị (Cuộn / Từng câu)
   setViewMode(settings.viewMode, { silent: true });
@@ -559,6 +592,9 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
 
   const question = quiz.questions.find((q) => q.key === questionKey);
   if (!question) return;
+
+  const qIdx = quiz.questions.indexOf(question);
+  if (qIdx >= 0) quiz.currentIndex = qIdx;
 
   // Nếu câu này đã bị khóa do chấm tức thì trước đó -> bỏ qua (kể cả câu Trả lời ngắn)
   if (quiz.checked[questionKey]) return;

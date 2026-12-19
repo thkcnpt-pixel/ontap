@@ -13,10 +13,12 @@ Chi-huy đọc phần "Quyết định đã chốt" + ~15 dòng cuối. Thợ ch
 - Phân model (gợi ý tiết kiệm): mạnh cho Chi-huy, Kỹ Sư Coder, Kỹ Sư Designer, Thợ Test Code; rẻ cho Thợ Code, Lao Công; vừa cho Thợ Test Web (cần nhìn ảnh).
 - CỔNG XÁC NHẬN (chủ dự án chốt 2026-12-12): chi-huy phải báo cáo trước khi làm và chỉ giao việc sau khi chủ dự án nói rõ "xác nhận"; áp dụng cho mọi vai, mỗi bước một lần xác nhận (trừ khi chủ dự án nói "xác nhận cả chuỗi"). Deploy/dọn dữ liệu luôn xác nhận riêng.
 - Test web mặc định chạy bản local; test web thật chỉ sau khi đã deploy.
+- Tài khoản test học sinh chuyên dụng (giữ lại dùng lâu dài, không xóa; không ghi mật khẩu vào repo): `test.hs.ontap@onluyendevbythkc.click`.
 
 ## Bẫy mới (thợ đọc trước khi code; chi-huy nối thêm 1 dòng/lỗi mới)
 - Hàm trả object bọc (`buildExamDraftFromBlueprint` → `{items:[{question,...}]}`) phải mở đúng lớp, nếu không in ra `[object Object]`.
 - Khóa chiều cao cố định + `overflow:hidden` làm mất mốc đen ở góc phiếu in; dùng chiều cao tự nhiên.
+- Các thẻ `<dialog class="modal">` trong `index.html` đóng/mở bằng thuộc tính `open`, không dùng `[hidden]`; kiểm tra modal đang mở phải dùng `dialog[open], .modal:not(dialog):not([hidden])`.
 
 ## Việc đề xuất tiếp (chưa làm)
 - Rà soát toàn bộ + đẩy bản mới lên web và Cloudflare.
@@ -53,3 +55,17 @@ Chi-huy đọc phần "Quyết định đã chốt" + ~15 dòng cuối. Thợ ch
 
 
 2026-12-13 22:33 | AI-DU-DOAN-DIEM | XONG | Cân trần điểm lịch sử theo độ khó đề (diff), hiển thị điểm ± biên độ đồng bộ 1 nguồn tính trên Trang chủ/Hồ sơ AI/Màn kết quả/lưu bài nộp, chặn bài nộp trắng 0 câu và xóa sạch mặc định 5.5đ/25% + tăng CACHE v5.9.8 | js/services/ai-diagnostic.service.js, js/ui/ai-lms-dashboard.js, js/ui/student-ai-view.js, js/quiz/controller.js, js/services/classroom.service.js, index.html, service-worker.js | Mở Trang chủ tài khoản mới kiểm tra hiện "Chưa có dữ liệu" (không nháy 5.5 đ); làm 1 bài nộp kiểm tra chuỗi điểm ± sai số khớp trên Màn kết quả, Trang chủ, Hồ sơ AI và môn chưa làm hiện "Chưa có dữ liệu"
+
+2026-12-16 11:55 | DESKTOP-FULL-HOTKEY | XONG | Tối ưu bố cục 2 cột rộng/toàn màn hình trên desktop (>=1024px, giữ nguyên mobile), thêm nút bật/tắt Fullscreen đồng bộ Esc, phím tắt 1-4 (hàng trên + Numpad) chọn A-D Phần I và A/D/←/→ chuyển câu kèm guard an toàn + gợi ý phím tắt desktop + tăng CACHE v5.9.12 | index.html, css/variables.css, css/layout.css, css/components.css, js/quiz/renderer.js, js/quiz/controller.js, js/app.js, service-worker.js | Mở bản local trên 1440x900 & 390x844: kiểm tra bố cục 2 cột desktop, nút Toàn màn hình & Esc, làm đề đủ Phần I/II/III test phím 1-4/A/D/←/→ và gõ số ô Phần III không nhảy câu, kiểm tra mobile không vỡ và 0 lỗi Console
+
+2026-12-16 18:58 | DESKTOP-FULL-HOTKEY | TEST-CODE | FAIL | Guard modal dùng `.modal:not([hidden])` luôn khớp 11 `<dialog class="modal">` chưa mở khiến 100% phím tắt bị chặn (CHẶN); `isEditable` chặn cả checkbox `#toggle-view-mode` làm phím tắt ngưng sau khi đổi chế độ Cuộn/Từng câu (NẶNG).
+
+2026-12-16 12:26 | DESKTOP-FULL-HOTKEY-FIX1 | XONG | Sửa guard modal thành dialog[open], .modal:not(dialog):not([hidden]), .ggb-modal:not([hidden]) và loại trừ input checkbox/radio/button/submit/reset/range khỏi isEditable trong js/quiz/controller.js + tăng CACHE v5.9.13 | js/quiz/controller.js, service-worker.js | Chạy lại đầy đủ phím 1–4, A/D, ←/→ ngay khi vào bài và ngay sau khi bấm công tắc Cuộn/Từng câu, kiểm tra khóa phím khi đang gõ ô Phần III hoặc mở modal
+
+2026-12-16 19:26 | DESKTOP-FULL-HOTKEY-FIX1 | TEST-CODE | PASS | kiem-tra.cjs OK (v5.9.13); 18 ca biên isEditable và 12/12 modal trong index.html đều đúng chuẩn, không còn lỗi chặn phím tắt.
+
+2026-12-18 15:20 | DESKTOP-FULL-HOTKEY-FIX1 | TEST-WEB | FAIL | Đã tạo tài khoản test học sinh và test trên http://127.0.0.1:8788: T1–T5 desktop 1440x900 PASS hoàn toàn (bố cục 2 cột rộng đẹp, phím 1–4/Numpad/A/D/←/→, công tắc Cuộn-Từng câu, guard Phần III & modal, 0 lỗi Console); T6 mobile 390x844 FAIL mức NHẸ do nút Toàn màn hình chưa ẩn trên <768px làm hàng công cụ chật và chữ xuống 2 dòng.
+
+2026-12-18 08:33 | DESKTOP-FULL-HOTKEY-FIX2 | XONG | Nâng độ ưu tiên selector `.btn.btn-fullscreen` kèm `@media (max-width: 767px) { display: none !important }` trong css/layout.css để thắng `.btn` ở components.css, ẩn hẳn nút Toàn màn hình trên mobile <768px và giữ nguyên desktop >=768px + tăng CACHE v5.9.14 | css/layout.css, service-worker.js | Mở lại màn hình làm bài ở 390x844 kiểm tra nút Toàn màn hình đã ẩn và hàng công cụ gọn 1 dòng; xác nhận trên 1440x900 nút Toàn màn hình vẫn hiện
+
+2026-12-18 15:37 | DESKTOP-FULL-HOTKEY-FIX2 | TEST-WEB | PASS | Đã kiểm lại trên http://127.0.0.1:8788 (v5.9.14): trên mobile 390x844 nút Toàn màn hình đã ẩn hoàn toàn, hàng công cụ gọn 1 dòng, không tràn ngang; trên desktop 1440x900 nút Toàn màn hình & bố cục 2 cột + phím tắt giữ nguyên, 0 lỗi Console.

@@ -224,6 +224,7 @@
           <button type="button" id="btn-switch-role" class="btn btn--ghost btn--sm" title="Chuyển sang không gian Giáo viên" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-4"/></svg> Giáo viên</button>
           <button type="button" id="btn-request-teacher" class="btn btn--ghost btn--sm" title="Gửi yêu cầu 1 chạm xin cấp quyền Giáo viên (Admin duyệt)" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg> <span id="btn-request-teacher-label">Xin quyền GV</span></button>
           <button type="button" class="btn btn--ghost btn--sm" data-action="open-guide" data-guide-mode="student" title="Hướng dẫn sử dụng cho Học sinh"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-5"/></svg> <span class="topbar-btn-label">Hướng dẫn</span></button>
+          <button type="button" id="btn-home-fullscreen" class="btn btn--ghost btn--sm btn-fullscreen" data-action="toggle-fullscreen" aria-label="Toàn màn hình" aria-pressed="false" title="Toàn màn hình"><svg class="ui-icon ui-icon--sm btn-fullscreen__icon-enter" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg><svg class="ui-icon ui-icon--sm btn-fullscreen__icon-exit" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg> <span class="topbar-btn-label btn-fullscreen__label">Toàn màn hình</span></button>
           <button type="button" class="theme-toggle-btn" data-action="toggle-theme" aria-label="Chuyển giao diện Sáng / Tối" title="Chuyển chế độ Sáng / Tối"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-1"/></svg></button>
           <button type="button" class="icon-btn" data-action="open-settings" aria-label="Cài đặt" title="Cài đặt"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-6"/></svg></button>
           <button type="button" id="btn-logout" class="icon-btn" aria-label="Đăng xuất" title="Đăng xuất"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-7"/></svg></button>
@@ -553,6 +554,7 @@
             <span class="switch__track"><span class="switch__thumb"></span></span>
             <span class="switch__label">Từng câu</span>
           </label>
+          <button type="button" id="btn-quiz-fullscreen" class="btn btn--ghost btn--sm btn-fullscreen" data-action="toggle-fullscreen" aria-label="Toàn màn hình" aria-pressed="false" title="Toàn màn hình"><svg class="ui-icon ui-icon--sm btn-fullscreen__icon-enter" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg><svg class="ui-icon ui-icon--sm btn-fullscreen__icon-exit" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg> <span class="btn-fullscreen__label">Toàn màn hình</span></button>
           <button type="button" id="btn-quiz-pause" class="icon-btn icon-btn--sm" aria-label="Tạm dừng" title="Tạm dừng đồng hồ" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
           <button type="button" class="icon-btn icon-btn--sm" data-action="open-settings" aria-label="Cài đặt" title="Cài đặt"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-6"/></svg></button>
         </div>
@@ -564,31 +566,43 @@
       </header>
 
       <main class="container container--quiz">
-        <!-- data-mode="scroll" | "single"; vùng nhận thao tác vuốt -->
-        <div id="quiz-container" class="quiz-container" data-mode="scroll" aria-live="polite">
-          <!-- renderer.js chèn các .question-card vào đây -->
+        <div class="quiz-stage">
+          <!-- data-mode="scroll" | "single"; vùng nhận thao tác vuốt -->
+          <div id="quiz-container" class="quiz-container" data-mode="scroll" aria-live="polite">
+            <!-- renderer.js chèn các .question-card vào đây -->
+          </div>
+
+          <!-- Điều hướng chế độ Từng câu -->
+          <nav id="quiz-nav" class="quiz-nav" aria-label="Điều hướng câu hỏi" hidden>
+            <button type="button" id="btn-prev" class="btn btn--ghost"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg> Câu trước <kbd class="kbd-hint" aria-hidden="true">A / ←</kbd></button>
+            <span id="quiz-position" class="quiz-nav__pos">1 / 1</span>
+            <button type="button" id="btn-next" class="btn btn--ghost"><kbd class="kbd-hint" aria-hidden="true">D / →</kbd> Câu tiếp <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+          </nav>
+
+          <!-- Gợi ý phím tắt trên máy tính (ẩn trên mobile) -->
+          <div id="quiz-hotkey-bar" class="quiz-hotkey-bar" aria-label="Phím tắt làm bài">
+            <span><kbd class="kbd-hint">1</kbd>–<kbd class="kbd-hint">4</kbd> Chọn A–D</span>
+            <span><kbd class="kbd-hint">A</kbd> / <kbd class="kbd-hint">←</kbd> Câu trước</span>
+            <span><kbd class="kbd-hint">D</kbd> / <kbd class="kbd-hint">→</kbd> Câu tiếp</span>
+            <span><kbd class="kbd-hint">F</kbd> Gắn cờ</span>
+          </div>
         </div>
 
-        <!-- Điều hướng chế độ Từng câu -->
-        <nav id="quiz-nav" class="quiz-nav" aria-label="Điều hướng câu hỏi" hidden>
-          <button type="button" id="btn-prev" class="btn btn--ghost"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg> Câu trước</button>
-          <span id="quiz-position" class="quiz-nav__pos">1 / 1</span>
-          <button type="button" id="btn-next" class="btn btn--ghost">Câu tiếp <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
-        </nav>
+        <aside class="quiz-sidebar" aria-label="Bảng câu hỏi và nộp bài">
+          <!-- Bảng số câu: nhảy nhanh tới câu bất kỳ -->
+          <details class="palette">
+            <summary class="palette__summary">Bảng câu hỏi</summary>
+            <div id="quiz-palette-filters" class="palette__filters" role="group" aria-label="Lọc bảng câu hỏi">
+              <button type="button" class="palette__filter is-active" data-filter="all" aria-pressed="true">Tất cả</button>
+              <button type="button" class="palette__filter" data-filter="unanswered" aria-pressed="false">Chưa làm</button>
+              <button type="button" class="palette__filter" data-filter="flagged" aria-pressed="false">Đã gắn cờ</button>
+            </div>
+            <div id="quiz-palette" class="palette__grid"></div>
+            <p id="quiz-palette-empty" class="palette__empty muted xsmall" hidden>Không có câu nào khớp bộ lọc.</p>
+          </details>
 
-        <!-- Bảng số câu: nhảy nhanh tới câu bất kỳ -->
-        <details class="palette">
-          <summary class="palette__summary">Bảng câu hỏi</summary>
-          <div id="quiz-palette-filters" class="palette__filters" role="group" aria-label="Lọc bảng câu hỏi">
-            <button type="button" class="palette__filter is-active" data-filter="all" aria-pressed="true">Tất cả</button>
-            <button type="button" class="palette__filter" data-filter="unanswered" aria-pressed="false">Chưa làm</button>
-            <button type="button" class="palette__filter" data-filter="flagged" aria-pressed="false">Đã gắn cờ</button>
-          </div>
-          <div id="quiz-palette" class="palette__grid"></div>
-          <p id="quiz-palette-empty" class="palette__empty muted xsmall" hidden>Không có câu nào khớp bộ lọc.</p>
-        </details>
-
-        <button type="button" id="btn-submit" class="btn btn--primary btn--block btn--lg">Nộp bài</button>
+          <button type="button" id="btn-submit" class="btn btn--primary btn--block btn--lg">Nộp bài</button>
+        </aside>
       </main>
     </section>
 
@@ -1807,6 +1821,7 @@
     <button type="button" class="option" role="radio" aria-checked="false" data-index="">
       <span class="option__label"></span>
       <span class="option__text math-content"></span>
+      <kbd class="kbd-hint option__kbd" aria-hidden="true"></kbd>
     </button>
   </template>
 
