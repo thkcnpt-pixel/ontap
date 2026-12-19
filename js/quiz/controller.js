@@ -25,7 +25,7 @@ const ERRATA_ISSUE_TYPES = Object.freeze([
   { id: 'formula_display', label: 'Lỗi hiển thị công thức / hình vẽ' },
   { id: 'wrong_answer', label: 'Nghi ngờ đáp án / lời giải' },
 ]);
-import { prepareQuizQuestions } from './shuffle.js';
+import { prepareQuizQuestions, sampleQuestionsByPartConfig } from './shuffle.js';
 import { gradeQuestion, gradeQuiz, isAnswered } from './grader.js';
 import {
   createQuestionCard,
@@ -341,6 +341,7 @@ export async function startQuiz({
   studentCode = '',
   assignedClassId = null,
   assignedClassName = '',
+  randomDrawConfig = null,
   questions,
   isRetry = false,
   isRemedial = false,
@@ -351,7 +352,33 @@ export async function startQuiz({
     shuffleQuestions: forceShuffleQuestions ? true : settings.shuffleQuestions,
     shuffleOptions: forceShuffleOptions ? true : settings.shuffleOptions,
   };
-  let prepared = prepareQuizQuestions(questions, effectiveShuffleSettings);
+
+  // Tự động kiểm tra & khôi phục bản nháp nếu học sinh lỡ F5 / tụt pin giữa giờ (trong 4 giờ)
+  const uid = getState('user')?.uid || 'anon';
+  const partsScope = Array.isArray(parts) && parts.length ? `_p${[...parts].sort().join('-')}` : '';
+  const draftScope = assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}${partsScope}`;
+  const draftKey = `thkc_quiz_draft_v1_${uid}_${draftScope}`;
+  const existingDraft = (!isRetry && !isRemedial) ? loadQuizDraft(draftKey) : null;
+
+  let sourceQuestions = questions;
+  if (
+    assignmentId &&
+    existingDraft &&
+    Array.isArray(existingDraft.drawnQuestionKeys) &&
+    existingDraft.drawnQuestionKeys.length > 0 &&
+    Array.isArray(questions)
+  ) {
+    const poolByKey = new Map(questions.map((q) => [String(q?.key || q?.id || ''), q]));
+    const restoredPool = existingDraft.drawnQuestionKeys.map((k) => poolByKey.get(String(k))).filter(Boolean);
+    if (restoredPool.length === existingDraft.drawnQuestionKeys.length) {
+      sourceQuestions = restoredPool;
+    } else {
+      sourceQuestions = sampleQuestionsByPartConfig(questions, randomDrawConfig);
+    }
+  } else if (randomDrawConfig?.enabled) {
+    sourceQuestions = sampleQuestionsByPartConfig(questions, randomDrawConfig);
+  }
+  let prepared = prepareQuizQuestions(sourceQuestions, effectiveShuffleSettings);
 
   if (!prepared.length) {
     toastFn?.('Không có câu hỏi nào trong phạm vi đã chọn.', 'warning');
@@ -366,11 +393,6 @@ export async function startQuiz({
   const durationSec = Math.max(0, limitMin || 0) * 60;
   lastInteractionAt = Date.now();
 
-  // Tự động kiểm tra & khôi phục bản nháp nếu học sinh lỡ F5 / tụt pin giữa giờ (trong 4 giờ)
-  const uid = getState('user')?.uid || 'anon';
-  const partsScope = Array.isArray(parts) && parts.length ? `_p${[...parts].sort().join('-')}` : '';
-  const draftScope = assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}${partsScope}`;
-  const draftKey = `thkc_quiz_draft_v1_${uid}_${draftScope}`;
   let restoredAnswers = {};
   let restoredChecked = {};
   let restoredFlagged = {};
@@ -382,7 +404,7 @@ export async function startQuiz({
   let forceAutoSubmit = false;
 
   if (!isRetry && !isRemedial) {
-    const draft = loadQuizDraft(draftKey);
+    const draft = existingDraft;
     if (draft && typeof draft === 'object') {
       if (
         !assignmentId &&
@@ -1074,6 +1096,7 @@ export async function submitQuiz(opts = {}) {
     isRetry: quiz.isRetry,
     isRemedial: Boolean(quiz.isRemedial),
     createdAt: Date.now(),
+    drawnQuestionKeys: quiz.questions.map((q) => String(q?.key || q?.id || '')).filter(Boolean),
     questions: quiz.questions,
     answers: { ...quiz.answers },
   };
@@ -1446,8 +1469,19 @@ function retryAllQuestions() {
 export async function viewSavedResultSnapshot(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.questions) || !snapshot.questions.length) return;
   const graded = gradeQuiz(snapshot.questions, snapshot.answers || {}, { subjectId: snapshot.subjectId });
+  const keepNum = (v, fallback) => (v !== undefined && v !== null && Number.isFinite(Number(v)) ? Number(v) : fallback);
+  const savedEarned = keepNum(snapshot.earnedPoints, graded.earnedPoints);
+  const savedMax = keepNum(snapshot.maxPoints, graded.maxPoints);
   const fullResult = {
     ...graded,
+    score: keepNum(snapshot.score, graded.score),
+    earnedPoints: savedEarned,
+    maxPoints: savedMax,
+    percent: savedMax > 0 ? Math.round((savedEarned / savedMax) * 100) : graded.percent,
+    correct: keepNum(snapshot.correct, graded.correct),
+    wrong: keepNum(snapshot.wrong, graded.wrong),
+    unanswered: keepNum(snapshot.unanswered, graded.unanswered),
+    total: keepNum(snapshot.total, graded.total),
     subjectId: snapshot.subjectId,
     subjectName: snapshot.subjectName || snapshot.subjectId,
     topicId: snapshot.topicId || null,
@@ -1510,6 +1544,9 @@ function saveQuizDraft(quiz) {
         focusLossCount: Number(quiz.focusLossCount) || 0,
         startedAt: quiz.startedAt || Date.now(),
         durationSec: quiz.durationSec || 0,
+        ...(quiz.assignmentId && Array.isArray(quiz.questions)
+          ? { drawnQuestionKeys: quiz.questions.map((q) => String(q?.key || q?.id || '')).filter(Boolean) }
+          : {}),
         ...(!quiz.assignmentId && Array.isArray(quiz.questions) && quiz.questions.length <= 60
           ? { questions: quiz.questions }
           : {}),

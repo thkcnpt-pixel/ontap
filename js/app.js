@@ -903,6 +903,7 @@ function bindHomeWizardEvents() {
 function getThpt2025Spec(subjectId) {
   if (subjectId === 'toan') return { p1: 12, p2: 4, p3: 6, min: 90 };
   if (subjectId === 'tienganh' || subjectId === 'anh') return { p1: 40, p2: 0, p3: 0, min: 50 };
+  if (subjectId === 'lichsu') return { p1: 24, p2: 4, p3: 0, min: 50 };
   return { p1: 18, p2: 4, p3: 6, min: 50 };
 }
 
@@ -1394,7 +1395,25 @@ async function refreshHomeHistory() {
       li.title = canShowScore ? 'Bấm để xem lại chi tiết bài làm' : 'Đề thi đang khóa điểm — chờ giáo viên công bố';
       li.addEventListener('click', async () => {
         try {
-          const qs = await loadQuestionsByKeys(snapshot.questionKeys);
+          const effAssignId = rec.assignmentId || snapshot.assignmentId || null;
+          let qs = Array.isArray(snapshot.questionsSnapshot) && snapshot.questionsSnapshot.length
+            ? structuredClone(snapshot.questionsSnapshot)
+            : await loadQuestionsByKeys(snapshot.questionKeys);
+          if (!qs.length && effAssignId) {
+            const { loadQuestionsForAssignment } = await import('./services/classroom.service.js');
+            const allPool = await loadQuestionsForAssignment({ id: effAssignId, isCustomTeacherExam: String(effAssignId).startsWith('texam_') }, { stripAnswersForExam: false });
+            const byKey = new Map(allPool.map((q) => [String(q.key || q.id), q]));
+            qs = snapshot.questionKeys.map((k) => byKey.get(String(k))).filter(Boolean);
+          }
+          const canRevealNow = !effAssignId || effAnsVis === 'immediate' || effAnsVis === 'instant' || (effAnsVis === 'after_release' && effReleased);
+          const missingInlineAns = qs.some((q) => q.answer === undefined && !(Array.isArray(q.statements) && q.statements.some((s) => typeof s.answer === 'boolean')));
+          if (effAssignId && canRevealNow && missingInlineAns) {
+            try {
+              const { loadCustomTeacherExamAnswerKey, mergeExamAnswerKey } = await import('./services/exam-ingest.service.js');
+              const keyDoc = await loadCustomTeacherExamAnswerKey(effAssignId);
+              if (keyDoc) qs = mergeExamAnswerKey(qs, keyDoc);
+            } catch { /* ignore */ }
+          }
           if (!qs.length) {
             showToast('Không tìm thấy câu hỏi của bài làm này.', 'warning');
             return;

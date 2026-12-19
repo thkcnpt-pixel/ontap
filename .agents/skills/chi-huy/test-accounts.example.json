@@ -1,0 +1,7 @@
+﻿{
+  "_ghi_chu": "Sao chép thành test-accounts.local.json (đã nằm trong .gitignore) rồi điền mật khẩu. KHÔNG commit mật khẩu.",
+  "localUrl": "http://127.0.0.1:8765",
+  "hocsinh": { "email": "test.hs.ontap@onluyendevbythkc.click", "password": "" },
+  "giaovien": { "email": "test.gv.ontap@onluyendevbythkc.click", "password": "", "luu_y": "Cần Admin duyệt role=teacher trên Firestore thì mới có quyền giáo viên" }
+}
+

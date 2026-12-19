@@ -212,6 +212,14 @@ export const SUBJECT_SKILL_AXES = Object.freeze({
     { id: 'ta_dochieu', label: 'Đọc hiểu văn bản dài', short: 'Đọc hiểu' },
     { id: 'ta_giaotiep', label: 'Ngữ cảnh & Giao tiếp thực tế', short: 'Ngữ cảnh' },
   ],
+  lichsu: [
+    { id: 'ls_thegioi', label: 'Thế giới trong & sau Chiến tranh lạnh', short: 'Thế giới' },
+    { id: 'ls_asean', label: 'ASEAN: Những chặng đường lịch sử', short: 'ASEAN' },
+    { id: 'ls_chongphap', label: 'CMT8 (1945) & Kháng chiến chống Pháp', short: 'Chống Pháp' },
+    { id: 'ls_chongmy', label: 'Kháng chiến chống Mỹ & Bảo vệ Tổ quốc', short: 'Chống Mỹ' },
+    { id: 'ls_doimoi', label: 'Công cuộc Đổi mới từ 1986 đến nay', short: 'Đổi mới' },
+    { id: 'ls_doingoai', label: 'Đối ngoại Việt Nam & Hồ Chí Minh', short: 'Đối ngoại' },
+  ],
 });
 
 /* --------------------------------------------------------------------------
@@ -754,6 +762,9 @@ const TOPIC_TO_AXIS = Object.freeze({
   'tienganh:NGUPHAP': 'ta_nguphap', 'tienganh:TUVUNG': 'ta_tuvung',
   'tienganh:DOCDIEN': 'ta_docdien', 'tienganh:DOCHIEU': 'ta_dochieu',
   'tienganh:SAPXEP': 'ta_sapxep', 'tienganh:GIAOTIEP': 'ta_giaotiep',
+  'lichsu:TGCT': 'ls_thegioi', 'lichsu:ASEAN': 'ls_asean',
+  'lichsu:CMT8KCCP': 'ls_chongphap', 'lichsu:KCCM': 'ls_chongmy',
+  'lichsu:DOIMOI': 'ls_doimoi', 'lichsu:DOINGOAI': 'ls_doingoai',
 });
 
 /**
@@ -1327,6 +1338,7 @@ export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, ta
     hoahoc: 'Hóa học',
     sinhhoc: 'Sinh học',
     tienganh: 'Tiếng Anh',
+    lichsu: 'Lịch sử',
     gdqp: 'GDQP & AN',
   };
 

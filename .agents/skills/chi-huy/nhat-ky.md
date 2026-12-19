@@ -1,29 +1,4 @@
-# Nhật ký Tổng Chỉ Huy (trạng thái dự án cho skill chi-huy)
-Chi-huy đọc phần "Quyết định đã chốt" + ~15 dòng cuối. Thợ chỉ NỐI THÊM dòng mới ở cuối, không viết lại file.
-
-## Quyết định đã chốt (chỉ chi-huy sửa khi chủ dự án chốt quy ước mới)
-- Xuất đề in: giữ nguyên các ô tự do (Sở, Trường, Kỳ thi, Thời gian, Mã đề, mẫu tiêu đề). Chỉ thêm 3 cách học sinh trả lời: khoanh trên đề / điền ô đầu đề / tô Phiếu Trả Lời trắc nghiệm rời (phiếu nằm riêng 1 mặt A4).
-- Phiếu tô: Số báo danh 6 cột, Mã đề 4 cột (hỗ trợ cả mã 3 số và 4 số).
-- Chi-huy chỉ ra lệnh và ghi nhận; thợ tự code, tự kiểm tra (kiem-tra.cjs), tự sửa, tự báo cáo.
-- Việc nhạy cảm (firestore.rules, cloudflare-worker, cấu trúc dữ liệu, deploy) thợ được tự làm, chủ dự án đã cho phép (2026-12-08). Chỉ cấm: xóa hàng loạt dữ liệu thật, đổi ID câu hỏi, lộ khóa bí mật, trừ khi Form ghi đích danh.
-- Quy trình: Thợ Code → Thợ Test Code (soi ruột) → Thợ Test Web (mở web thật); bỏ bước không cần (sửa chữ/màu bỏ Test Code; sửa script/Worker bỏ Test Web). Lặp lại tối đa 3 vòng.
-- Đội hình: Chi-huy (ra lệnh) + Thợ Code + Thợ Test Code + Thợ Test Web + Cô Lao Công + Kỹ Sư Coder + Kỹ Sư Designer. Cô Lao Công có chế độ QUÉT (báo cáo) và DỌN; lần đầu luôn QUÉT trước. Kỹ Sư Coder/Designer KHÔNG tự sửa: chỉ KHÁM rồi LẬP PHIẾU chi tiết cho Thợ Code (model rẻ) làm.
-- Lao Công không xóa hẳn: chuyển vào thùng rác ngoài repo `..\_ontap-thung-rac\<lô>\`, hoàn tác bằng `thung-rac.cjs hoan-tac`. Xóa hẳn chỉ khi Form ghi `ĐỔ THÙNG RÁC: có`.
-- Phiếu cho Thợ Code do Kỹ Sư lập: mỗi phiếu nhỏ (≤5 file), đã grep kiểm neo, có số đo trước/sau; chi-huy giao nguyên file phiếu, không viết lại. Đổi ảnh sang WebP chỉ do Coder lập phiếu (đụng dữ liệu), Designer chỉ đề xuất.
-- Phân model (gợi ý tiết kiệm): mạnh cho Chi-huy, Kỹ Sư Coder, Kỹ Sư Designer, Thợ Test Code; rẻ cho Thợ Code, Lao Công; vừa cho Thợ Test Web (cần nhìn ảnh).
-- CỔNG XÁC NHẬN (chủ dự án chốt 2026-12-12): chi-huy phải báo cáo trước khi làm và chỉ giao việc sau khi chủ dự án nói rõ "xác nhận"; áp dụng cho mọi vai, mỗi bước một lần xác nhận (trừ khi chủ dự án nói "xác nhận cả chuỗi"). Deploy/dọn dữ liệu luôn xác nhận riêng.
-- Test web mặc định chạy bản local; test web thật chỉ sau khi đã deploy.
-- Tài khoản test học sinh chuyên dụng (giữ lại dùng lâu dài, không xóa; không ghi mật khẩu vào repo): `test.hs.ontap@onluyendevbythkc.click`.
-
-## Bẫy mới (thợ đọc trước khi code; chi-huy nối thêm 1 dòng/lỗi mới)
-- Hàm trả object bọc (`buildExamDraftFromBlueprint` → `{items:[{question,...}]}`) phải mở đúng lớp, nếu không in ra `[object Object]`.
-- Khóa chiều cao cố định + `overflow:hidden` làm mất mốc đen ở góc phiếu in; dùng chiều cao tự nhiên.
-- Các thẻ `<dialog class="modal">` trong `index.html` đóng/mở bằng thuộc tính `open`, không dùng `[hidden]`; kiểm tra modal đang mở phải dùng `dialog[open], .modal:not(dialog):not([hidden])`.
-
-## Việc đề xuất tiếp (chưa làm)
-- Rà soát toàn bộ + đẩy bản mới lên web và Cloudflare.
-- Bổ sung câu hỏi cho Hóa (9 câu), Sinh (7), Anh (47); Toán thiếu câu Phần I/II ở một số chuyên đề (Tổ hợp, Xác suất).
-
+﻿# Nhật ký (chỉ NỐI THÊM ở cuối, mỗi dòng ≤200 ký tự; KHÔNG đọc cả file, tra bằng Select-String). Quyết định/bẫy ở quyet-dinh.md.
 ## Nhật ký (nối thêm ở cuối)
 2026-12-08 22:10 | XUAT-DE-OMR | XONG | Bốc đề theo cấu trúc chương/loại câu/độ khó + 3 chế độ trả lời + phiếu tô OMR rời 1 mặt A4 | teacher-print-studio.js, exam-print.service.js, index.html, service-worker.js (CACHE v5.9.1) | CHƯA TEST TAY: in thử PDF/Word thật, kiểm tra phiếu vừa 1 mặt A4
 2026-12-08 22:18 | CACHE-BUMP | CẦN-LÀM | kiem-tra.cjs báo: exam-print.service.js và teacher-print-studio.js được vá SAU lần tăng v5.9.1 → cần tăng CACHE_VERSION lên v5.9.2 trước khi deploy | service-worker.js (chỉ đổi số phiên bản) | thợ tự làm ở việc kế tiếp
@@ -69,3 +44,22 @@ Chi-huy đọc phần "Quyết định đã chốt" + ~15 dòng cuối. Thợ ch
 2026-12-18 08:33 | DESKTOP-FULL-HOTKEY-FIX2 | XONG | Nâng độ ưu tiên selector `.btn.btn-fullscreen` kèm `@media (max-width: 767px) { display: none !important }` trong css/layout.css để thắng `.btn` ở components.css, ẩn hẳn nút Toàn màn hình trên mobile <768px và giữ nguyên desktop >=768px + tăng CACHE v5.9.14 | css/layout.css, service-worker.js | Mở lại màn hình làm bài ở 390x844 kiểm tra nút Toàn màn hình đã ẩn và hàng công cụ gọn 1 dòng; xác nhận trên 1440x900 nút Toàn màn hình vẫn hiện
 
 2026-12-18 15:37 | DESKTOP-FULL-HOTKEY-FIX2 | TEST-WEB | PASS | Đã kiểm lại trên http://127.0.0.1:8788 (v5.9.14): trên mobile 390x844 nút Toàn màn hình đã ẩn hoàn toàn, hàng công cụ gọn 1 dòng, không tràn ngang; trên desktop 1440x900 nút Toàn màn hình & bố cục 2 cột + phím tắt giữ nguyên, 0 lỗi Console.
+2026-12-19 12:15 | THEM-MON-LICHSU | XONG | Dựng khung môn Lịch sử (lichsu, 0 câu) cho HS/GV/AI, tăng CACHE_VERSION v5.9.15 | taxonomy.json, data.service.js, teacher-lms-view.js | Test Web soi 0 câu
+
+2026-12-19 | THEM-MON-LICHSU | TEST-CODE | PASS | 7 môn/6 chuyên đề lichsu khớp, 0 lỗi chặn/nặng, 3 góp ý nhẹ (regex DOINGOAI, toast 0 câu, guide-modal cũ)
+
+2026-12-19 | THEM-MON-LICHSU | TEST-WEB | PASS | Đủ 7 thẻ môn desktop/mobile, Lịch sử 0 câu & Teacher Studio OK, 0 lỗi Console/Network, 1 lỗi nhẹ cắt nhãn trục Radar Lịch sử
+2026-12-19 12:40 | THEM-MON-LICHSU-FIX1 | XONG | Rút gọn nhãn Radar lịch sử & sửa regex KCCM, tăng CACHE_VERSION v5.9.16 | ai-diagnostic.service.js, exam-ingest.service.js | Test Web soi Radar
+2026-12-19 13:28 | QUAN-LY-DE-LINH-HOAT | XONG | KHÁM + lập 4 phiếu sửa đề đã đăng, giao lớp/thu hồi/tự do & rút câu ngẫu nhiên theo phần | bao-cao/coder-20261219.md, phieu-CODER-20261219-01..04.md | Giao /tho-code chạy tuần tự phiếu 01→04
+2026-12-19 20:40 | CODER-20261219-01 | XONG | Rules đề tự do/thu hồi + khóa drawnQuestionKeys & 4 hàm rút câu shuffle.js | firestore.rules, js/quiz/shuffle.js | Test Web: không
+2026-12-19 20:41 | QUAN-LY-DE-LINH-HOAT | TẠM DỪNG | Đã xong KHÁM + Phiếu 01/04 (kiem-tra OK, v5.9.17); dừng sạch trước Phiếu 02 | Làm tiếp: phieu-CODER-20261219-02→03→04 → Test Code → Test Web
+2026-12-19 13:50 | CODER-20261219-02 | XONG | Thêm updatePublishedTeacherExam, updateAssignmentDistribution, đề tự do & drawnQuestionKeys | exam-ingest, classroom, SW v5.9.18 | Test Code
+
+2026-12-19 13:55 | CODER-20261219-03 | XONG | Rút câu ngẫu nhiên+giữ F5, questionsSnapshot, kiểm quyền live & đề tự do (v5.9.19) | controller,history,app,ai-lms,sw | Test Code+Web sau P04
+
+2026-12-19 20:55 | CODER-20261219-04 | XONG | UI sửa đề đã đăng, Giao lớp/Tự do, rút ngẫu nhiên & thống kê/CSV (v5.9.20) | index.html, teacher-lms-view.js, sw | Test Code & Web
+2026-12-19 20:59 | QUAN-LY-DE-LINH-HOAT | TEST-CODE | FAIL | 3 lỗi NẶNG (CSV %, approvalStatus đề lớp+tự do, sửa đề private tự bật tự do) + 1 NHẸ (batch.update lớp đã xóa)
+
+2026-12-19 21:10 | QUAN-LY-DE-LINH-HOAT-FIX1 | XONG | Sửa 4 lỗi CSV rút câu, duyệt HS ngoài lớp, giữ private sửa đề, lọc lớp xóa trước arrayRemove (v5.9.21) | 5 file | Test Code v2 + Test Web
+2026-12-19 21:05 | QUAN-LY-DE-LINH-HOAT | TEST-CODE | PASS | Đã xác minh sửa sạch 4/4 lỗi (CSV %, approvalStatus, sửa đề private, lớp đã xóa); kiem-tra OK v5.9.21
+2026-12-19 21:11 | QUAN-LY-DE-LINH-HOAT | TEST-WEB | PASS | UI local 127.0.0.1:8765 đạt (0 lỗi Console/404, rút câu/kẹp biên/sửa câu mượt); chưa test ghi Firestore thật do rules chưa deploy; 1 lỗi nhẹ tràn ngang mobile ở danh sách câu Studio

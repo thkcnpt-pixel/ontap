@@ -41,6 +41,7 @@ import { isOnline, withTimeout, enqueue, registerFlusher } from './offline.servi
 import { loadQuestions, loadQuestionsByKeys } from './data.service.js';
 import { inferCognitiveLevel, inferSkillAxisId } from './ai-diagnostic.service.js';
 import { gradeQuiz } from '../quiz/grader.js';
+import { normalizeRandomDrawConfig } from '../quiz/shuffle.js';
 import {
   stripQuestionAnswers,
   buildExamAnswerKeyMap,
@@ -996,7 +997,53 @@ export function getAssignmentClassIds(exam) {
   return out.slice(0, 20);
 }
 
-export function normalizeAssignmentClassScope({ classId = null, classIds = null } = {}) {
+export function isAssignmentFreeOpen(exam) {
+  if (!exam || typeof exam !== 'object') return false;
+  if (typeof exam.allowFreeAccess === 'boolean') return exam.allowFreeAccess;
+  return getAssignmentClassIds(exam).length === 0 && exam.assignmentScope !== 'private';
+}
+
+export function getEffectiveAssignmentQuestionCount(exam) {
+  const poolCount = Number(exam?.questionCount) || (Array.isArray(exam?.questionKeys) ? exam.questionKeys.length : 0);
+  const cfg = exam?.randomDrawConfig;
+  if (cfg && typeof cfg === 'object' && cfg.enabled) {
+    const drawSum = (Math.max(0, Number(cfg.part1) || 0) + Math.max(0, Number(cfg.part2) || 0) + Math.max(0, Number(cfg.part3) || 0));
+    if (drawSum >= 1 && (poolCount === 0 || drawSum <= poolCount)) return drawSum;
+  }
+  return poolCount;
+}
+
+export function invalidateTeacherExamCaches(examId) {
+  const clean = String(examId || '').trim();
+  if (!clean) return;
+  teacherQuestionsCache.delete(clean);
+  examSecretKeysCache.delete(clean);
+}
+
+export function syncUpdatedAssignmentToLocalCache(assignmentDoc, addedClassIds = [], removedClassIds = []) {
+  if (!assignmentDoc?.id) return;
+  invalidateTeacherExamCaches(assignmentDoc.id);
+  if (assignmentDoc.customExamRef) invalidateTeacherExamCaches(assignmentDoc.customExamRef);
+  const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  const idx = localExams.findIndex((e) => e.id === assignmentDoc.id);
+  if (idx >= 0) localExams[idx] = { ...localExams[idx], ...assignmentDoc };
+  else localExams.unshift(assignmentDoc);
+  writeLocalCache(LOCAL_ASSIGNMENTS_KEY, localExams);
+
+  if (addedClassIds.length || removedClassIds.length) {
+    const localClasses = readLocalCache(LOCAL_CLASSES_KEY, []);
+    const nextClasses = localClasses.map((cls) => {
+      const prevIds = Array.isArray(cls.assignmentIds) ? [...cls.assignmentIds] : [];
+      let nextIds = prevIds;
+      if (addedClassIds.includes(cls.id) && !nextIds.includes(assignmentDoc.id)) nextIds.push(assignmentDoc.id);
+      if (removedClassIds.includes(cls.id)) nextIds = nextIds.filter((id) => id !== assignmentDoc.id);
+      return nextIds === prevIds ? cls : { ...cls, assignmentIds: nextIds };
+    });
+    writeLocalCache(LOCAL_CLASSES_KEY, nextClasses);
+  }
+}
+
+export function normalizeAssignmentClassScope({ classId = null, classIds = null, allowFreeAccess = null } = {}) {
   const list = [];
   if (Array.isArray(classIds)) {
     classIds.forEach((id) => {
@@ -1007,13 +1054,29 @@ export function normalizeAssignmentClassScope({ classId = null, classIds = null 
   const single = String(classId || '').trim();
   if (single && !list.includes(single)) list.push(single);
   const limited = list.slice(0, 20);
+  const effectiveAllowFree = typeof allowFreeAccess === 'boolean' ? allowFreeAccess : (limited.length === 0);
   if (limited.length === 0) {
-    return { classId: null, classIds: [], assignmentScope: 'free' };
+    return {
+      classId: null,
+      classIds: [],
+      assignmentScope: effectiveAllowFree ? 'free' : 'private',
+      allowFreeAccess: effectiveAllowFree,
+    };
   }
   if (limited.length === 1) {
-    return { classId: limited[0], classIds: limited, assignmentScope: 'single_class' };
+    return {
+      classId: limited[0],
+      classIds: limited,
+      assignmentScope: 'single_class',
+      allowFreeAccess: effectiveAllowFree,
+    };
   }
-  return { classId: null, classIds: limited, assignmentScope: 'multi_class' };
+  return {
+    classId: null,
+    classIds: limited,
+    assignmentScope: 'multi_class',
+    allowFreeAccess: effectiveAllowFree,
+  };
 }
 
 export async function createOnlineAssignment({
@@ -1023,6 +1086,7 @@ export async function createOnlineAssignment({
   levelId = null,
   classId = null,
   classIds = null,
+  allowFreeAccess = null,
   durationMin = 45,
   part1Count = 12,
   part2Count = 4,
@@ -1036,6 +1100,7 @@ export async function createOnlineAssignment({
   resultsReleased = false,
   forceShuffleQuestions = false,
   forceShuffleOptions = false,
+  randomDrawConfig = null,
   customQuestionKeys = null,
   blueprintRows = null,
 }) {
@@ -1075,7 +1140,16 @@ export async function createOnlineAssignment({
   const examId = `exam_${examCode}_${Date.now().toString(36)}`;
   const now = Date.now();
 
-  const scopeInfo = normalizeAssignmentClassScope({ classId, classIds });
+  const scopeInfo = normalizeAssignmentClassScope({ classId, classIds, allowFreeAccess });
+  const normDraw = randomDrawConfig?.enabled
+    ? normalizeRandomDrawConfig(randomDrawConfig, { part1: 300, part2: 300, part3: 300 })
+    : null;
+  const savedDrawConfig = normDraw?.enabled
+    ? { enabled: true, part1: normDraw.part1, part2: normDraw.part2, part3: normDraw.part3 }
+    : null;
+  const effectiveRequireApproval = !scopeInfo.allowFreeAccess && scopeInfo.classIds.length > 0
+    ? true
+    : Boolean(requireApproval);
   const assignmentDoc = {
     id: examId,
     code: examCode,
@@ -1086,13 +1160,16 @@ export async function createOnlineAssignment({
     blueprintRows: Array.isArray(blueprintRows) ? blueprintRows : null,
     classId: scopeInfo.classId,
     classIds: scopeInfo.classIds,
+    historicalClassIds: scopeInfo.classIds,
     assignmentScope: scopeInfo.assignmentScope,
+    allowFreeAccess: scopeInfo.allowFreeAccess,
+    randomDrawConfig: savedDrawConfig,
     teacherId: user.uid,
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     durationMin: Number(durationMin) === 0 ? 0 : Math.max(5, Math.min(300, Number(durationMin) || 45)),
     questionKeys: selectedKeys,
     questionCount: selectedKeys.length,
-    requireApproval: Boolean(requireApproval),
+    requireApproval: effectiveRequireApproval,
     allowRetake: Boolean(allowRetake),
     deadlineAt: Number(deadlineAt) > 0 ? Number(deadlineAt) : null,
     maxAttempts: Number(maxAttempts) > 0 ? Number(maxAttempts) : null,
@@ -1394,6 +1471,115 @@ export async function toggleAssignmentStatus(assignmentId, nextStatus = 'closed'
 }
 
 /**
+ * Cập nhật phạm vi giao lớp / thu hồi lớp / bật-tắt đề tự do cho 1 đề đã đăng trong đúng 1 `writeBatch`.
+ */
+export async function updateAssignmentDistribution(assignmentId, { classIds = [], allowFreeAccess = false } = {}) {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập để cập nhật phân phối đề thi.');
+  const cleanId = String(assignmentId || '').trim();
+  if (!cleanId) throw new Error('Thiếu mã đề thi cần cập nhật.');
+  if (!isOnline()) {
+    throw new Error('Cần kết nối mạng để cập nhật phân phối lớp & đề tự do.');
+  }
+
+  let target = null;
+  try {
+    const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId)), TIMEOUT_MS, 'Tải thông tin đề thi');
+    if (snap.exists()) target = { ...snap.data(), id: snap.id };
+  } catch { /* fallback local */ }
+  if (!target) {
+    target = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []).find((e) => e.id === cleanId) || null;
+  }
+  if (!target) throw new Error('Không tìm thấy đề thi trên hệ thống.');
+
+  const isAdmin = user.role === 'admin' || user.email === ADMIN_EMAIL;
+  if (target.teacherId !== user.uid && !isAdmin) {
+    throw new Error('Bạn không có quyền thay đổi phân phối lớp cho đề thi này.');
+  }
+
+  const scopeInfo = normalizeAssignmentClassScope({ classIds, allowFreeAccess: Boolean(allowFreeAccess) });
+  const oldClassIds = getAssignmentClassIds(target);
+  const addedClassIds = scopeInfo.classIds.filter((id) => !oldClassIds.includes(id));
+  const removedClassIds = oldClassIds.filter((id) => !scopeInfo.classIds.includes(id));
+  const historicalClassIds = [
+    ...new Set([
+      ...(Array.isArray(target.historicalClassIds) ? target.historicalClassIds : []),
+      ...oldClassIds,
+      ...scopeInfo.classIds,
+    ].map((id) => String(id || '').trim()).filter(Boolean)),
+  ].slice(0, 20);
+  const nextRequireApproval = !scopeInfo.allowFreeAccess && scopeInfo.classIds.length > 0 ? true : false;
+
+  const customRefId = String(target.customExamRef || cleanId).trim();
+  let hasTeacherExamDoc = false;
+  if (target.isCustomTeacherExam || cleanId.startsWith('texam_')) {
+    try {
+      const teSnap = await withTimeout(getDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, customRefId)), 5000, 'Kiểm tra đề riêng');
+      hasTeacherExamDoc = teSnap.exists();
+    } catch { /* ignore */ }
+  }
+
+  const existingRemovedClassIds = removedClassIds.length > 0
+    ? (await Promise.all(
+        removedClassIds.map(async (cid) => {
+          try {
+            const cSnap = await withTimeout(getDoc(doc(db, COLLECTIONS.CLASSES, cid)), 4000, 'Kiểm tra lớp thu hồi');
+            return cSnap.exists() ? cid : null;
+          } catch {
+            return null;
+          }
+        })
+      )).filter(Boolean)
+    : [];
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId), {
+    classId: scopeInfo.classId,
+    classIds: scopeInfo.classIds,
+    historicalClassIds,
+    assignmentScope: scopeInfo.assignmentScope,
+    allowFreeAccess: scopeInfo.allowFreeAccess,
+    requireApproval: nextRequireApproval,
+    updatedAt: serverTimestamp(),
+  });
+  if (hasTeacherExamDoc) {
+    batch.update(doc(db, COLLECTIONS.TEACHER_EXAMS, customRefId), {
+      classId: scopeInfo.classId,
+      classIds: scopeInfo.classIds,
+      assignmentScope: scopeInfo.assignmentScope,
+      allowFreeAccess: scopeInfo.allowFreeAccess,
+      requireApproval: nextRequireApproval,
+      updatedAt: serverTimestamp(),
+    });
+  }
+  addedClassIds.forEach((cid) => {
+    batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
+      assignmentIds: arrayUnion(cleanId),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  existingRemovedClassIds.forEach((cid) => {
+    batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
+      assignmentIds: arrayRemove(cleanId),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await withTimeout(batch.commit(), TIMEOUT_MS, 'Cập nhật phân phối lớp & đề tự do');
+
+  const updatedDoc = {
+    ...target,
+    classId: scopeInfo.classId,
+    classIds: scopeInfo.classIds,
+    historicalClassIds,
+    assignmentScope: scopeInfo.assignmentScope,
+    allowFreeAccess: scopeInfo.allowFreeAccess,
+    requireApproval: nextRequireApproval,
+  };
+  syncUpdatedAssignmentToLocalCache(updatedDoc, addedClassIds, removedClassIds);
+  return updatedDoc;
+}
+
+/**
  * Giáo viên hậu kiểm / hủy kết quả bài nộp nghi vấn gian lận (`approved` | `rejected`).
  */
 export async function setSubmissionApprovalStatus(assignmentId, studentUid, approvalStatus = 'rejected') {
@@ -1587,37 +1773,77 @@ export async function findAssignmentByCode(examCode) {
     }
   }
 
-  const targetClassIds = getAssignmentClassIds(exam);
-  let matchedClass = null;
-
-  if (user?.uid) {
-    try {
-      const studentClasses = await fetchStudentClasses();
-      if (targetClassIds.length > 0) {
-        const approvedMatch = studentClasses.find((c) => targetClassIds.includes(c.id) && c.myStatus === 'approved');
-        const pendingMatch = studentClasses.find((c) => targetClassIds.includes(c.id));
-        matchedClass = approvedMatch || pendingMatch || null;
-
-        if (exam.requireApproval && exam.teacherId !== user.uid) {
-          if (!matchedClass) {
-            throw new Error('Đề thi này thuộc lớp học nội bộ. Bạn cần nhập Mã Lớp để xin vào lớp và chờ giáo viên duyệt trước.');
-          }
-          if (matchedClass.myStatus !== 'approved') {
-            throw new Error(`Tài khoản của bạn đang ở trạng thái "Chờ giáo viên duyệt" trong lớp "${matchedClass.name}". Vui lòng báo giáo viên bấm Duyệt!`);
-          }
-        }
-      } else {
-        matchedClass = studentClasses.find((c) => c.myStatus === 'approved' && c.teacherId === exam.teacherId) || null;
-      }
-    } catch (err) {
-      if (exam.requireApproval && targetClassIds.length > 0 && exam.teacherId !== user.uid) {
-        throw err;
-      }
-    }
-  }
+  const studentClasses = user?.uid ? await fetchStudentClasses().catch(() => []) : [];
+  const { matchedClass } = assertStudentAssignmentAccess(exam, studentClasses, user);
 
   const questions = await loadQuestionsForAssignment(exam, { stripAnswersForExam: true });
   return { exam, questions, matchedClass };
+}
+
+function assertStudentAssignmentAccess(exam, studentClasses = [], user = null) {
+  if (user?.uid && (exam.teacherId === user.uid || user.role === 'admin' || user.email === ADMIN_EMAIL)) {
+    return { matchedClass: null };
+  }
+  const targetClassIds = getAssignmentClassIds(exam);
+  const approvedMatch = studentClasses.find((c) => targetClassIds.includes(c.id) && c.myStatus === 'approved') || null;
+  const pendingMatch = studentClasses.find((c) => targetClassIds.includes(c.id) && c.myStatus !== 'approved') || null;
+
+  if (isAssignmentFreeOpen(exam)) {
+    return {
+      matchedClass: approvedMatch || studentClasses.find((c) => c.myStatus === 'approved' && c.teacherId === exam.teacherId) || null,
+    };
+  }
+  if (approvedMatch) {
+    return { matchedClass: approvedMatch };
+  }
+  if (pendingMatch) {
+    throw new Error(`Tài khoản của bạn đang chờ giáo viên duyệt trong lớp "${pendingMatch.name}".`);
+  }
+  throw new Error('Đề thi này chỉ dành cho lớp được giao (đã tắt tự do hoặc đã thu hồi khỏi lớp của bạn).');
+}
+
+export async function fetchLiveAssignmentForStudentAttempt(examOrId, preloadedClasses = null) {
+  const user = getState('user') || auth.currentUser;
+  const examId = typeof examOrId === 'string' ? examOrId.trim() : String(examOrId?.id || '').trim();
+  if (!examId) throw new Error('Không xác định được mã đề thi.');
+
+  let liveExam = typeof examOrId === 'object' && examOrId ? { ...examOrId, id: examId } : null;
+  if (isOnline()) {
+    try {
+      const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, examId)), TIMEOUT_MS, 'Kiểm tra trạng thái đề thi');
+      if (snap.exists()) {
+        liveExam = { ...snap.data(), id: snap.id };
+        syncUpdatedAssignmentToLocalCache(liveExam);
+      } else {
+        throw new Error('Đề thi này không còn tồn tại trên hệ thống.');
+      }
+    } catch (err) {
+      if (err?.message?.includes('không còn tồn tại') || !liveExam) throw err;
+    }
+  }
+  if (!liveExam) {
+    liveExam = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []).find((e) => e.id === examId) || null;
+  }
+  if (!liveExam) throw new Error('Không tìm thấy đề thi.');
+
+  if (liveExam.status === 'closed') {
+    throw new Error('Đề thi này đã được giáo viên đóng nhận bài.');
+  }
+  if (Number(liveExam.deadlineAt) > 0 && Date.now() > Number(liveExam.deadlineAt)) {
+    throw new Error('Đề thi này đã quá hạn nộp bài.');
+  }
+  if (liveExam.allowRetake === false && user?.uid && liveExam.teacherId !== user.uid) {
+    const { submitted } = await hasStudentSubmittedAssignment(liveExam.id, user.uid);
+    if (submitted) {
+      throw new Error('Bạn đã nộp bài cho đề thi này rồi (giáo viên không cho phép làm lại).');
+    }
+  }
+
+  const studentClasses = Array.isArray(preloadedClasses)
+    ? preloadedClasses
+    : (user?.uid ? await fetchStudentClasses().catch(() => []) : []);
+  const { matchedClass } = assertStudentAssignmentAccess(liveExam, studentClasses, user);
+  return { exam: liveExam, matchedClass };
 }
 
 /**
@@ -1704,15 +1930,10 @@ export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses =
   if (!approvedClassIds.length) return [];
 
   const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
-  const byId = new Map();
-  localExams
-    .filter((e) => {
-      const ids = getAssignmentClassIds(e);
-      return ids.some((id) => approvedClassIds.includes(id));
-    })
-    .forEach((e) => byId.set(e.id, e));
 
   if (isOnline()) {
+    const remoteById = new Map();
+    let fetchedRemote = false;
     try {
       const classChunks = [];
       for (let i = 0; i < approvedClassIds.length; i += 10) {
@@ -1726,9 +1947,15 @@ export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses =
             limit(30)
           );
           const snap = await withTimeout(getDocs(q), TIMEOUT_MS, 'Tải bài tập lớp');
-          snap.forEach((d) => byId.set(d.id, { ...d.data(), id: d.id }));
+          snap.forEach((d) => {
+            const ex = { ...d.data(), id: d.id };
+            if (getAssignmentClassIds(ex).some((id) => approvedClassIds.includes(id))) {
+              remoteById.set(d.id, ex);
+            }
+          });
         })
       );
+      fetchedRemote = true;
     } catch (err) {
       console.warn('[classroom] Tải danh sách đề của lớp lỗi:', err);
     }
@@ -1739,7 +1966,7 @@ export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses =
       if (Array.isArray(cls.assignmentIds)) {
         cls.assignmentIds.forEach((eid) => {
           const clean = String(eid || '').trim();
-          if (clean && !byId.has(clean)) linkedExamIds.add(clean);
+          if (clean && !remoteById.has(clean)) linkedExamIds.add(clean);
         });
       }
     });
@@ -1749,15 +1976,66 @@ export async function fetchApprovedClassAssignmentsForStudent(preloadedClasses =
           try {
             const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, eid)), 4000, 'Tải đề đa lớp');
             if (snap.exists()) {
-              byId.set(snap.id, { ...snap.data(), id: snap.id });
+              const ex = { ...snap.data(), id: snap.id };
+              if (getAssignmentClassIds(ex).some((id) => approvedClassIds.includes(id))) {
+                remoteById.set(snap.id, ex);
+              }
             }
           } catch { /* ignore */ }
         })
       );
+      fetchedRemote = true;
+    }
+
+    if (fetchedRemote) {
+      const preservedLocal = localExams.filter((e) => {
+        if (remoteById.has(e.id)) return false;
+        const ids = getAssignmentClassIds(e);
+        return !ids.some((id) => approvedClassIds.includes(id));
+      });
+      writeLocalCache(LOCAL_ASSIGNMENTS_KEY, [...remoteById.values(), ...preservedLocal]);
+      return [...remoteById.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
     }
   }
 
+  const byId = new Map();
+  localExams
+    .filter((e) => {
+      const ids = getAssignmentClassIds(e);
+      return ids.some((id) => approvedClassIds.includes(id));
+    })
+    .forEach((e) => byId.set(e.id, e));
   return [...byId.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+}
+
+/**
+ * Tải danh sách các đề đang bật chế độ Tự do (`allowFreeAccess == true`) cho học sinh.
+ */
+export async function fetchFreeOpenAssignmentsForStudent() {
+  const localExams = readLocalCache(LOCAL_ASSIGNMENTS_KEY, []);
+  if (isOnline()) {
+    try {
+      const q = query(
+        collection(db, COLLECTIONS.ASSIGNMENTS),
+        where('allowFreeAccess', '==', true),
+        limit(30)
+      );
+      const snap = await withTimeout(getDocs(q), TIMEOUT_MS, 'Tải danh sách đề tự do');
+      const list = [];
+      snap.forEach((d) => {
+        const ex = { ...d.data(), id: d.id };
+        if (ex.status !== 'closed' && isAssignmentFreeOpen(ex)) {
+          list.push(ex);
+        }
+      });
+      return list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    } catch (err) {
+      console.warn('[classroom] Tải danh sách đề tự do lỗi, dùng cache cục bộ:', err);
+    }
+  }
+  return localExams
+    .filter((ex) => ex.status !== 'closed' && isAssignmentFreeOpen(ex))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 /* --------------------------------------------------------------------------
@@ -1814,9 +2092,11 @@ async function resolveInitialApprovalStatus(assignmentId, metaOrResult = {}) {
     } catch { /* ignore */ }
   }
   const requireApproval = exam ? Boolean(exam.requireApproval) : Boolean(metaOrResult?.requireApproval);
+  if (!requireApproval) return 'approved';
   const examClassIds = exam ? getAssignmentClassIds(exam) : [];
-  const hasExamClass = examClassIds.length > 0 || Boolean(exam?.classId);
-  if (requireApproval && !hasExamClass) return 'pending';
+  const studentClassId = String(metaOrResult?.classId || '').trim();
+  const isInExamClass = Boolean(studentClassId) && examClassIds.includes(studentClassId);
+  if (!isInExamClass) return 'pending';
   return 'approved';
 }
 
@@ -1832,6 +2112,7 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
   if (isOnline()) {
     try {
       const initialApprovalStatus = await resolveInitialApprovalStatus(assignmentId, meta);
+      const drawnKeys = questions.map((q) => String(q?.key || q?.id || '').trim()).filter(Boolean);
       await withTimeout(
         setDoc(
           doc(db, COLLECTIONS.ASSIGNMENTS, assignmentId, COLLECTIONS.SUBMISSIONS, user.uid),
@@ -1845,6 +2126,7 @@ export async function commitAndRevealAssignmentAnswers(assignmentId, questions, 
             ...(meta.className ? { className: String(meta.className).trim() } : {}),
             gradingStatus: 'submitted',
             rawAnswers,
+            ...(drawnKeys.length ? { drawnQuestionKeys: drawnKeys } : {}),
             durationSec: Number(meta.durationSec) || 0,
             tabSwitches: Number(meta.tabSwitches) || 0,
             focusLossCount: Number(meta.focusLossCount) || 0,
@@ -1935,6 +2217,11 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
   const initialApprovalStatus = prevSub?.approvalStatus === 'approved'
     ? 'approved'
     : await resolveInitialApprovalStatus(assignmentId, fullResult);
+  const drawnKeys = Array.isArray(fullResult.drawnQuestionKeys) && fullResult.drawnQuestionKeys.length
+    ? fullResult.drawnQuestionKeys.map((k) => String(k || '').trim()).filter(Boolean)
+    : (Array.isArray(fullResult.questions)
+        ? fullResult.questions.map((q) => String(q?.key || q?.id || '').trim()).filter(Boolean)
+        : []);
 
   const submission = isDeferred
     ? {
@@ -1948,6 +2235,7 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
         ...(fullResult.className ? { className: String(fullResult.className).trim() } : {}),
         gradingStatus: 'submitted',
         rawAnswers: fullResult.answers || {},
+        ...(drawnKeys.length ? { drawnQuestionKeys: drawnKeys } : {}),
         total: Number(fullResult.total) || 0,
         unanswered: Number(fullResult.unanswered) || 0,
         durationSec: Number(fullResult.durationSec) || 0,
@@ -1968,6 +2256,7 @@ export async function submitAssignmentResult(assignmentId, fullResult, sessionDi
         ...(fullResult.className ? { className: String(fullResult.className).trim() } : {}),
         gradingStatus: 'graded',
         rawAnswers: fullResult.answers || {},
+        ...(drawnKeys.length ? { drawnQuestionKeys: drawnKeys } : {}),
         score: currScore,
         firstScore,
         bestScore,
@@ -2193,10 +2482,18 @@ export async function regradeAssignmentSubmissions(assignmentId, assignmentDoc =
   const allSubsCache = readLocalCache(LOCAL_SUBMISSIONS_KEY, {});
   allSubsCache[assignmentId] = allSubsCache[assignmentId] || {};
 
+  const qByKey = new Map(questions.map((q) => [String(q.key || q.id), q]));
   const updatedSubs = [];
   for (const sub of submissions) {
+    let subQuestions = questions;
+    if (Array.isArray(sub.drawnQuestionKeys) && sub.drawnQuestionKeys.length > 0) {
+      subQuestions = sub.drawnQuestionKeys.map((k) => qByKey.get(String(k))).filter(Boolean);
+      if (subQuestions.length !== sub.drawnQuestionKeys.length) {
+        continue;
+      }
+    }
     const rawAnswers = sub.rawAnswers && typeof sub.rawAnswers === 'object' ? sub.rawAnswers : {};
-    const graded = gradeQuiz(questions, rawAnswers, { subjectId: exam.subjectId });
+    const graded = gradeQuiz(subQuestions, rawAnswers, { subjectId: exam.subjectId });
     const historyCount = Array.isArray(sub.attemptHistory) ? sub.attemptHistory.length : 0;
     const nextFirstScore = historyCount <= 1 ? graded.score : (Number.isFinite(Number(sub.firstScore)) ? Number(sub.firstScore) : graded.score);
     const nextBestScore = Math.max(Number(sub.bestScore) || 0, graded.score);

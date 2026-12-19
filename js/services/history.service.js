@@ -40,6 +40,34 @@ const CLEAN_BATCH_SIZE = 400; // < 500 (giới hạn writeBatch)
 const ATTEMPT_SNAPSHOT_KEY = 'thkc_attempt_snapshots_v1';
 const MAX_LOCAL_SNAPSHOTS = 20;
 
+function compactQuestionsForSnapshot(questions = []) {
+  const keepSafeImg = (img) => (typeof img === 'string' && !img.startsWith('data:image/') ? img : undefined);
+  return (Array.isArray(questions) ? questions : []).map((q) => ({
+    id: q.id || q.key,
+    key: q.key || q.id,
+    part: q.part,
+    type: q.type,
+    subjectId: q.subjectId,
+    topicId: q.topicId,
+    levelId: q.levelId,
+    ...(Number.isFinite(Number(q.points)) ? { points: Number(q.points) } : {}),
+    question: q.question || '',
+    ...(keepSafeImg(q.image) ? { image: keepSafeImg(q.image) } : {}),
+    ...(Array.isArray(q.options)
+      ? {
+          options: q.options.map((o, i) => (
+            typeof o === 'string'
+              ? { index: i, text: o }
+              : { index: Number.isInteger(o?.index) ? o.index : i, text: o?.text || '', ...(keepSafeImg(o?.image) ? { image: keepSafeImg(o?.image) } : {}) }
+          )),
+        }
+      : {}),
+    ...(Array.isArray(q.statements) ? { statements: q.statements.map((s) => ({ ...s })) } : {}),
+    ...(q.answer !== undefined ? { answer: q.answer } : {}),
+    ...(q.explanation ? { explanation: q.explanation } : {}),
+  }));
+}
+
 /**
  * Lưu nhanh danh sách mã câu & đáp án đã chọn của 20 bài gần nhất vào localStorage
  * để học sinh bấm xem lại chi tiết lịch sử bài làm cũ.
@@ -74,11 +102,17 @@ export function saveLocalAttemptSnapshot(attemptId, result) {
         durationSec: result.durationSec,
         createdAt: result.createdAt || Date.now(),
         questionKeys: result.questions.map((q) => q.key),
+        questionsSnapshot: compactQuestionsForSnapshot(result.questions),
         answers: result.answers || {},
       },
     ]);
     const trimmed = Object.fromEntries(entries.slice(0, MAX_LOCAL_SNAPSHOTS));
-    localStorage.setItem(key, JSON.stringify(trimmed));
+    try {
+      localStorage.setItem(key, JSON.stringify(trimmed));
+    } catch {
+      const lighter = Object.fromEntries(entries.slice(0, 8).map(([k, v], i) => [k, i < 5 ? v : { ...v, questionsSnapshot: undefined }]));
+      localStorage.setItem(key, JSON.stringify(lighter));
+    }
   } catch { /* ignore quota */ }
 }
 

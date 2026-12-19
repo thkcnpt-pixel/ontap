@@ -52,9 +52,15 @@ import {
   reassignStudentRosterCode,
   generateQrSvg,
   getAssignmentClassIds,
+  isAssignmentFreeOpen,
+  getEffectiveAssignmentQuestionCount,
+  updateAssignmentDistribution,
+  invalidateTeacherExamCaches,
+  syncUpdatedAssignmentToLocalCache,
   loadAssignmentQuestionsWithAnswersForTeacher,
   resetStudentSubmission,
 } from '../services/classroom.service.js';
+import { countQuestionsByPart, normalizeRandomDrawConfig } from '../quiz/shuffle.js';
 import {
   analyzeRosterSubmissionStatus,
   buildMultiExamClassGradebook,
@@ -110,6 +116,8 @@ let cachedTeacherClasses = [];
 let cachedTeacherClassesMap = new Map();
 let matrixScopeMode = 'free';
 let customScopeMode = 'free';
+let editingPublishedExam = null;
+let activeScopeModalExam = null;
 let analyticsViewMode = 'exam';
 let analyticsSubTab = 'students';
 let analyticsClassFilter = 'all';
@@ -275,6 +283,10 @@ function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
   const createdStr = formatExamTimestamp(ex.createdAt);
   const deadlineStr = formatExamTimestamp(ex.deadlineAt);
   const qCount = Number(ex.questionCount) || (Array.isArray(ex.questionKeys) ? ex.questionKeys.length : 0);
+  const effCount = getEffectiveAssignmentQuestionCount(ex);
+  const qCountLabel = (ex.randomDrawConfig?.enabled && effCount < qCount)
+    ? `Rút ${effCount}/${qCount} câu`
+    : `${qCount} câu`;
   const subjLabel = getSubjectDisplayName(ex.subjectId);
 
   const rawSubCount = ex.submissionCount ?? ex.submittedCount;
@@ -296,7 +308,7 @@ function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
       <small class="muted lms-exam-item__meta">
         Mã Đề: <strong class="lms-exam-code">${escapeHtml(ex.code || '—')}</strong>
         · ${escapeHtml(subjLabel)}
-        · ${qCount} câu
+        · ${escapeHtml(qCountLabel)}
         · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${Number(ex.durationMin) || 45} phút`}
         · ${escapeHtml(scopeInfo.label)}
       </small>
@@ -307,6 +319,10 @@ function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
         <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><use href="#ic-2"/></svg>
         <span>Xem đề</span>
       </button>
+      ${canManage ? `
+        <button type="button" class="btn btn--ghost btn--sm btn-edit-published-exam" title="Chỉnh sửa câu hỏi, đáp án, thông số &amp; rút câu ngẫu nhiên của đề này">✏️ Sửa đề</button>
+        <button type="button" class="btn btn--ghost btn--sm btn-manage-exam-scope" title="Giao thêm lớp, thu hồi khỏi lớp hoặc bật/tắt đề tự do">🏫 Giao lớp / Tự do</button>
+      ` : ''}
       <button type="button" class="btn btn--ghost btn--sm btn-qr-exam" title="Chiếu mã QR &amp; link vào phòng thi">📷 QR &amp; Link</button>
       ${canManage ? `<button type="button" class="btn btn--ghost btn--sm btn-toggle-exam-status">${isClosed ? 'Mở lại đề' : 'Đóng nhận bài'}</button>` : ''}
       <button type="button" class="btn btn--ghost btn--sm btn-view-analytics">Thống kê AI</button>
@@ -323,13 +339,21 @@ function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
     openAssignmentPreviewModal(ex);
   });
 
+  item.querySelector('.btn-edit-published-exam')?.addEventListener('click', () => {
+    startEditingPublishedExam(ex);
+  });
+
+  item.querySelector('.btn-manage-exam-scope')?.addEventListener('click', () => {
+    openExamScopeModal(ex);
+  });
+
   item.querySelector('.btn-qr-exam')?.addEventListener('click', () => {
     const examUrl = `${window.location.origin}${window.location.pathname}?exam=${encodeURIComponent(ex.code)}`;
     openQrShareModal({
       title: `Mã QR vào thi: ${ex.title}`,
       code: ex.code,
       url: examUrl,
-      hint: `Mã Đề 6 số: ${ex.code} · ${qCount} câu · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${Number(ex.durationMin) || 45} phút`}`,
+      hint: `Mã Đề 6 số: ${ex.code} · ${qCountLabel} · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${Number(ex.durationMin) || 45} phút`}`,
     });
   });
 
@@ -484,7 +508,7 @@ function switchAnalyticsViewMode(nextView) {
 function getSelectedClassIdsForForm(kind) {
   const isCustom = kind === 'custom';
   const mode = isCustom ? customScopeMode : matrixScopeMode;
-  if (mode === 'free') return [];
+  if (mode === 'free' || mode === 'private') return [];
   if (mode === 'single') {
     const sel = /** @type {HTMLSelectElement|null} */ (document.getElementById(isCustom ? 'custom-exam-class' : 'exam-class-select'));
     return sel?.value ? [sel.value] : [];
@@ -498,7 +522,7 @@ function getSelectedClassIdsForForm(kind) {
 
 function setScopePickerMode(kind, nextMode) {
   const isCustom = kind === 'custom';
-  const mode = ['free', 'single', 'multi'].includes(nextMode) ? nextMode : 'free';
+  const mode = ['free', 'single', 'multi', 'private'].includes(nextMode) ? nextMode : 'free';
   if (isCustom) customScopeMode = mode;
   else matrixScopeMode = mode;
   const picker = document.querySelector(`[data-scope-picker="${kind}"]`);
@@ -509,8 +533,12 @@ function setScopePickerMode(kind, nextMode) {
   });
   const sel = document.getElementById(isCustom ? 'custom-exam-class' : 'exam-class-select');
   const multiWrap = document.getElementById(isCustom ? 'custom-exam-multi-class-wrap' : 'exam-multi-class-wrap');
+  const alsoWrap = document.getElementById(isCustom ? 'custom-exam-allow-free-also-wrap' : 'exam-allow-free-also-wrap');
+  const alsoChk = /** @type {HTMLInputElement|null} */ (document.getElementById(isCustom ? 'custom-exam-allow-free-also' : 'exam-allow-free-also'));
   if (sel) sel.hidden = mode !== 'single';
   if (multiWrap) multiWrap.hidden = mode !== 'multi';
+  if (alsoWrap) alsoWrap.hidden = mode === 'free';
+  if ((mode === 'free' || mode === 'private') && alsoChk) alsoChk.checked = false;
 }
 
 function syncPrivacyModeControls(nextMode) {
@@ -763,6 +791,7 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
         subjectId: subjEl?.value || 'toan',
         classId: chosenClassIds.length === 1 ? chosenClassIds[0] : null,
         classIds: chosenClassIds,
+        allowFreeAccess: matrixScopeMode === 'free' ? true : Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('exam-allow-free-also'))?.checked),
         durationMin: (() => {
           const raw = String(durEl?.value ?? '').trim();
           const n = Number(raw);
@@ -871,6 +900,37 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     customIngestQuestions = parsed;
     renderCustomIngestPreview();
     toastFn(`⚡ Đã bóc tách nhanh ${parsed.length} câu hỏi!`, 'success');
+  });
+
+  document.getElementById('btn-append-word-offline')?.addEventListener('click', async () => {
+    const rawEl = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('custom-exam-raw-text'));
+    const subjEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'));
+    const { reattachDocxImagesToQuestions, parseWordTextToQuestions } = await loadExamIngest();
+    const parsed = reattachDocxImagesToQuestions(
+      parseWordTextToQuestions(rawEl?.value || '', subjEl?.value || 'toan'),
+      lastDocxImageMap
+    );
+    if (!parsed.length) {
+      toastFn('Chưa nhận diện được câu hỏi để nối thêm. Hãy bắt đầu mỗi câu bằng "Câu 1: ...".', 'warning');
+      return;
+    }
+    customIngestQuestions = [...customIngestQuestions, ...parsed];
+    if (rawEl) rawEl.value = '';
+    await renderCustomIngestPreview();
+    toastFn(`➕ Đã nối thêm ${parsed.length} câu hỏi (Tổng: ${customIngestQuestions.length} câu)!`, 'success');
+  });
+
+  document.getElementById('btn-cancel-edit-published-exam')?.addEventListener('click', () => {
+    cancelEditingPublishedExam();
+  });
+
+  document.getElementById('custom-exam-random-draw-enabled')?.addEventListener('change', () => {
+    syncCustomExamRandomDrawUI({ toggled: true });
+  });
+  ['custom-exam-draw-p1', 'custom-exam-draw-p2', 'custom-exam-draw-p3'].forEach((id) => {
+    const el = document.getElementById(id);
+    el?.addEventListener('input', () => syncCustomExamRandomDrawUI());
+    el?.addEventListener('change', () => syncCustomExamRandomDrawUI());
   });
 
   document.getElementById('btn-parse-word-gemini')?.addEventListener('click', async () => {
@@ -1102,6 +1162,70 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     }
   });
   examPreviewDialog?.addEventListener('close', () => document.body.classList.remove('is-locked'));
+
+  // Đóng & thao tác popup Giao lớp / Thu hồi / Đề tự do
+  const scopeDialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('exam-scope-dialog'));
+  const closeExamScopeDialog = () => {
+    if (scopeDialog?.open && typeof scopeDialog.close === 'function') scopeDialog.close();
+    else scopeDialog?.removeAttribute('open');
+    document.body.classList.remove('is-locked');
+    activeScopeModalExam = null;
+  };
+  document.addEventListener('click', (e) => {
+    if (/** @type {HTMLElement|null} */ (e.target)?.closest?.('[data-action="close-exam-scope"]')) {
+      closeExamScopeDialog();
+    }
+  });
+  scopeDialog?.addEventListener('click', (e) => {
+    if (e.target === scopeDialog) closeExamScopeDialog();
+  });
+  scopeDialog?.addEventListener('close', () => {
+    document.body.classList.remove('is-locked');
+    activeScopeModalExam = null;
+  });
+  document.getElementById('btn-exam-scope-select-all')?.addEventListener('click', () => {
+    document.querySelectorAll('#exam-scope-classes-list input[type="checkbox"]').forEach((cb) => {
+      /** @type {HTMLInputElement} */ (cb).checked = true;
+    });
+    updateExamScopeLiveHint();
+  });
+  document.getElementById('btn-exam-scope-clear-all')?.addEventListener('click', () => {
+    document.querySelectorAll('#exam-scope-classes-list input[type="checkbox"]').forEach((cb) => {
+      /** @type {HTMLInputElement} */ (cb).checked = false;
+    });
+    updateExamScopeLiveHint();
+  });
+  document.getElementById('exam-scope-allow-free')?.addEventListener('change', () => {
+    updateExamScopeLiveHint();
+  });
+  document.getElementById('exam-scope-classes-list')?.addEventListener('change', () => {
+    updateExamScopeLiveHint();
+  });
+  document.getElementById('btn-save-exam-scope')?.addEventListener('click', async () => {
+    if (!activeScopeModalExam) return;
+    const btn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-save-exam-scope'));
+    const checkedIds = [...document.querySelectorAll('#exam-scope-classes-list input[type="checkbox"]:checked')]
+      .map((el) => /** @type {HTMLInputElement} */ (el).value)
+      .filter(Boolean);
+    const allowFreeAccess = Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('exam-scope-allow-free'))?.checked);
+    if (btn) btn.disabled = true;
+    try {
+      const updated = await updateAssignmentDistribution(activeScopeModalExam.id, {
+        classIds: checkedIds,
+        allowFreeAccess,
+      });
+      const idx = cachedTeacherAssignments.findIndex((a) => a.id === updated.id);
+      if (idx >= 0) cachedTeacherAssignments[idx] = { ...cachedTeacherAssignments[idx], ...updated };
+      closeExamScopeDialog();
+      renderAssignedExamsViews();
+      toastFn(`✅ Đã cập nhật chế độ giao đề "${updated.title || updated.code}"!`, 'success');
+      await renderTeacherLmsScreen({ scope: 'assignments' });
+    } catch (err) {
+      toastFn(err?.message || 'Không thể cập nhật chế độ giao đề.', 'error');
+    } finally {
+      if (btn && btn.isConnected) btn.disabled = false;
+    }
+  });
 
   // 12) Xuất gói Lớp phủ Delta-Sync (`export-overlay.json`) về máy để gộp vào Git định kỳ
   document.getElementById('btn-export-overlay-json')?.addEventListener('click', async () => {
@@ -1467,7 +1591,11 @@ async function generateAndRenderBlueprintDraft() {
     blueprintDraftItems = items;
     renderBlueprintDraftPreview(warnings);
     updateBlueprintSummaryUI();
-    toastFn(`🎲 Đã rút trích ${items.length} câu theo Ma trận. Bạn có thể bấm Đổi câu lẻ hoặc Ghim câu ưng ý!`, 'success');
+    if (!items.length) {
+      toastFn(warnings[0] || 'Kho hiện chưa có câu hỏi phù hợp cho cấu trúc này (0 câu).', 'warning');
+    } else {
+      toastFn(`🎲 Đã rút trích ${items.length} câu theo Ma trận. Bạn có thể bấm Đổi câu lẻ hoặc Ghim câu ưng ý!`, 'success');
+    }
   } catch (err) {
     toastFn(err.message || 'Không thể sinh bản nháp đề thi.', 'error');
   } finally {
@@ -1882,11 +2010,12 @@ async function renderCustomIngestPreview() {
       summaryEl.hidden = true;
       summaryEl.textContent = '';
     }
+    syncCustomExamRandomDrawUI();
     return;
   }
 
   const subjEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'));
-  const topics = await loadTopics(subjEl?.value || 'toan');
+  const topics = await loadTopics(subjEl?.value || 'toan', { includeEmpty: true });
   const levels = getLevels();
 
   box.hidden = false;
@@ -1997,6 +2126,226 @@ async function renderCustomIngestPreview() {
     box.appendChild(item);
   });
   renderKaTeXSafe(box);
+  syncCustomExamRandomDrawUI();
+}
+
+function syncCustomExamRandomDrawUI({ initFromConfig = null, toggled = false } = {}) {
+  const counts = countQuestionsByPart(customIngestQuestions);
+  const poolP1 = document.getElementById('custom-exam-pool-p1');
+  const poolP2 = document.getElementById('custom-exam-pool-p2');
+  const poolP3 = document.getElementById('custom-exam-pool-p3');
+  if (poolP1) poolP1.textContent = String(counts.part1);
+  if (poolP2) poolP2.textContent = String(counts.part2);
+  if (poolP3) poolP3.textContent = String(counts.part3);
+
+  const chk = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-random-draw-enabled'));
+  const fields = document.getElementById('custom-exam-random-draw-fields');
+  const p1El = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-draw-p1'));
+  const p2El = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-draw-p2'));
+  const p3El = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-draw-p3'));
+  const summaryEl = document.getElementById('custom-exam-draw-summary');
+
+  if (initFromConfig && typeof initFromConfig === 'object') {
+    if (chk) chk.checked = Boolean(initFromConfig.enabled);
+    if (p1El) p1El.value = String(initFromConfig.enabled ? (Number(initFromConfig.part1) || 0) : counts.part1);
+    if (p2El) p2El.value = String(initFromConfig.enabled ? (Number(initFromConfig.part2) || 0) : counts.part2);
+    if (p3El) p3El.value = String(initFromConfig.enabled ? (Number(initFromConfig.part3) || 0) : counts.part3);
+  }
+
+  if (p1El) {
+    p1El.max = String(counts.part1);
+    p1El.disabled = counts.part1 === 0;
+  }
+  if (p2El) {
+    p2El.max = String(counts.part2);
+    p2El.disabled = counts.part2 === 0;
+  }
+  if (p3El) {
+    p3El.max = String(counts.part3);
+    p3El.disabled = counts.part3 === 0;
+  }
+
+  const enabled = Boolean(chk?.checked);
+  if (fields) fields.hidden = !enabled;
+  if (!enabled) {
+    if (summaryEl) summaryEl.textContent = '';
+    return { enabled: false, part1: 0, part2: 0, part3: 0 };
+  }
+
+  if (toggled && counts.total > 0) {
+    const curSum = (Number(p1El?.value) || 0) + (Number(p2El?.value) || 0) + (Number(p3El?.value) || 0);
+    if (curSum <= 0) {
+      if (p1El) p1El.value = String(counts.part1);
+      if (p2El) p2El.value = String(counts.part2);
+      if (p3El) p3El.value = String(counts.part3);
+    }
+  }
+
+  const norm = normalizeRandomDrawConfig(
+    {
+      enabled: true,
+      part1: p1El?.value,
+      part2: p2El?.value,
+      part3: p3El?.value,
+    },
+    counts
+  );
+  if (p1El) p1El.value = String(norm.part1);
+  if (p2El) p2El.value = String(norm.part2);
+  if (p3El) p3El.value = String(norm.part3);
+  if (summaryEl) {
+    summaryEl.textContent = counts.total > 0
+      ? `Mỗi lượt làm bài rút ngẫu nhiên ${norm.drawTotal}/${counts.total} câu (${norm.part1} P.I · ${norm.part2} P.II · ${norm.part3} P.III) — chấm điểm thang 10 trên đúng ${norm.drawTotal} câu.`
+      : 'Chưa có câu hỏi nào trong đề. Hãy nhập hoặc thêm câu hỏi trước khi bật rút ngẫu nhiên.';
+  }
+  return counts.total > 0
+    ? { enabled: true, part1: norm.part1, part2: norm.part2, part3: norm.part3 }
+    : { enabled: false, part1: 0, part2: 0, part3: 0 };
+}
+
+async function startEditingPublishedExam(ex) {
+  const currentUser = getState('user');
+  if (!canManageAssignment(ex, currentUser)) {
+    toastFn('Bạn không có quyền chỉnh sửa đề thi này.', 'warning');
+    return;
+  }
+  toastFn(`⏳ Đang tải toàn bộ câu hỏi & đáp án đề "${ex.title || ex.code}"...`, 'info');
+  try {
+    invalidateTeacherExamCaches(ex.id);
+    if (ex.customExamRef) invalidateTeacherExamCaches(ex.customExamRef);
+    const qs = await loadAssignmentQuestionsWithAnswersForTeacher(ex);
+    if (!Array.isArray(qs) || qs.length === 0) {
+      toastFn('Không tải được danh sách câu hỏi kèm đáp án của đề này (kiểm tra kết nối mạng).', 'error');
+      return;
+    }
+
+    editingPublishedExam = ex;
+    customIngestQuestions = structuredClone(qs);
+    activateTeacherTab('ingest');
+
+    const titleEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-title'));
+    const subjEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-subject'));
+    const durEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-duration'));
+    const harvestEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-allow-harvest'));
+    const scoreVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-score-visibility'));
+    const answerVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-answer-visibility'));
+    const shuffleQEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-force-shuffle-q'));
+    const shuffleOptEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-force-shuffle-opt'));
+    const allowRetakeEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-allow-retake'));
+
+    if (titleEl) titleEl.value = ex.title || '';
+    if (subjEl && ex.subjectId) subjEl.value = ex.subjectId;
+    if (durEl) durEl.value = String(Number.isFinite(Number(ex.durationMin)) ? Number(ex.durationMin) : 45);
+    if (harvestEl) harvestEl.checked = Boolean(ex.allowSelectiveHarvest);
+    if (scoreVisEl) scoreVisEl.value = ex.scoreVisibility || 'immediate';
+    if (answerVisEl) answerVisEl.value = ex.answerVisibility || 'after_release';
+    if (shuffleQEl) shuffleQEl.checked = ex.forceShuffleQuestions !== false;
+    if (shuffleOptEl) shuffleOptEl.checked = ex.forceShuffleOptions !== false;
+    if (allowRetakeEl) allowRetakeEl.checked = Boolean(ex.allowRetake);
+
+    const exClassIds = getAssignmentClassIds(ex);
+    const isFree = isAssignmentFreeOpen(ex);
+    const clsEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('custom-exam-class'));
+    const alsoChk = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-allow-free-also'));
+    if (exClassIds.length === 0) {
+      setScopePickerMode('custom', isFree ? 'free' : 'private');
+    } else if (exClassIds.length === 1) {
+      setScopePickerMode('custom', 'single');
+      if (clsEl) clsEl.value = exClassIds[0];
+      if (alsoChk) alsoChk.checked = isFree;
+    } else {
+      setScopePickerMode('custom', 'multi');
+      document.querySelectorAll('#custom-exam-multi-class-wrap input[type="checkbox"]').forEach((cb) => {
+        const input = /** @type {HTMLInputElement} */ (cb);
+        input.checked = exClassIds.includes(input.value);
+      });
+      if (alsoChk) alsoChk.checked = isFree;
+    }
+
+    const banner = document.getElementById('custom-exam-editing-banner');
+    const bannerLabel = document.getElementById('custom-exam-editing-label');
+    const saveBtn = document.getElementById('btn-save-publish-custom-exam');
+    if (banner) banner.hidden = false;
+    if (bannerLabel) {
+      bannerLabel.textContent = `✏️ Đang chỉnh sửa đề: "${ex.title || ex.code}" (Mã đề: ${ex.code})${exClassIds.length === 0 && !isFree ? ' — 🔒 Đang tạm khóa (chưa giao lớp & tắt tự do)' : ''}`;
+    }
+    if (saveBtn) saveBtn.textContent = `💾 Cập Nhật Đề Đã Đăng (Giữ Mã ${ex.code})`;
+
+    await renderCustomIngestPreview();
+    syncCustomExamRandomDrawUI({ initFromConfig: ex.randomDrawConfig || { enabled: false } });
+    document.querySelector('[data-teacher-pane="ingest"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    toastFn(`✏️ Đã mở đề "${ex.title || ex.code}" (${qs.length} câu) để chỉnh sửa.`, 'success');
+  } catch (err) {
+    toastFn(err?.message || 'Không mở được đề để chỉnh sửa.', 'error');
+  }
+}
+
+function cancelEditingPublishedExam() {
+  editingPublishedExam = null;
+  customIngestQuestions = [];
+  const banner = document.getElementById('custom-exam-editing-banner');
+  const saveBtn = document.getElementById('btn-save-publish-custom-exam');
+  const drawChk = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-random-draw-enabled'));
+  if (banner) banner.hidden = true;
+  if (saveBtn) saveBtn.textContent = 'Lưu Đề & Phát Hành Mã Đề 6 Số';
+  if (drawChk) drawChk.checked = false;
+  if (customScopeMode === 'private') setScopePickerMode('custom', 'free');
+  renderCustomIngestPreview();
+}
+
+function updateExamScopeLiveHint() {
+  const hintEl = document.getElementById('exam-scope-live-hint');
+  if (!hintEl) return;
+  const checkedCount = document.querySelectorAll('#exam-scope-classes-list input[type="checkbox"]:checked').length;
+  const allowFree = Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('exam-scope-allow-free'))?.checked);
+  if (checkedCount > 0 && !allowFree) {
+    hintEl.textContent = `🏫 Chỉ giao cho ${checkedCount} lớp đã chọn (HS ngoài lớp không vào làm được).`;
+  } else if (checkedCount > 0 && allowFree) {
+    hintEl.textContent = `🏫 + 🌐 Vừa giao cho ${checkedCount} lớp vừa mở ở khu vực Đề tự do & Mã 6 số cho HS ngoài lớp.`;
+  } else if (allowFree) {
+    hintEl.textContent = '🌐 Chỉ mở ở khu vực Đề tự do & Mã đề 6 số (không gắn riêng lớp nào).';
+  } else {
+    hintEl.textContent = '🔒 Đã thu hồi khỏi tất cả các lớp & tắt Đề tự do (tạm khóa nhận bài mới; điểm cũ của HS vẫn giữ nguyên).';
+  }
+}
+
+function openExamScopeModal(ex) {
+  const currentUser = getState('user');
+  if (!canManageAssignment(ex, currentUser)) {
+    toastFn('Bạn không có quyền đổi phạm vi giao đề này.', 'warning');
+    return;
+  }
+  const dialog = /** @type {HTMLDialogElement|null} */ (document.getElementById('exam-scope-dialog'));
+  const subEl = document.getElementById('exam-scope-dialog-sub');
+  const listEl = document.getElementById('exam-scope-classes-list');
+  const freeChk = /** @type {HTMLInputElement|null} */ (document.getElementById('exam-scope-allow-free'));
+  if (!dialog || !listEl) return;
+
+  activeScopeModalExam = ex;
+  if (subEl) subEl.textContent = `${ex.title || ex.code} · Mã đề: ${ex.code || '—'}`;
+  if (freeChk) freeChk.checked = isAssignmentFreeOpen(ex);
+
+  const assignedSet = new Set(getAssignmentClassIds(ex));
+  if (!cachedTeacherClasses.length) {
+    listEl.innerHTML = '<p class="muted xsmall" style="margin:0">Bạn chưa tạo lớp học nào.</p>';
+  } else {
+    listEl.innerHTML = cachedTeacherClasses
+      .map((c) => `
+        <label class="multi-class-chip">
+          <input type="checkbox" value="${escapeHtml(c.id)}" ${assignedSet.has(c.id) ? 'checked' : ''} />
+          <span>${escapeHtml(c.name || c.code || c.id)}</span>
+        </label>
+      `)
+      .join('');
+  }
+  updateExamScopeLiveHint();
+
+  document.body.classList.add('is-locked');
+  if (typeof dialog.showModal === 'function') {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
 }
 
 function formatRubricAnswerDisplay(q, aiAns) {
@@ -2125,8 +2474,11 @@ async function handleSaveAndPublishCustomExam() {
       return;
     }
 
-    const { saveTeacherCustomExam } = await loadExamIngest();
-    const { teacherExamDoc, preparedQuestions } = await saveTeacherCustomExam({
+    const allowFreeAccess = customScopeMode === 'free'
+      ? true
+      : Boolean(/** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-allow-free-also'))?.checked);
+    const randomDrawConfig = syncCustomExamRandomDrawUI();
+    const payload = {
       title: titleEl?.value || 'Đề riêng của Giáo viên',
       subjectId: subjEl?.value || 'toan',
       durationMin: (() => {
@@ -2136,15 +2488,39 @@ async function handleSaveAndPublishCustomExam() {
       })(),
       classId: chosenCustomClassIds.length === 1 ? chosenCustomClassIds[0] : null,
       classIds: chosenCustomClassIds,
-      requireApproval: false,
+      allowFreeAccess,
+      requireApproval: editingPublishedExam ? Boolean(editingPublishedExam.requireApproval) : false,
       allowSelectiveHarvest: harvestEl ? harvestEl.checked : true,
       scoreVisibility: scoreVisEl?.value || 'immediate',
       answerVisibility: answerVisEl?.value || (scoreVisEl?.value === 'after_release' ? 'after_release' : 'immediate'),
       forceShuffleQuestions: shuffleQEl ? shuffleQEl.checked : true,
       forceShuffleOptions: shuffleOptEl ? shuffleOptEl.checked : true,
       allowRetake: allowRetakeEl ? allowRetakeEl.checked : false,
+      randomDrawConfig,
       questions: customIngestQuestions,
-    });
+    };
+
+    if (editingPublishedExam) {
+      const { updatePublishedTeacherExam } = await loadExamIngest();
+      const res = await updatePublishedTeacherExam(editingPublishedExam.id, {
+        ...payload,
+        existingAssignment: editingPublishedExam,
+      });
+      syncUpdatedAssignmentToLocalCache(res.assignmentDoc, res.addedClassIds, res.removedClassIds);
+      const updatedDoc = res.assignmentDoc;
+      if (titleEl) titleEl.value = '';
+      if (rawEl) rawEl.value = '';
+      lastDocxImageMap = {};
+      cancelEditingPublishedExam();
+      activeTeacherExamId = updatedDoc.id;
+      toastFn(`✅ Đã cập nhật đề "${updatedDoc.title}" (Mã đề giữ nguyên: ${updatedDoc.code})!`, 'success');
+      activateTeacherTab('assignments');
+      await renderTeacherLmsScreen({ scope: 'assignments' });
+      return;
+    }
+
+    const { saveTeacherCustomExam } = await loadExamIngest();
+    const { teacherExamDoc, preparedQuestions } = await saveTeacherCustomExam(payload);
 
     let harvestMsg = '';
     if (teacherExamDoc.allowSelectiveHarvest) {
@@ -2156,6 +2532,8 @@ async function handleSaveAndPublishCustomExam() {
 
     if (titleEl) titleEl.value = '';
     if (rawEl) rawEl.value = '';
+    const drawChk = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-random-draw-enabled'));
+    if (drawChk) drawChk.checked = false;
     customIngestQuestions = [];
     lastDocxImageMap = {};
     await renderCustomIngestPreview();
@@ -3233,9 +3611,25 @@ async function renderTeacherClassGradebookView() {
   wrap.innerHTML = `<p class="muted small" style="padding:12px">⏳ Đang tổng hợp sổ điểm trực tuyến cho lớp ${escapeHtml(classDoc.name)}...</p>`;
   const reqId = ++analyticsReqSeq;
   const allExams = cachedTeacherAssignments.length ? cachedTeacherAssignments : await fetchTeacherAssignments();
-  const allClassExams = allExams
-    .filter((e) => getAssignmentClassIds(e).includes(classDoc.id))
+  const candidateClassExams = allExams
+    .filter((e) => getAssignmentClassIds(e).includes(classDoc.id) || (Array.isArray(e.historicalClassIds) && e.historicalClassIds.includes(classDoc.id)))
     .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
+
+  const submissionsByExam = {};
+  await Promise.all(
+    candidateClassExams.map(async (ex) => {
+      const res = await fetchSubmissionsAndAnalyzeClass(ex.id, ex).catch(() => ({ submissions: [] }));
+      submissionsByExam[ex.id] = (res.submissions || []).filter((s) => {
+        const cls = resolveSubmissionClass(s, ex, cachedTeacherClassesMap);
+        return cls.classId === classDoc.id || (getAssignmentClassIds(ex).length === 1 && getAssignmentClassIds(ex)[0] === classDoc.id);
+      });
+    })
+  );
+  if (reqId !== analyticsReqSeq) return;
+
+  const allClassExams = candidateClassExams.filter(
+    (ex) => getAssignmentClassIds(ex).includes(classDoc.id) || (submissionsByExam[ex.id] && submissionsByExam[ex.id].length > 0)
+  );
 
   if (!selectedGradebookExamIds.length) {
     selectedGradebookExamIds = allClassExams.map((e) => e.id);
@@ -3247,17 +3641,6 @@ async function renderTeacherClassGradebookView() {
   }
 
   const chosenExams = allClassExams.filter((e) => selectedGradebookExamIds.includes(e.id));
-  const submissionsByExam = {};
-  await Promise.all(
-    allClassExams.map(async (ex) => {
-      const res = await fetchSubmissionsAndAnalyzeClass(ex.id, ex).catch(() => ({ submissions: [] }));
-      submissionsByExam[ex.id] = (res.submissions || []).filter((s) => {
-        const cls = resolveSubmissionClass(s, ex, cachedTeacherClassesMap);
-        return cls.classId === classDoc.id || getAssignmentClassIds(ex).length === 1;
-      });
-    })
-  );
-  if (reqId !== analyticsReqSeq) return;
 
   const gradebook = buildMultiExamClassGradebook({
     classDoc,
@@ -3567,7 +3950,8 @@ async function openStudent360Profile({ studentCode = '', studentUid = '', studen
   const relevantExams = allExams
     .filter((ex) => {
       const cids = getAssignmentClassIds(ex);
-      if (classDoc && cids.includes(classDoc.id)) return true;
+      const histIds = Array.isArray(ex.historicalClassIds) ? ex.historicalClassIds : [];
+      if (classDoc && (cids.includes(classDoc.id) || histIds.includes(classDoc.id))) return true;
       if (cids.length === 0) return true; // đề tự do
       return false;
     })
@@ -3594,10 +3978,10 @@ async function openStudent360Profile({ studentCode = '', studentUid = '', studen
       (normCode && String(s.studentCode || '').trim().toUpperCase() === normCode) ||
       (normName && String(s.studentName || '').trim().toLowerCase() === normName)
     );
-    if (isFreeExam && !match) return; // Đề tự do chỉ hiện nếu HS này có làm
+    if (!match && !(classDoc && cids.includes(classDoc.id))) return;
 
     const scopedClassSubs = classDoc
-      ? subs.filter((s) => resolveSubmissionClass(s, ex, cachedTeacherClassesMap).classId === classDoc.id || cids.length === 1)
+      ? subs.filter((s) => resolveSubmissionClass(s, ex, cachedTeacherClassesMap).classId === classDoc.id || (cids.length === 1 && cids[0] === classDoc.id))
       : subs;
     const classScores = scopedClassSubs.map((s) => resolveSubmissionScore(s, 'latest'));
     const classAvg = classScores.length

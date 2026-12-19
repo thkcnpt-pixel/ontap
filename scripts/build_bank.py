@@ -50,6 +50,7 @@ SUBJECTS = OrderedDict([
     ("tienganh", {"name": "Tiếng Anh", "icon": "🇬🇧", "code": "TIENGANH"}),
     ("hoahoc", {"name": "Hóa học", "icon": "🧪", "code": "HOAHOC"}),
     ("sinhhoc", {"name": "Sinh học", "icon": "🧬", "code": "SINHHOC"}),
+    ("lichsu", {"name": "Lịch sử", "icon": "🏛️", "code": "LICHSU"}),
 ])
 
 TOPICS = OrderedDict([
@@ -98,6 +99,14 @@ TOPICS = OrderedDict([
         ("DTQT", "Di truyền học quần thể & Người", "👨‍👩‍👧‍👦", "Định luật Hardy–Weinberg, phả hệ, bệnh di truyền ở người"),
         ("TIENHOA", "Tiến hóa & Phát sinh loài", "🦕", "Bằng chứng tiến hóa, học thuyết Darwin, thuyết tiến hóa tổng hợp hiện đại"),
         ("SINHTHAI", "Sinh thái học & Môi trường", "🌍", "Quần thể, quần xã, hệ sinh thái, chuỗi thức ăn & sinh quyển"),
+    ]),
+    ("lichsu", [
+        ("TGCT", "Thế giới trong và sau Chiến tranh lạnh", "🌐", "Trật tự thế giới hai cực I-an-ta, Liên hợp quốc và xu thế đa cực"),
+        ("ASEAN", "ASEAN: Những chặng đường lịch sử", "🌏", "Sự ra đời, phát triển của ASEAN và Cộng đồng ASEAN"),
+        ("CMT8KCCP", "Cách mạng tháng Tám (1945) & Kháng chiến chống Pháp (1945–1954)", "🇻🇳", "Tổng khởi nghĩa tháng Tám 1945, nước Việt Nam Dân chủ Cộng hòa và kháng chiến chống Pháp"),
+        ("KCCM", "Kháng chiến chống Mỹ, cứu nước (1954–1975) & Bảo vệ Tổ quốc", "🛡️", "Phong trào Đồng khởi, các chiến lược chiến tranh, Đại thắng mùa Xuân 1975 và bảo vệ biên giới, biển đảo"),
+        ("DOIMOI", "Công cuộc Đổi mới ở Việt Nam từ năm 1986 đến nay", "🚀", "Bối cảnh, nội dung đường lối Đổi mới và thành tựu kinh tế – xã hội – hội nhập"),
+        ("DOINGOAI", "Lịch sử đối ngoại Việt Nam & Hồ Chí Minh trong lịch sử", "🕊️", "Hoạt động đối ngoại của Việt Nam thời hiện đại và vai trò của Chủ tịch Hồ Chí Minh"),
     ]),
 ])
 

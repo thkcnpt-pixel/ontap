@@ -3538,6 +3538,7 @@ html[data-quiz-font="lg"] { --quiz-font-scale: 1.12; }
 .subject-card:nth-child(4) { animation-delay: 90ms; }
 .subject-card:nth-child(5) { animation-delay: 120ms; }
 .subject-card:nth-child(6) { animation-delay: 150ms; }
+.subject-card:nth-child(7) { animation-delay: 180ms; }
 
 @media (hover: hover) {
   .subject-card:hover {

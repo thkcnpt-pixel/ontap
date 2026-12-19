@@ -537,6 +537,7 @@ export function formatQuestionMatrixCsv({
   };
 
   const correctCounts = new Array(questions.length).fill(0);
+  const assignedCounts = new Array(questions.length).fill(0);
   const lines = [];
   let includedCount = 0;
   let anonIdx = 1;
@@ -556,6 +557,11 @@ export function formatQuestionMatrixCsv({
     const rawAnswers = sub?.rawAnswers && typeof sub.rawAnswers === 'object' ? sub.rawAnswers : {};
     questions.forEach((q, qIdx) => {
       const qKey = q.key || q.id;
+      if (Array.isArray(sub?.drawnQuestionKeys) && sub.drawnQuestionKeys.length > 0 && !sub.drawnQuestionKeys.includes(qKey)) {
+        row.push(binaryMode ? '' : '-');
+        return;
+      }
+      assignedCounts[qIdx] += 1;
       const ans = rawAnswers[qKey];
       const res = gradeQuestion(q, ans, { subjectId: exam?.subjectId || '' });
       if (res.isCorrect) correctCounts[qIdx] += 1;
@@ -586,9 +592,9 @@ export function formatQuestionMatrixCsv({
   const summaryRow = includeNames
     ? [csvQuote('TONG_KET'), csvQuote(`Ty le lam dung (${includedCount} HS)`), '""', '""']
     : [csvQuote('TONG_KET'), csvQuote(`Ty le dung (${includedCount} HS)`), '""'];
-  correctCounts.forEach((cnt) => {
-    const pct = includedCount ? `${Math.round((cnt / includedCount) * 100)}%` : '0%';
-    summaryRow.push(csvQuote(pct));
+  correctCounts.forEach((cnt, qIdx) => {
+    const denom = assignedCounts[qIdx] || 0;
+    summaryRow.push(denom > 0 ? csvQuote(`${Math.round((cnt / denom) * 100)}%`) : '-');
   });
   lines.push(summaryRow.join(','));
 

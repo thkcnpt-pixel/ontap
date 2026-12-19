@@ -333,6 +333,10 @@
 
             <div id="student-my-classes-list" class="lms-class-list" style="margin-top:10px"></div>
             <div id="student-assigned-exams-list" class="lms-exam-list" style="margin-top:10px"></div>
+            <div id="student-free-exams-wrap" style="margin-top:12px" hidden>
+              <h3 class="small" style="margin:0 0 6px;color:var(--c-text-muted)">🌐 Đề tự do công khai đang mở:</h3>
+              <div id="student-free-exams-list" class="lms-exam-list"></div>
+            </div>
           </section>
 
 
@@ -721,6 +725,7 @@
                 <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="sinhhoc">Sinh học</button>
                 <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="tinhoc">Tin học</button>
                 <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="tienganh">Tiếng Anh</button>
+                <button type="button" class="btn btn--ghost btn--sm" data-ai-radar-subj="lichsu">Lịch sử</button>
               </div>
             </div>
             <div id="ai-radar-svg-wrap" class="ai-radar-wrap"></div>
@@ -868,6 +873,7 @@
                   <option value="">Mở tự do theo Mã Đề 6 số</option>
                 </select>
                 <div id="exam-multi-class-wrap" class="multi-class-grid" hidden></div>
+                <label id="exam-allow-free-also-wrap" class="checkbox small" style="margin-top:6px" hidden><input type="checkbox" id="exam-allow-free-also" /><span>🌐 Đồng thời mở ở khu vực Đề tự do &amp; Mã đề 6 số (cho cả HS ngoài lớp vào làm)</span></label>
               </div>
 
               <!-- Bộ Mẫu cấu trúc nhanh -->
@@ -986,6 +992,13 @@
             </details>
 
             <div class="form">
+              <div id="custom-exam-editing-banner" class="lms-box" style="border-color:var(--c-primary);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap" hidden>
+                <div class="small">
+                  <strong id="custom-exam-editing-label">✏️ Đang chỉnh sửa đề đã đăng</strong>
+                  <div class="xsmall muted">Mã đề 6 số và điểm các bài học sinh đã nộp trước đó được giữ nguyên; thay đổi áp dụng cho lượt làm mới.</div>
+                </div>
+                <button type="button" id="btn-cancel-edit-published-exam" class="btn btn--ghost btn--sm">Hủy sửa · Về tạo đề mới</button>
+              </div>
               <div class="form__group">
                 <label class="form__label" for="custom-exam-title">Tên đề thi</label>
                 <input id="custom-exam-title" type="text" class="input" placeholder="VD: Đề kiểm tra giữa kì — Chương 1" />
@@ -1013,6 +1026,7 @@
                   <option value="">Mở tự do theo Mã Đề 6 số</option>
                 </select>
                 <div id="custom-exam-multi-class-wrap" class="multi-class-grid" hidden></div>
+                <label id="custom-exam-allow-free-also-wrap" class="checkbox small" style="margin-top:6px" hidden><input type="checkbox" id="custom-exam-allow-free-also" /><span>🌐 Đồng thời mở ở khu vực Đề tự do &amp; Mã đề 6 số (cho cả HS ngoài lớp vào làm)</span></label>
               </div>
 
               <!-- Khu vực tải trực tiếp file Word (.docx) hoặc .json (không gửi PDF lên máy chủ) -->
@@ -1034,6 +1048,7 @@
 
               <div class="blueprint-toolbar">
                 <button type="button" id="btn-parse-word-offline" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-11"/></svg> Bóc Tách Nhanh</button>
+                <button type="button" id="btn-append-word-offline" class="btn btn--ghost btn--sm" title="Bóc tách văn bản trong ô nhập và nối thêm vào cuối danh sách câu hiện có">+ Nối thêm câu từ ô nhập</button>
                 <button type="button" id="btn-parse-word-gemini" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-24"/></svg> Bóc Tách Bằng AI</button>
               </div>
 
@@ -1047,6 +1062,30 @@
                 <p class="form__hint" style="text-align:left;margin-left:26px">
                   <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-23"/></svg> Nếu bạn cho phép đóng góp, hệ thống sẽ tự động phân loại câu hỏi và đánh giá năng lực học sinh chính xác, chuyên sâu hơn. (Nếu không chọn, đề chỉ hiển thị thống kê điểm số cơ bản.)
                 </p>
+              </div>
+
+              <div id="custom-exam-random-draw-box" class="lms-box" style="margin:6px 0">
+                <label class="checkbox small" style="font-weight:600">
+                  <input type="checkbox" id="custom-exam-random-draw-enabled" />
+                  <span>🎲 Kho câu hỏi lớn — Rút ngẫu nhiên số câu theo từng phần cho mỗi lượt làm bài</span>
+                </label>
+                <div id="custom-exam-random-draw-fields" style="margin-top:8px" hidden>
+                  <div class="lms-inline-form" style="gap:10px;flex-wrap:wrap">
+                    <div style="flex:1;min-width:140px">
+                      <label class="form__label xsmall" for="custom-exam-draw-p1">Phần I (4 lựa chọn) · Kho: <strong id="custom-exam-pool-p1">0</strong></label>
+                      <input id="custom-exam-draw-p1" type="number" class="input" min="0" max="300" value="0" />
+                    </div>
+                    <div style="flex:1;min-width:140px">
+                      <label class="form__label xsmall" for="custom-exam-draw-p2">Phần II (Đúng/Sai) · Kho: <strong id="custom-exam-pool-p2">0</strong></label>
+                      <input id="custom-exam-draw-p2" type="number" class="input" min="0" max="300" value="0" />
+                    </div>
+                    <div style="flex:1;min-width:140px">
+                      <label class="form__label xsmall" for="custom-exam-draw-p3">Phần III (Trả lời ngắn) · Kho: <strong id="custom-exam-pool-p3">0</strong></label>
+                      <input id="custom-exam-draw-p3" type="number" class="input" min="0" max="300" value="0" />
+                    </div>
+                  </div>
+                  <p id="custom-exam-draw-summary" class="xsmall muted" style="margin:6px 0 0"></p>
+                </div>
               </div>
 
               <div class="azota-config-grid">
@@ -1543,6 +1582,39 @@
       <div id="exam-preview-body" class="modal__body"></div>
       <footer class="modal__footer">
         <button type="button" class="btn btn--primary btn--sm" data-action="close-exam-preview">Đóng</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="exam-scope-dialog" class="modal modal--sm" aria-labelledby="exam-scope-dialog-title">
+    <div class="modal__content">
+      <header class="modal__header">
+        <div>
+          <h2 id="exam-scope-dialog-title">🏫 Giao Lớp / Thu Hồi / Đề Tự Do</h2>
+          <p id="exam-scope-dialog-sub" class="muted xsmall"></p>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-exam-scope" aria-label="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
+      </header>
+      <div class="modal__body">
+        <label class="checkbox small" style="font-weight:600;margin-bottom:10px">
+          <input type="checkbox" id="exam-scope-allow-free" />
+          <span>🌐 Mở ở khu vực Đề tự do &amp; Mã đề 6 số (ai không thuộc lớp cũng vào làm được)</span>
+        </label>
+        <div class="form__group">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+            <span class="form__label small" style="margin:0">Các lớp được giao đề (bỏ tích = thu hồi khỏi lớp):</span>
+            <div style="display:flex;gap:4px">
+              <button type="button" id="btn-exam-scope-select-all" class="btn btn--ghost btn--sm">Chọn hết</button>
+              <button type="button" id="btn-exam-scope-clear-all" class="btn btn--ghost btn--sm">Bỏ hết</button>
+            </div>
+          </div>
+          <div id="exam-scope-classes-list" class="multi-class-grid"></div>
+        </div>
+        <p id="exam-scope-live-hint" class="small muted" style="margin:8px 0 0"></p>
+      </div>
+      <footer class="modal__footer">
+        <button type="button" class="btn btn--ghost btn--sm" data-action="close-exam-scope">Hủy</button>
+        <button type="button" id="btn-save-exam-scope" class="btn btn--primary btn--sm">💾 Lưu chế độ giao đề</button>
       </footer>
     </div>
   </dialog>

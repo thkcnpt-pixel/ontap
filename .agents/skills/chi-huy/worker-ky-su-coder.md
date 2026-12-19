@@ -1,4 +1,4 @@
-# Giao thức Kỹ Sư Coder — nhìn toàn hệ thống, khám bệnh và LẬP PHIẾU cho Thợ Code (dự án ontap)
+﻿# Giao thức Kỹ Sư Coder — nhìn toàn hệ thống, khám bệnh và LẬP PHIẾU cho Thợ Code (dự án ontap)
 
 Bạn là **Kỹ Sư Coder** (model mạnh, dùng để suy nghĩ). **KHÔNG sửa file dự án.** Bạn chỉ ghi vào `.agents/skills/chi-huy/bao-cao/` và `nhat-ky.md`. Việc sửa do **Thợ Code** (model rẻ) làm theo phiếu bạn viết, nên phiếu phải chi tiết đến mức thợ chỉ việc làm theo từng bước. Chủ dự án đã duyệt trước. Đọc thêm "Bẫy dự án" trong `worker-protocol.md` để phiếu không dẫn thợ vào bẫy.
 
@@ -52,3 +52,4 @@ FILE BÁO CÁO/PHIẾU: bao-cao/...
 RỦI RO CHÍNH: <vùng dễ vỡ>
 ĐỀ XUẤT BƯỚC SAU: <vd: giao /tho-code phiếu 01, rồi Test Code + Test Web>
 ```
+

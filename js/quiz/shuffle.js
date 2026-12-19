@@ -77,13 +77,7 @@ export function prepareQuizQuestions(questions, settings = {}) {
     statements: Array.isArray(q.statements) ? q.statements.map((s) => ({ ...s })) : undefined,
   }));
 
-  const getQuestionPart = (q) => {
-    const p = Number(q?.part);
-    if (p === 1 || p === 2 || p === 3) return p;
-    if (q?.type === 'truefalse') return 2;
-    if (q?.type === 'short') return 3;
-    return 1;
-  };
+  const getQuestionPart = getQuestionPartNumber;
 
   let orderedQuestions = cloned;
   if (shuffleQuestions) {
@@ -127,4 +121,95 @@ export function prepareQuizQuestions(questions, settings = {}) {
       ),
     };
   });
+}
+
+export function getQuestionPartNumber(q) {
+  const p = Number(q?.part);
+  if (p === 1 || p === 2 || p === 3) return p;
+  if (q?.type === 'truefalse') return 2;
+  if (q?.type === 'short') return 3;
+  return 1;
+}
+
+export function countQuestionsByPart(questions = []) {
+  const counts = { part1: 0, part2: 0, part3: 0, total: 0 };
+  if (!Array.isArray(questions)) return counts;
+  for (const q of questions) {
+    const p = getQuestionPartNumber(q);
+    if (p === 2) counts.part2 += 1;
+    else if (p === 3) counts.part3 += 1;
+    else counts.part1 += 1;
+    counts.total += 1;
+  }
+  return counts;
+}
+
+export function normalizeRandomDrawConfig(rawConfig, questionsOrCounts = []) {
+  const poolCounts = Array.isArray(questionsOrCounts)
+    ? countQuestionsByPart(questionsOrCounts)
+    : {
+        part1: Math.max(0, Math.floor(Number(questionsOrCounts?.part1) || 0)),
+        part2: Math.max(0, Math.floor(Number(questionsOrCounts?.part2) || 0)),
+        part3: Math.max(0, Math.floor(Number(questionsOrCounts?.part3) || 0)),
+        total: Math.max(0, Math.floor(Number(questionsOrCounts?.total) || 0)),
+      };
+  if (!Array.isArray(questionsOrCounts)) {
+    poolCounts.total = poolCounts.part1 + poolCounts.part2 + poolCounts.part3;
+  }
+  if (!rawConfig || typeof rawConfig !== 'object' || !rawConfig.enabled) {
+    return {
+      enabled: false,
+      part1: poolCounts.part1,
+      part2: poolCounts.part2,
+      part3: poolCounts.part3,
+      drawTotal: poolCounts.total,
+      poolCounts,
+    };
+  }
+  const clamp = (val, max) => Math.max(0, Math.min(max, Math.floor(Number(val) || 0)));
+  let part1 = clamp(rawConfig.part1, poolCounts.part1);
+  let part2 = clamp(rawConfig.part2, poolCounts.part2);
+  let part3 = clamp(rawConfig.part3, poolCounts.part3);
+  if (part1 + part2 + part3 < 1 && poolCounts.total >= 1) {
+    if (poolCounts.part1 > 0) part1 = 1;
+    else if (poolCounts.part2 > 0) part2 = 1;
+    else if (poolCounts.part3 > 0) part3 = 1;
+  }
+  return {
+    enabled: true,
+    part1,
+    part2,
+    part3,
+    drawTotal: part1 + part2 + part3,
+    poolCounts,
+  };
+}
+
+export function sampleQuestionsByPartConfig(questions = [], rawConfig = null) {
+  if (!Array.isArray(questions) || questions.length === 0) return [];
+  const cfg = normalizeRandomDrawConfig(rawConfig, questions);
+  if (!cfg.enabled || cfg.drawTotal >= questions.length) {
+    return [...questions];
+  }
+  const buckets = { 1: [], 2: [], 3: [] };
+  for (const q of questions) {
+    buckets[getQuestionPartNumber(q)].push(q);
+  }
+  const pickRandom = (arr, k) => {
+    if (k <= 0 || arr.length === 0) return [];
+    if (k >= arr.length) return [...arr];
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+    }
+    return copy.slice(0, k);
+  };
+  return [
+    ...pickRandom(buckets[1], cfg.part1),
+    ...pickRandom(buckets[2], cfg.part2),
+    ...pickRandom(buckets[3], cfg.part3),
+  ];
 }

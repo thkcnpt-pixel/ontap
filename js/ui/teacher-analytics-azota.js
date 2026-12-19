@@ -169,9 +169,12 @@ export function renderClassComparisonHtml(stats = [], activeClassFilter = 'all')
  * Phân tích Ma trận câu hỏi kiểu Azota: tỷ lệ Đúng/Sai/Bỏ trống & phân bố chọn A/B/C/D từng câu.
  */
 export function analyzeQuestionMatrix(questions = [], submissions = [], subjectId = '') {
-  const totalSubs = submissions.length;
   return questions.map((q, idx) => {
     const qKey = q.key || q.id;
+    const eligibleSubs = submissions.filter(
+      (sub) => !Array.isArray(sub?.drawnQuestionKeys) || sub.drawnQuestionKeys.length === 0 || sub.drawnQuestionKeys.includes(qKey)
+    );
+    const subDenom = eligibleSubs.length;
     let correctCount = 0;
     let wrongCount = 0;
     let unansweredCount = 0;
@@ -187,7 +190,7 @@ export function analyzeQuestionMatrix(questions = [], submissions = [], subjectI
       : [];
     const shortWrongMap = new Map(); // normalizedText -> { text, students: [] }
 
-    submissions.forEach((sub) => {
+    eligibleSubs.forEach((sub) => {
       const rawAns = sub?.rawAnswers?.[qKey];
       const tSec = Number(sub?.timePerQuestion?.[qKey]);
       if (Number.isFinite(tSec) && tSec > 0) {
@@ -225,9 +228,9 @@ export function analyzeQuestionMatrix(questions = [], submissions = [], subjectI
       }
     });
 
-    const correctPct = totalSubs ? Math.round((correctCount / totalSubs) * 100) : 0;
-    const wrongPct = totalSubs ? Math.round((wrongCount / totalSubs) * 100) : 0;
-    const blankPct = totalSubs ? Math.max(0, 100 - correctPct - wrongPct) : 0;
+    const correctPct = subDenom ? Math.round((correctCount / subDenom) * 100) : 0;
+    const wrongPct = subDenom ? Math.round((wrongCount / subDenom) * 100) : 0;
+    const blankPct = subDenom ? Math.max(0, 100 - correctPct - wrongPct) : 0;
     const avgTimeSec = timedCount ? Math.round(totalTimeSec / timedCount) : 0;
     const topShortWrongs = [...shortWrongMap.values()]
       .sort((a, b) => b.students.length - a.students.length)
@@ -237,7 +240,7 @@ export function analyzeQuestionMatrix(questions = [], submissions = [], subjectI
       index: idx + 1,
       key: qKey,
       question: q,
-      totalSubs,
+      totalSubs: subDenom,
       correctCount,
       wrongCount,
       unansweredCount,
@@ -418,10 +421,39 @@ export function renderStudentAttemptSheetHtml({
   const rawAnswers = sub?.rawAnswers && typeof sub.rawAnswers === 'object' ? sub.rawAnswers : {};
   const timeMap = sub?.timePerQuestion && typeof sub.timePerQuestion === 'object' ? sub.timePerQuestion : {};
 
-  const evaluated = questions.map((q, idx) => {
+  const qByKey = new Map(questions.map((q) => [String(q.key || q.id), q]));
+  let sheetQuestions;
+  if (Array.isArray(sub?.drawnQuestionKeys) && sub.drawnQuestionKeys.length > 0) {
+    sheetQuestions = sub.drawnQuestionKeys.map((k) => {
+      const keyStr = String(k);
+      return qByKey.get(keyStr) || {
+        id: keyStr,
+        key: keyStr,
+        type: 'deleted',
+        question: '[Câu hỏi cũ đã được giáo viên gỡ khỏi đề sau khi học sinh nộp bài]',
+      };
+    });
+  } else {
+    sheetQuestions = [...questions];
+    Object.keys(rawAnswers).forEach((k) => {
+      const keyStr = String(k);
+      if (!qByKey.has(keyStr)) {
+        sheetQuestions.push({
+          id: keyStr,
+          key: keyStr,
+          type: 'deleted',
+          question: '[Câu hỏi cũ đã được giáo viên gỡ khỏi đề sau khi học sinh nộp bài]',
+        });
+      }
+    });
+  }
+
+  const evaluated = sheetQuestions.map((q, idx) => {
     const qKey = q.key || q.id;
     const userAns = rawAnswers[qKey];
-    const res = gradeQuestion(q, userAns, { subjectId: exam?.subjectId || '' });
+    const res = q.type === 'deleted'
+      ? { answered: userAns !== undefined && userAns !== null && userAns !== '', isCorrect: false, isDeleted: true }
+      : gradeQuestion(q, userAns, { subjectId: exam?.subjectId || '' });
     const sec = Number(timeMap[qKey]) || 0;
     return { index: idx + 1, key: qKey, q, userAns, res, sec };
   });
@@ -464,11 +496,20 @@ export function renderStudentAttemptSheetHtml({
   const itemsHtml = filtered.length > 0
     ? filtered.map((e) => {
         const { q, userAns, res, sec } = e;
-        const stBadge = !res.answered
-          ? '<span class="badge">Bỏ trống</span>'
-          : (res.isCorrect ? '<span class="status-badge status-badge--good">✓ Đúng</span>' : '<span class="status-badge status-badge--low">✗ Sai</span>');
+        const stBadge = q.type === 'deleted'
+          ? '<span class="badge">Câu cũ đã gỡ</span>'
+          : (!res.answered
+            ? '<span class="badge">Bỏ trống</span>'
+            : (res.isCorrect ? '<span class="status-badge status-badge--good">✓ Đúng</span>' : '<span class="status-badge status-badge--low">✗ Sai</span>'));
         let detailAnsHtml = '';
-        if (q.type === 'mcq' && Array.isArray(q.options)) {
+        if (q.type === 'deleted') {
+          const savedStr = userAns !== undefined ? JSON.stringify(userAns) : '(Bỏ trống)';
+          detailAnsHtml = `
+            <div class="small muted" style="margin-top:6px">
+              Câu trả lời gốc đã lưu: <code>${escapeHtml(savedStr)}</code>
+            </div>
+          `;
+        } else if (q.type === 'mcq' && Array.isArray(q.options)) {
           detailAnsHtml = `
             <ul class="azota-sheet-opts">
               ${q.options.map((opt, oi) => {
@@ -540,7 +581,7 @@ export function renderStudentAttemptSheetHtml({
   return `
     <div class="analytics-kpi-grid" style="margin-bottom:10px">
       <div class="analytics-kpi-card"><small>Điểm số</small><strong>${displayScore} đ</strong></div>
-      <div class="analytics-kpi-card"><small>Đúng / Tổng</small><strong>${Number(sub.correct) || 0}/${Number(sub.total) || questions.length}</strong></div>
+      <div class="analytics-kpi-card"><small>Đúng / Tổng</small><strong>${Number(sub.correct) || 0}/${Number(sub.total) || sheetQuestions.length}</strong></div>
       <div class="analytics-kpi-card"><small>Thời gian làm</small><strong>${durStr}</strong></div>
       <div class="analytics-kpi-card${antiCheatKpiCls}"><small>Giám sát chuyển tab</small><strong>${escapeHtml(antiCheat.detail)}</strong></div>
     </div>
@@ -1139,8 +1180,13 @@ export function extractAssignmentClassIds(exam) {
  */
 export function formatAssignmentScopeInfo(exam, classesMap = new Map()) {
   const classIds = extractAssignmentClassIds(exam);
+  const isFree = typeof exam?.allowFreeAccess === 'boolean'
+    ? exam.allowFreeAccess
+    : (classIds.length === 0 && exam?.assignmentScope !== 'private');
   if (classIds.length === 0) {
-    return { scopeType: 'free', classIds: [], classNames: [], label: 'Mở tự do (Mã 6 số)' };
+    return isFree
+      ? { scopeType: 'free', isFree: true, classIds: [], classNames: [], label: 'Mở tự do (Mã 6 số)' }
+      : { scopeType: 'private', isFree: false, classIds: [], classNames: [], label: 'Đã thu hồi (Tạm khóa)' };
   }
   const classNames = classIds.map((cid) => {
     const cls = classesMap instanceof Map ? classesMap.get(cid) : classesMap?.[cid];
@@ -1150,15 +1196,23 @@ export function formatAssignmentScopeInfo(exam, classesMap = new Map()) {
   if (classIds.length === 1) {
     const first = classNames[0];
     const singleLabel = /^lớp(\s|$)/i.test(first) ? first : `Lớp ${first}`;
-    return { scopeType: 'single', classIds, classNames, label: singleLabel };
+    return {
+      scopeType: 'single',
+      isFree,
+      classIds,
+      classNames,
+      label: isFree ? `${singleLabel} + Mở tự do` : singleLabel,
+    };
   }
   const shown = classNames.slice(0, 2).join(', ');
   const extra = classNames.length > 2 ? ` +${classNames.length - 2}` : '';
+  const multiLabel = `${classIds.length} lớp (${shown}${extra})`;
   return {
     scopeType: 'multi',
+    isFree,
     classIds,
     classNames,
-    label: `${classIds.length} lớp (${shown}${extra})`,
+    label: isFree ? `${multiLabel} + Mở tự do` : multiLabel,
   };
 }
 
@@ -1179,7 +1233,8 @@ export function filterTeacherAssignments(
   return list.filter((ex) => {
     const cids = extractAssignmentClassIds(ex);
     if (clsFilter === 'free') {
-      if (cids.length > 0) return false;
+      const info = formatAssignmentScopeInfo(ex, classesMap);
+      if (!info.isFree) return false;
     } else if (clsFilter && clsFilter !== 'all') {
       if (!cids.includes(clsFilter)) return false;
     }
@@ -1227,6 +1282,11 @@ export function renderExamPreviewContentHtml({
   const deadlineStr = formatExamTimestamp(exam.deadlineAt);
   const isClosed = exam.status === 'closed';
   const qCount = questions.length || Number(exam.questionCount) || (Array.isArray(exam.questionKeys) ? exam.questionKeys.length : 0);
+  const rdc = exam.randomDrawConfig;
+  const drawTotal = (Number(rdc?.part1) || 0) + (Number(rdc?.part2) || 0) + (Number(rdc?.part3) || 0);
+  const qCountLabel = (rdc?.enabled && drawTotal > 0)
+    ? `Rút ngẫu nhiên ${drawTotal}/${qCount} câu (${rdc.part1 || 0}-${rdc.part2 || 0}-${rdc.part3 || 0})`
+    : `${qCount} câu`;
   const scoreVisLabel = exam.scoreVisibility === 'after_release'
     ? (exam.resultsReleased ? 'Đã công bố điểm' : 'Ẩn điểm tới khi GV công bố')
     : 'Hiện điểm ngay sau nộp';
@@ -1248,7 +1308,7 @@ export function renderExamPreviewContentHtml({
       </div>
       <div class="lms-box">
         <div class="xsmall muted">Môn · Thời lượng · Số câu</div>
-        <strong>${escapeHtml(subjectLabel || exam.subjectId || 'Tổng hợp')} · ${Number(exam.durationMin) === 0 ? 'Không giới hạn' : `${Number(exam.durationMin) || 45} phút`} · ${qCount} câu</strong>
+        <strong>${escapeHtml(subjectLabel || exam.subjectId || 'Tổng hợp')} · ${Number(exam.durationMin) === 0 ? 'Không giới hạn' : `${Number(exam.durationMin) || 45} phút`} · ${escapeHtml(qCountLabel)}</strong>
       </div>
       <div class="lms-box">
         <div class="xsmall muted">Trạng thái &amp; Thời gian</div>

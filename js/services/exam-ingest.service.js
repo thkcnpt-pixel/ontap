@@ -25,10 +25,14 @@ import {
   collection,
   query,
   where,
+  ADMIN_EMAIL,
   arrayUnion,
+  arrayRemove,
   serverTimestamp,
 } from '../core/firebase.js';
 import { getState } from '../core/state.js';
+import { withTimeout, isOnline } from './offline.service.js';
+import { normalizeRandomDrawConfig } from '../quiz/shuffle.js';
 import { getTaxonomySync, loadTopics, inferTopicFromQuestion, getSubjectTopicsMeta } from './data.service.js';
 import { invokeGeminiSingleKeyWithRetry } from '../core/ai-config.js';
 
@@ -41,6 +45,7 @@ const SUBJECT_CODES = Object.freeze({
   tienganh: 'TIENGANH',
   hoahoc: 'HOAHOC',
   sinhhoc: 'SINHHOC',
+  lichsu: 'LICHSU',
 });
 
 /** Luật từ khóa gợi ý nhanh `topicId` + `skill` khi nhập đề offline không cần AI */
@@ -105,6 +110,14 @@ const AUTO_TAG_RULES = Object.freeze({
     { topicId: 'TIENHOA', skill: null, rx: /tiến hóa|darwin|chọn lọc tự nhiên|hình thành loài|cách li|hóa thạch/i },
     { topicId: 'SINHTHAI', skill: null, rx: /sinh thái|quần xã|hệ sinh thái|chuỗi thức ăn|lưới thức ăn|bậc dinh dưỡng|sinh quyển/i },
   ],
+  lichsu: [
+    { topicId: 'TGCT', skill: null, rx: /liên hợp quốc|i-an-ta|chiến tranh lạnh|đa cực|toàn cầu hóa/i },
+    { topicId: 'ASEAN', skill: null, rx: /asean|tuyên bố băng cốc|hiến chương asean|cộng đồng asean/i },
+    { topicId: 'CMT8KCCP', skill: null, rx: /cách mạng tháng tám|tổng khởi nghĩa|chống pháp|điện biên phủ|việt bắc|giơ-ne-vơ/i },
+    { topicId: 'KCCM', skill: null, rx: /chống mỹ|chiến dịch(?:\s+\S+){0,3}\s+hồ chí minh|đồng khởi|mậu thân|pa-ri|giải phóng miền nam|biên giới|biển đảo/i },
+    { topicId: 'DOIMOI', skill: null, rx: /đổi mới|đại hội vi|1986|hội nhập quốc tế|kinh tế thị trường/i },
+    { topicId: 'DOINGOAI', skill: null, rx: /đối ngoại|ngoại giao|chủ tịch hồ chí minh|tư tưởng hồ chí minh|nguyễn ái quốc|đa phương hóa|đa dạng hóa/i },
+  ],
 });
 
 /**
@@ -165,7 +178,7 @@ export function suggestQuestionTags(subjectId, qRaw) {
     } else {
       const tax = getTaxonomySync();
       const firstTopic = tax?.subjects?.find((s) => s.id === subj)?.topics?.[0]?.id;
-      topicId = firstTopic || (subj === 'toan' ? 'HSDH' : subj === 'vatly' ? 'NHIET' : subj === 'tinhoc' ? 'AI' : 'NGUPHAP');
+      topicId = firstTopic || (subj === 'toan' ? 'HSDH' : subj === 'vatly' ? 'NHIET' : subj === 'tinhoc' ? 'AI' : subj === 'lichsu' ? 'TGCT' : 'NGUPHAP');
     }
   }
 
@@ -807,31 +820,9 @@ async function pickUniqueTeacherExamCode() {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
 
-export async function saveTeacherCustomExam({
-  title,
-  subjectId = 'toan',
-  durationMin = 45,
-  classId = null,
-  classIds = null,
-  requireApproval = false,
-  allowSelectiveHarvest = true,
-  analyticsTier = 'deep',
-  scoreVisibility = 'immediate',
-  answerVisibility = 'after_release',
-  forceShuffleQuestions = true,
-  forceShuffleOptions = true,
-  allowRetake = false,
-  questions = [],
-}) {
-  const user = getState('user') || auth.currentUser;
-  if (!user?.uid) throw new Error('Vui lòng đăng nhập để lưu đề riêng.');
-  const cleanTitle = String(title || '').trim();
-  if (!cleanTitle) throw new Error('Vui lòng nhập tên đề thi.');
-  if (!Array.isArray(questions) || questions.length === 0) {
-    throw new Error('Đề thi cần có ít nhất 1 câu hỏi hợp lệ.');
-  }
+const VALID_QUESTION_ID_RE = /^(?:T[A-Z0-9]+-)?[A-Z0-9_]+-[A-Z0-9_]+-[A-Z0-9_]+-\d+$/;
 
-  // Kiểm tra bắt buộc không cho lưu đề nếu còn câu thiếu đáp án
+function prepareValidatedTeacherQuestions(questions, { user, subjectId = 'toan', allowSelectiveHarvest = true } = {}) {
   const missingNums = [];
   questions.forEach((q, idx) => {
     if (q?.missingAnswer) {
@@ -859,12 +850,12 @@ export async function saveTeacherCustomExam({
     throw new Error(`⚠️ Phát hiện câu hỏi chưa có đáp án (Câu ${missingNums.join(', ')}). Vui lòng kiểm tra và bổ sung đáp án trước khi lưu!`);
   }
 
-  const teacherPrefix = buildTeacherShortCode(user.uid);
-  const subjCode = SUBJECT_CODES[subjectId] || subjectId.toUpperCase();
+  const teacherPrefix = buildTeacherShortCode(user?.uid || 'GV');
+  const subjCode = SUBJECT_CODES[subjectId] || String(subjectId || 'TOAN').toUpperCase();
   const baseTimeSeq = Date.now() % 900000;
-
   const isPublicHarvest = Boolean(allowSelectiveHarvest);
-  const preparedQuestions = questions.map((q, idx) => {
+
+  return questions.map((q, idx) => {
     const seq = String(baseTimeSeq + idx + 1).padStart(6, '0');
     const tags = isPublicHarvest
       ? suggestQuestionTags(subjectId, q)
@@ -872,8 +863,9 @@ export async function saveTeacherCustomExam({
     const evalSource = !isPublicHarvest
       ? 'unrated_private'
       : (q.evalSource === 'ai_rubric' || q.evalSource === 'inherited_variant' ? q.evalSource : 'heuristic_pending');
-    const qId = q.id && /^T[A-Z0-9]+-[A-Z]+-[A-Z0-9]+-[A-Z]+-\d+$/.test(q.id)
-      ? q.id
+    const existingId = String(q.id || q.key || '').trim();
+    const qId = existingId && VALID_QUESTION_ID_RE.test(existingId)
+      ? existingId
       : `${teacherPrefix}-${subjCode}-${tags.topicId}-${tags.levelId}-${seq}`;
 
     const cleanQ = {
@@ -896,13 +888,74 @@ export async function saveTeacherCustomExam({
             )),
           }
         : {}),
-      contributorUid: user.uid,
-      contributorName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
+      contributorUid: user?.uid || '',
+      contributorName: user?.displayName || (user?.email ? user.email.split('@')[0] : 'Giáo viên'),
     };
     delete cleanQ.missingAnswer;
     delete cleanQ.answerWarning;
     return cleanQ;
   });
+}
+
+async function compressExamQuestionsAdaptive(docObj, estimateBytes) {
+  const compressAllImages = async (maxDim, quality) => {
+    const recompress = async (dataUrl) => {
+      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return dataUrl;
+      try {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        return await compressImageFileToDataUrl(blob, { maxDim, quality });
+      } catch {
+        return dataUrl;
+      }
+    };
+    for (const q of docObj.questions) {
+      if (q.image) q.image = await recompress(q.image);
+      if (Array.isArray(q.options)) {
+        for (const opt of q.options) {
+          if (opt && typeof opt === 'object' && opt.image) {
+            opt.image = await recompress(opt.image);
+          }
+        }
+      }
+    }
+  };
+  if (estimateBytes(docObj) > 800_000) {
+    await compressAllImages(720, 0.62);
+  }
+  if (estimateBytes(docObj) > 920_000) {
+    await compressAllImages(540, 0.48);
+  }
+}
+
+export async function saveTeacherCustomExam({
+  title,
+  subjectId = 'toan',
+  durationMin = 45,
+  classId = null,
+  classIds = null,
+  allowFreeAccess = null,
+  requireApproval = false,
+  allowSelectiveHarvest = true,
+  analyticsTier = 'deep',
+  scoreVisibility = 'immediate',
+  answerVisibility = 'after_release',
+  forceShuffleQuestions = true,
+  forceShuffleOptions = true,
+  allowRetake = false,
+  randomDrawConfig = null,
+  questions = [],
+}) {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập để lưu đề riêng.');
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) throw new Error('Vui lòng nhập tên đề thi.');
+  if (!Array.isArray(questions) || questions.length === 0) {
+    throw new Error('Đề thi cần có ít nhất 1 câu hỏi hợp lệ.');
+  }
+
+  const isPublicHarvest = Boolean(allowSelectiveHarvest);
+  const preparedQuestions = prepareValidatedTeacherQuestions(questions, { user, subjectId, allowSelectiveHarvest });
 
   const code = await pickUniqueTeacherExamCode();
   const examId = `texam_${code}_${Date.now().toString(36)}`;
@@ -926,9 +979,19 @@ export async function saveTeacherCustomExam({
   if (singleClass && !normalizedClassIds.includes(singleClass)) normalizedClassIds.push(singleClass);
   const limitedClassIds = normalizedClassIds.slice(0, 20);
   const effectiveClassId = limitedClassIds.length === 1 ? limitedClassIds[0] : null;
+  const effectiveAllowFree = typeof allowFreeAccess === 'boolean'
+    ? allowFreeAccess
+    : (limitedClassIds.length === 0);
   const assignmentScope = limitedClassIds.length === 0
-    ? 'free'
+    ? (effectiveAllowFree ? 'free' : 'private')
     : (limitedClassIds.length === 1 ? 'single_class' : 'multi_class');
+  const effectiveRequireApproval = !effectiveAllowFree && limitedClassIds.length > 0
+    ? true
+    : Boolean(requireApproval);
+  const normDraw = normalizeRandomDrawConfig(randomDrawConfig, preparedQuestions);
+  const savedDrawConfig = normDraw.enabled
+    ? { enabled: true, part1: normDraw.part1, part2: normDraw.part2, part3: normDraw.part3 }
+    : null;
 
   const teacherExamDoc = {
     id: examId,
@@ -940,7 +1003,9 @@ export async function saveTeacherCustomExam({
     classId: effectiveClassId,
     classIds: limitedClassIds,
     assignmentScope,
-    requireApproval: Boolean(requireApproval),
+    allowFreeAccess: effectiveAllowFree,
+    randomDrawConfig: savedDrawConfig,
+    requireApproval: effectiveRequireApproval,
     allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
     analyticsTier: effectiveAnalyticsTier,
     teacherId: user.uid,
@@ -955,34 +1020,7 @@ export async function saveTeacherCustomExam({
   // Nén ảnh thích ứng 2 nấc nếu tổng kích thước document vượt ngưỡng 800 KB (tránh chạm trần 1 MiB của Firestore)
   const encoder = new TextEncoder();
   const estimateBytes = (obj) => encoder.encode(JSON.stringify(obj)).length;
-  const compressAllImages = async (maxDim, quality) => {
-    const recompress = async (dataUrl) => {
-      if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return dataUrl;
-      try {
-        const res = await fetch(dataUrl);
-        const blob = await res.blob();
-        return await compressImageFileToDataUrl(blob, { maxDim, quality });
-      } catch {
-        return dataUrl;
-      }
-    };
-    for (const q of teacherExamDoc.questions) {
-      if (q.image) q.image = await recompress(q.image);
-      if (Array.isArray(q.options)) {
-        for (const opt of q.options) {
-          if (opt && typeof opt === 'object' && opt.image) {
-            opt.image = await recompress(opt.image);
-          }
-        }
-      }
-    }
-  };
-  if (estimateBytes(teacherExamDoc) > 800_000) {
-    await compressAllImages(720, 0.62);
-  }
-  if (estimateBytes(teacherExamDoc) > 920_000) {
-    await compressAllImages(540, 0.48);
-  }
+  await compressExamQuestionsAdaptive(teacherExamDoc, estimateBytes);
 
   const publicQuestions = stripQuestionAnswers(teacherExamDoc.questions);
   const publicTeacherExamDoc = {
@@ -1027,13 +1065,16 @@ export async function saveTeacherCustomExam({
       subjectId,
       classId: effectiveClassId,
       classIds: limitedClassIds,
+      historicalClassIds: limitedClassIds,
       assignmentScope,
+      allowFreeAccess: effectiveAllowFree,
+      randomDrawConfig: savedDrawConfig,
       teacherId: user.uid,
       teacherName: teacherExamDoc.teacherName,
       durationMin: teacherExamDoc.durationMin,
       questionKeys: teacherExamDoc.questionKeys,
       questionCount: preparedQuestions.length,
-      requireApproval: Boolean(requireApproval),
+      requireApproval: effectiveRequireApproval,
       allowRetake: Boolean(allowRetake),
       scoreVisibility: safeScoreVis,
       answerVisibility: safeAnswerVis,
@@ -1079,6 +1120,314 @@ export async function saveTeacherCustomExam({
   return { teacherExamDoc, preparedQuestions, cloudPublished: true, cloudError: '' };
 }
 
+export async function updatePublishedTeacherExam(examId, {
+  title,
+  subjectId = 'toan',
+  durationMin = 45,
+  classId = null,
+  classIds = null,
+  allowFreeAccess = null,
+  requireApproval = false,
+  allowSelectiveHarvest = true,
+  analyticsTier = 'deep',
+  scoreVisibility = 'immediate',
+  answerVisibility = 'after_release',
+  forceShuffleQuestions = true,
+  forceShuffleOptions = true,
+  allowRetake = false,
+  randomDrawConfig = null,
+  questions = [],
+  existingAssignment = null,
+} = {}) {
+  const user = getState('user') || auth.currentUser;
+  if (!user?.uid) throw new Error('Vui lòng đăng nhập để cập nhật đề đã đăng.');
+  const cleanId = String(examId || '').trim();
+  if (!cleanId) throw new Error('Thiếu mã định danh đề thi cần cập nhật.');
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) throw new Error('Vui lòng nhập tên đề thi.');
+  if (!Array.isArray(questions) || questions.length === 0) {
+    throw new Error('Đề thi cần có ít nhất 1 câu hỏi hợp lệ.');
+  }
+  if (!isOnline()) {
+    throw new Error('Cần kết nối mạng để cập nhật đề đã đăng lên máy chủ.');
+  }
+
+  const initialRefId = String(existingAssignment?.customExamRef || cleanId).trim();
+  const [assignSnap, keySnap] = await withTimeout(
+    Promise.all([
+      getDoc(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId)),
+      getDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, initialRefId)),
+    ]),
+    8000,
+    'Tải đề thi hiện tại'
+  );
+
+  const prevAssign = assignSnap.exists()
+    ? { ...assignSnap.data(), id: assignSnap.id }
+    : (existingAssignment ? { ...existingAssignment, id: cleanId } : null);
+  if (!prevAssign) {
+    throw new Error('Không tìm thấy đề thi trên máy chủ để cập nhật.');
+  }
+
+  const isAdmin = user.role === 'admin' || user.email === ADMIN_EMAIL;
+  if (prevAssign.teacherId !== user.uid && !isAdmin) {
+    throw new Error('Bạn không có quyền chỉnh sửa đề thi này.');
+  }
+
+  const code = String(prevAssign.code || '').trim();
+  if (!code) throw new Error('Đề thi thiếu mã đề 6 số hợp lệ.');
+  const teacherId = prevAssign.teacherId;
+  const teacherName = prevAssign.teacherName || user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên');
+  const createdAt = prevAssign.createdAt || Date.now();
+  const customRefId = String(prevAssign.customExamRef || cleanId).trim();
+
+  let prevKeyDoc = keySnap.exists() ? keySnap.data() : null;
+  if (customRefId !== initialRefId) {
+    try {
+      const refKeySnap = await withTimeout(
+        getDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, customRefId)),
+        6000,
+        'Tải khóa đáp án cũ'
+      );
+      prevKeyDoc = refKeySnap.exists() ? refKeySnap.data() : null;
+    } catch { /* ignore */ }
+  }
+
+  const isPublicHarvest = Boolean(allowSelectiveHarvest);
+  const preparedQuestions = prepareValidatedTeacherQuestions(questions, {
+    user: { uid: teacherId, displayName: teacherName },
+    subjectId,
+    allowSelectiveHarvest,
+  });
+
+  const normalizedClassIds = [];
+  if (Array.isArray(classIds)) {
+    classIds.forEach((id) => {
+      const clean = String(id || '').trim();
+      if (clean && !normalizedClassIds.includes(clean)) normalizedClassIds.push(clean);
+    });
+  }
+  const singleClass = String(classId || '').trim();
+  if (singleClass && !normalizedClassIds.includes(singleClass)) normalizedClassIds.push(singleClass);
+  const limitedClassIds = normalizedClassIds.slice(0, 20);
+  const effectiveClassId = limitedClassIds.length === 1 ? limitedClassIds[0] : null;
+  const effectiveAllowFree = typeof allowFreeAccess === 'boolean'
+    ? allowFreeAccess
+    : (limitedClassIds.length === 0);
+  const assignmentScope = limitedClassIds.length === 0
+    ? (effectiveAllowFree ? 'free' : 'private')
+    : (limitedClassIds.length === 1 ? 'single_class' : 'multi_class');
+  const effectiveRequireApproval = !effectiveAllowFree && limitedClassIds.length > 0
+    ? true
+    : Boolean(requireApproval);
+  const normDraw = normalizeRandomDrawConfig(randomDrawConfig, preparedQuestions);
+  const savedDrawConfig = normDraw.enabled
+    ? { enabled: true, part1: normDraw.part1, part2: normDraw.part2, part3: normDraw.part3 }
+    : null;
+
+  const oldClassIds = Array.isArray(prevAssign.classIds)
+    ? prevAssign.classIds.map((id) => String(id || '').trim()).filter(Boolean)
+    : (prevAssign.classId ? [String(prevAssign.classId).trim()] : []);
+  const addedClassIds = limitedClassIds.filter((id) => !oldClassIds.includes(id));
+  const removedClassIds = oldClassIds.filter((id) => !limitedClassIds.includes(id));
+  const historicalClassIds = [
+    ...new Set([
+      ...(Array.isArray(prevAssign.historicalClassIds) ? prevAssign.historicalClassIds : []),
+      ...oldClassIds,
+      ...limitedClassIds,
+    ].map((id) => String(id || '').trim()).filter(Boolean)),
+  ].slice(0, 20);
+
+  const safeDuration = Number(durationMin) === 0 ? 0 : Math.max(5, Math.min(300, Number(durationMin) || 45));
+  const effectiveAnalyticsTier = !isPublicHarvest ? 'basic' : (analyticsTier || 'deep');
+  const safeScoreVis = scoreVisibility === 'after_release' ? 'after_release' : 'immediate';
+  const safeAnswerVis = ['instant', 'immediate', 'after_release', 'never'].includes(answerVisibility)
+    ? answerVisibility
+    : 'after_release';
+  const nextResultsReleased = Boolean(prevAssign.resultsReleased)
+    || (safeScoreVis === 'immediate' && (safeAnswerVis === 'immediate' || safeAnswerVis === 'instant'));
+  const nextStatus = prevAssign.status === 'closed' ? 'closed' : 'open';
+
+  const teacherExamDoc = {
+    id: customRefId,
+    code,
+    isCustomTeacherExam: true,
+    hasSeparateKeys: true,
+    title: cleanTitle,
+    subjectId,
+    durationMin: safeDuration,
+    classId: effectiveClassId,
+    classIds: limitedClassIds,
+    assignmentScope,
+    allowFreeAccess: effectiveAllowFree,
+    randomDrawConfig: savedDrawConfig,
+    requireApproval: effectiveRequireApproval,
+    allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
+    analyticsTier: effectiveAnalyticsTier,
+    teacherId,
+    teacherName,
+    questionCount: preparedQuestions.length,
+    questionKeys: preparedQuestions.map((q) => q.id),
+    questions: preparedQuestions,
+    status: nextStatus,
+    createdAt,
+  };
+
+  const encoder = new TextEncoder();
+  const estimateBytes = (obj) => encoder.encode(JSON.stringify(obj)).length;
+  await compressExamQuestionsAdaptive(teacherExamDoc, estimateBytes);
+
+  const publicQuestions = stripQuestionAnswers(teacherExamDoc.questions);
+  const publicTeacherExamDoc = {
+    id: customRefId,
+    code,
+    isCustomTeacherExam: true,
+    hasSeparateKeys: true,
+    title: cleanTitle,
+    subjectId,
+    durationMin: safeDuration,
+    classId: effectiveClassId,
+    classIds: limitedClassIds,
+    assignmentScope,
+    allowFreeAccess: effectiveAllowFree,
+    randomDrawConfig: savedDrawConfig,
+    requireApproval: effectiveRequireApproval,
+    allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
+    analyticsTier: effectiveAnalyticsTier,
+    teacherId,
+    teacherName,
+    questionCount: preparedQuestions.length,
+    questionKeys: preparedQuestions.map((q) => q.id),
+    questions: publicQuestions,
+    status: nextStatus,
+    createdAt,
+  };
+
+  const payloadSize = estimateBytes(publicTeacherExamDoc);
+  if (payloadSize > 980_000) {
+    throw new Error(`Đề thi có dung lượng quá lớn (${Math.round(payloadSize / 1024)} KB > 980 KB giới hạn Firestore). Vui lòng giảm bớt số lượng ảnh hoặc tách làm 2 đề.`);
+  }
+
+  const newKeys = buildExamAnswerKeyMap(teacherExamDoc.questions);
+  const prevKeys = (prevKeyDoc?.keys && typeof prevKeyDoc.keys === 'object') ? prevKeyDoc.keys : {};
+  let mergedKeys = { ...prevKeys, ...newKeys };
+  if (Object.keys(mergedKeys).length > 300) {
+    const trimmed = { ...newKeys };
+    const remainingSlots = Math.max(0, 300 - Object.keys(trimmed).length);
+    let keptOld = 0;
+    for (const [k, v] of Object.entries(prevKeys)) {
+      if (keptOld >= remainingSlots) break;
+      if (!(k in trimmed)) {
+        trimmed[k] = v;
+        keptOld += 1;
+      }
+    }
+    mergedKeys = trimmed;
+  }
+
+  const updatedAssignmentDoc = {
+    id: cleanId,
+    code,
+    isCustomTeacherExam: true,
+    customExamRef: customRefId,
+    allowSelectiveHarvest: Boolean(allowSelectiveHarvest),
+    analyticsTier: effectiveAnalyticsTier,
+    title: cleanTitle,
+    subjectId,
+    ...(prevAssign.topicId !== undefined ? { topicId: prevAssign.topicId } : {}),
+    ...(prevAssign.levelId !== undefined ? { levelId: prevAssign.levelId } : {}),
+    ...(Array.isArray(prevAssign.blueprintRows) ? { blueprintRows: prevAssign.blueprintRows } : {}),
+    classId: effectiveClassId,
+    classIds: limitedClassIds,
+    historicalClassIds,
+    assignmentScope,
+    allowFreeAccess: effectiveAllowFree,
+    randomDrawConfig: savedDrawConfig,
+    teacherId,
+    teacherName,
+    durationMin: safeDuration,
+    questionKeys: teacherExamDoc.questionKeys,
+    questionCount: preparedQuestions.length,
+    requireApproval: effectiveRequireApproval,
+    allowRetake: Boolean(allowRetake),
+    ...(prevAssign.deadlineAt !== undefined ? { deadlineAt: prevAssign.deadlineAt } : {}),
+    ...(prevAssign.maxAttempts !== undefined ? { maxAttempts: prevAssign.maxAttempts } : {}),
+    scoreVisibility: safeScoreVis,
+    answerVisibility: safeAnswerVis,
+    resultsReleased: nextResultsReleased,
+    forceShuffleQuestions: Boolean(forceShuffleQuestions),
+    forceShuffleOptions: Boolean(forceShuffleOptions),
+    status: nextStatus,
+    createdAt,
+  };
+
+  const existingRemovedClassIds = removedClassIds.length > 0
+    ? (await Promise.all(
+        removedClassIds.map(async (cid) => {
+          try {
+            const cSnap = await withTimeout(getDoc(doc(db, COLLECTIONS.CLASSES, cid)), 4000, 'Kiểm tra lớp thu hồi');
+            return cSnap.exists() ? cid : null;
+          } catch {
+            return null;
+          }
+        })
+      )).filter(Boolean)
+    : [];
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, COLLECTIONS.TEACHER_EXAMS, customRefId), {
+    ...publicTeacherExamDoc,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, customRefId), {
+    id: customRefId,
+    teacherId,
+    keys: mergedKeys,
+    createdAt,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, COLLECTIONS.ASSIGNMENTS, cleanId), {
+    ...updatedAssignmentDoc,
+    updatedAt: serverTimestamp(),
+  });
+  addedClassIds.forEach((cid) => {
+    batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
+      assignmentIds: arrayUnion(cleanId),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  existingRemovedClassIds.forEach((cid) => {
+    batch.update(doc(db, COLLECTIONS.CLASSES, cid), {
+      assignmentIds: arrayRemove(cleanId),
+      updatedAt: serverTimestamp(),
+    });
+  });
+  await withTimeout(batch.commit(), 10000, 'Cập nhật đề thi đã đăng');
+
+  Object.assign(teacherExamDoc, {
+    allowRetake: Boolean(allowRetake),
+    scoreVisibility: safeScoreVis,
+    answerVisibility: safeAnswerVis,
+    resultsReleased: nextResultsReleased,
+    forceShuffleQuestions: Boolean(forceShuffleQuestions),
+    forceShuffleOptions: Boolean(forceShuffleOptions),
+  });
+
+  const localList = readLocalTeacherExams();
+  const localIdx = localList.findIndex((e) => e.id === customRefId || e.id === cleanId);
+  if (localIdx >= 0) localList[localIdx] = teacherExamDoc;
+  else localList.unshift(teacherExamDoc);
+  writeLocalTeacherExams(localList);
+
+  return {
+    teacherExamDoc,
+    assignmentDoc: updatedAssignmentDoc,
+    preparedQuestions: teacherExamDoc.questions,
+    addedClassIds,
+    removedClassIds,
+  };
+}
+
 /**
  * Tải trọn bộ câu hỏi của 1 Đề Riêng Giáo Viên chỉ với ĐÚNG 1 lượt đọc Firestore (`teacher_exams/{examId}`).
  * @param {string} examId
@@ -1086,18 +1435,19 @@ export async function saveTeacherCustomExam({
  */
 export async function loadCustomTeacherExamQuestions(examId) {
   if (!examId) return [];
+  if (isOnline()) {
+    try {
+      const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, examId)), 6000, 'Tải câu hỏi đề riêng');
+      if (snap.exists() && Array.isArray(snap.data()?.questions)) {
+        return structuredClone(snap.data().questions);
+      }
+    } catch (err) {
+      console.warn('[exam-ingest] Không đọc được teacher_exams từ Firestore, dùng cache cục bộ:', err);
+    }
+  }
   const localHit = readLocalTeacherExams().find((e) => e.id === examId);
   if (localHit && Array.isArray(localHit.questions) && localHit.questions.length) {
     return structuredClone(localHit.questions);
-  }
-
-  try {
-    const snap = await getDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, examId));
-    if (snap.exists() && Array.isArray(snap.data()?.questions)) {
-      return structuredClone(snap.data().questions);
-    }
-  } catch (err) {
-    console.warn('[exam-ingest] Không đọc được teacher_exams:', err);
   }
   return [];
 }
@@ -1109,15 +1459,17 @@ export async function loadCustomTeacherExamQuestions(examId) {
  */
 export async function loadCustomTeacherExamAnswerKey(examId) {
   if (!examId) return null;
+  if (isOnline()) {
+    try {
+      const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, examId)), 6000, 'Tải đáp án đề riêng');
+      if (snap.exists()) return snap.data();
+    } catch (err) {
+      console.warn('[exam-ingest] Không đọc được teacher_exam_keys từ Firestore, thử cache cục bộ:', err);
+    }
+  }
   const localHit = readLocalTeacherExams().find((e) => e.id === examId);
   if (localHit && Array.isArray(localHit.questions) && localHit.questions.length) {
     return { id: examId, keys: buildExamAnswerKeyMap(localHit.questions) };
-  }
-  try {
-    const snap = await getDoc(doc(db, COLLECTIONS.TEACHER_EXAM_KEYS, examId));
-    if (snap.exists()) return snap.data();
-  } catch (err) {
-    console.warn('[exam-ingest] Không đọc được teacher_exam_keys:', err);
   }
   return null;
 }

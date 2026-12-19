@@ -1,0 +1,46 @@
+﻿# Quyết định đã chốt + Bẫy (chi-huy và thợ ĐỌC FILE NÀY, ngắn). Nhật ký dài ở nhat-ky.md (chỉ nối thêm, không đọc trừ khi tra cứu).
+
+## Quyết định đã chốt (chỉ chi-huy sửa khi chủ dự án chốt quy ước mới)
+- Xuất đề in: giữ nguyên các ô tự do (Sở, Trường, Kỳ thi, Thời gian, Mã đề, mẫu tiêu đề). Chỉ thêm 3 cách học sinh trả lời: khoanh trên đề / điền ô đầu đề / tô Phiếu Trả Lời trắc nghiệm rời (phiếu nằm riêng 1 mặt A4).
+- Phiếu tô: Số báo danh 6 cột, Mã đề 4 cột (hỗ trợ cả mã 3 số và 4 số).
+- Chi-huy chỉ ra lệnh và ghi nhận; thợ tự code, tự kiểm tra (kiem-tra.cjs), tự sửa, tự báo cáo.
+- Việc nhạy cảm (firestore.rules, cloudflare-worker, cấu trúc dữ liệu, deploy) thợ được tự làm, chủ dự án đã cho phép (2026-12-08). Chỉ cấm: xóa hàng loạt dữ liệu thật, đổi ID câu hỏi, lộ khóa bí mật, trừ khi Form ghi đích danh.
+- Quy trình: Thợ Code → Thợ Test Code (soi ruột) → Thợ Test Web (mở web thật); bỏ bước không cần (sửa chữ/màu bỏ Test Code; sửa script/Worker bỏ Test Web). Lặp lại tối đa 2 vòng (đổi 2026-12-19).
+- Đội hình: Chi-huy (ra lệnh) + Thợ Code + Thợ Test Code + Thợ Test Web + Cô Lao Công + Kỹ Sư Coder + Kỹ Sư Designer. Cô Lao Công có chế độ QUÉT (báo cáo) và DỌN; lần đầu luôn QUÉT trước. Kỹ Sư Coder/Designer KHÔNG tự sửa: chỉ KHÁM rồi LẬP PHIẾU chi tiết cho Thợ Code (model rẻ) làm.
+- Lao Công không xóa hẳn: chuyển vào thùng rác ngoài repo `..\_ontap-thung-rac\<lô>\`, hoàn tác bằng `thung-rac.cjs hoan-tac`. Xóa hẳn chỉ khi Form ghi `ĐỔ THÙNG RÁC: có`.
+- Phiếu cho Thợ Code do Kỹ Sư lập: mỗi phiếu nhỏ (≤5 file), đã grep kiểm neo, có số đo trước/sau; chi-huy giao nguyên file phiếu, không viết lại. Đổi ảnh sang WebP chỉ do Coder lập phiếu (đụng dữ liệu), Designer chỉ đề xuất.
+- Phân model (gợi ý tiết kiệm): mạnh cho Chi-huy, Kỹ Sư Coder, Kỹ Sư Designer, Thợ Test Code; rẻ cho Thợ Code, Lao Công; vừa cho Thợ Test Web (cần nhìn ảnh).
+- CỔNG XÁC NHẬN (chủ dự án chốt 2026-12-12): chi-huy phải báo cáo trước khi làm và chỉ giao việc sau khi chủ dự án nói rõ "xác nhận"; áp dụng cho mọi vai, mỗi bước một lần xác nhận (trừ khi chủ dự án nói "xác nhận cả chuỗi"). Deploy/dọn dữ liệu luôn xác nhận riêng. ĐÃ ĐỔI 2026-12-19: mặc định xác nhận 1 lần cho cả chuỗi đường đi đã báo; deploy/dọn dữ liệu vẫn xác nhận riêng.
+- Test web mặc định chạy bản local; test web thật chỉ sau khi đã deploy.
+- Tài khoản test học sinh chuyên dụng (giữ lại dùng lâu dài, không xóa; không ghi mật khẩu vào repo): `test.hs.ontap@onluyendevbythkc.click`.
+
+## Bẫy mới (thợ đọc trước khi code; chi-huy nối thêm 1 dòng/lỗi mới)
+- Hàm trả object bọc (`buildExamDraftFromBlueprint` → `{items:[{question,...}]}`) phải mở đúng lớp, nếu không in ra `[object Object]`.
+- Khóa chiều cao cố định + `overflow:hidden` làm mất mốc đen ở góc phiếu in; dùng chiều cao tự nhiên.
+- Các thẻ `<dialog class="modal">` trong `index.html` đóng/mở bằng thuộc tính `open`, không dùng `[hidden]`; kiểm tra modal đang mở phải dùng `dialog[open], .modal:not(dialog):not([hidden])`.
+
+## Việc đề xuất tiếp (chưa làm)
+- Đẩy bản mới (`QUAN-LY-DE-LINH-HOAT`, `v5.9.21`) gồm web tĩnh + `firestore.rules` lên mạng (để mở khóa phát hành/sửa đề và test web hoàn chỉnh với Firestore thật).
+- Rà soát toàn bộ + đẩy bản mới lên web và Cloudflare.
+- Bổ sung câu hỏi cho Hóa (9 câu), Sinh (7), Anh (47); Toán thiếu câu Phần I/II ở một số chuyên đề (Tổ hợp, Xác suất).
+
+
+- Phân luồng (2026-12-19): việc NHỎ chỉ Thợ Code + kiem-tra.cjs; VỪA 1 lượt test; LỚN đủ chuỗi. kiem-tra.cjs in CỜ RỦI RO + CỠ GỢI Ý. Thợ Code ghi báo cáo ≤200 ký tự/dòng nhật ký.
+
+
+## Bẫy dự án (tự soi trước khi báo xong)
+- Sửa `index.html`/`css`/`js`/`data` → tăng `CACHE_VERSION` ở `service-worker.js` (khoảng dòng 13). Sửa pack câu hỏi → cập nhật hash `v` trong `data/catalog.json` (chạy `scripts/build_bank.py`).
+- Hàm trả về object bọc (vd `buildExamDraftFromBlueprint` → `{items:[{question,slot,...}]}`) → mở đúng lớp trước khi dùng, tránh `[object Object]`.
+- Nội dung câu hỏi: không HTML; LaTeX chỉ `$...$`/`$$...$$`; JSON nhân đôi `\\`.
+- Đáp án không được lộ ra client trước khi nộp (Commit-then-Reveal, `teacher_exam_keys`).
+- Firestore: không đọc/ghi trong vòng lặp; gộp batch, tận dụng cache/localStorage. Ghi dữ liệu phải qua `offline.service` (`withTimeout`/`enqueue`).
+- Gemini chỉ gọi khi người dùng bấm (lazy), có cache; khóa bí mật chỉ ở Worker secret (Firebase apiKey trong `firebase.js` là công khai, được phép).
+- In A4/Word (`exam-print.service.js`): bố cục bằng `<table>`; ngắt trang chỉ ở chỗ chuyển khối (tránh trang trắng thừa); phần đen cần `print-color-adjust: exact`; làm cả PDF và Word.
+- Thêm/xóa/đổi tên module → cập nhật `MAP.md`; file mới cần offline → thêm vào precache.
+- Giữ header `Dev by Thkc`.
+
+
+- Test web (2026-12-19): giữ đăng nhập = không ẩn danh/không xóa storage/không đổi cổng (127.0.0.1:8765); chỉ hủy SW + xóa Cache Storage. Tài khoản test ở test-accounts.local.json (gitignore).
+
+- Test Web (2026-12-19): tối đa 5 kịch bản, ít chụp ảnh; việc dựng khung/không giao diện thì bỏ Test Web.
+

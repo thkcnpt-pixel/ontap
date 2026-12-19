@@ -82,9 +82,17 @@ async function openExamEntryConfirmation(exam, questions, matchedClass = null) {
     }
     if (titleEl) titleEl.textContent = exam.title || 'Xác nhận vào phòng thi';
     if (metaEl) {
+      const poolCount = questions.length;
+      const cfg = exam?.randomDrawConfig;
+      const drawCount = (cfg?.enabled && (Number(cfg.part1) || 0) + (Number(cfg.part2) || 0) + (Number(cfg.part3) || 0) > 0)
+        ? Math.min(poolCount, (Number(cfg.part1) || 0) + (Number(cfg.part2) || 0) + (Number(cfg.part3) || 0))
+        : poolCount;
+      const qCountNote = cfg?.enabled && drawCount < poolCount
+        ? `${drawCount} câu (rút ngẫu nhiên từ kho ${poolCount} câu)`
+        : `${poolCount} câu`;
       const notes = [
         `⏱️ Thời gian: ${Number(exam.durationMin) === 0 ? 'Không giới hạn' : `${exam.durationMin || 45} phút`}`,
-        `📝 Số câu: ${questions.length} câu`,
+        `📝 Số câu: ${qCountNote}`,
         exam.allowRetake === false ? '🔒 Chỉ được làm 1 lần' : '🔄 Cho phép làm lại',
       ];
       if (exam.answerVisibility === 'instant') {
@@ -157,6 +165,7 @@ async function openExamEntryConfirmation(exam, questions, matchedClass = null) {
     studentCode: chosenStudentCode || existingCode || '',
     assignedClassId: classDoc?.id || matchedClass?.id || targetClassId || null,
     assignedClassName: classDoc?.name || matchedClass?.name || '',
+    randomDrawConfig: exam.randomDrawConfig || null,
     questions,
   });
 }
@@ -500,6 +509,9 @@ export async function refreshStudentClassroomWidget() {
   const {
     fetchStudentClasses,
     fetchApprovedClassAssignmentsForStudent,
+    fetchFreeOpenAssignmentsForStudent,
+    fetchLiveAssignmentForStudentAttempt,
+    getEffectiveAssignmentQuestionCount,
     loadQuestionsForAssignment,
     hasStudentSubmittedAssignment,
   } = await ensureClassroomService();
@@ -539,6 +551,51 @@ export async function refreshStudentClassroomWidget() {
     return true;
   });
 
+  const renderStudentExamRow = (ex, { alreadySubmitted, myClasses: classesList, isFreeSection = false }) => {
+    const lockedByNoRetake = ex.allowRetake === false && alreadySubmitted;
+    const effCount = getEffectiveAssignmentQuestionCount(ex);
+    const poolCount = Number(ex.questionCount) || effCount;
+    const countTxt = (ex.randomDrawConfig?.enabled && effCount < poolCount)
+      ? `${effCount}/${poolCount} câu ngẫu nhiên`
+      : `${effCount} câu`;
+    const row = document.createElement('div');
+    row.className = 'lms-exam-item';
+    row.innerHTML = `
+      <div class="lms-exam-item__info">
+        <strong>${isFreeSection ? '🌐' : '📋'} ${escapeHtml(ex.title)}</strong>
+        <small class="muted">Mã đề: <code>${escapeHtml(ex.code)}</code> · ${countTxt} · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${ex.durationMin || 45} phút`}</small>
+      </div>
+      <button type="button" class="btn ${lockedByNoRetake ? 'btn--ghost' : 'btn--primary'} btn--sm" ${lockedByNoRetake ? 'disabled' : ''}>
+        ${lockedByNoRetake ? '✓ Đã nộp bài' : 'Làm đề ngay ›'}
+      </button>
+    `;
+    const actionBtn = /** @type {HTMLButtonElement|null} */ (row.querySelector('button'));
+    actionBtn?.addEventListener('click', async () => {
+      if (lockedByNoRetake || actionBtn.disabled) return;
+      const origLabel = actionBtn.textContent;
+      actionBtn.disabled = true;
+      actionBtn.textContent = 'Đang tải đề...';
+      try {
+        const { exam: liveExam, matchedClass } = await fetchLiveAssignmentForStudentAttempt(ex, classesList);
+        const questions = await loadQuestionsForAssignment(liveExam, { stripAnswersForExam: true });
+        if (!questions.length) {
+          toastFn('Không tải được câu hỏi của đề này.', 'error');
+          return;
+        }
+        await openExamEntryConfirmation(liveExam, questions, matchedClass);
+      } catch (err) {
+        toastFn(err?.message || 'Lỗi tải đề thi. Vui lòng thử lại.', 'error');
+        refreshStudentClassroomWidget().catch(() => {});
+      } finally {
+        if (!lockedByNoRetake) {
+          actionBtn.disabled = false;
+          actionBtn.textContent = origLabel;
+        }
+      }
+    });
+    return row;
+  };
+
   if (assignedExams.length === 0) {
     examsWrap.innerHTML = '<p class="muted small">Chưa có đề thi nào được giao cho lớp đã duyệt của bạn (hoặc bạn có thể nhập trực tiếp Mã Đề 6 số).</p>';
   } else {
@@ -549,47 +606,34 @@ export async function refreshStudentClassroomWidget() {
     examsWrap.innerHTML = '';
     assignedExams.forEach((ex, idx) => {
       const alreadySubmitted = Boolean(subChecks[idx]?.submitted);
-      const lockedByNoRetake = ex.allowRetake === false && alreadySubmitted;
-      const row = document.createElement('div');
-      row.className = 'lms-exam-item';
-      row.innerHTML = `
-        <div class="lms-exam-item__info">
-          <strong>📋 ${escapeHtml(ex.title)}</strong>
-          <small class="muted">Mã đề: <code>${escapeHtml(ex.code)}</code> · ${ex.questionCount || 0} câu · ${Number(ex.durationMin) === 0 ? 'Không giới hạn' : `${ex.durationMin || 45} phút`}</small>
-        </div>
-        <button type="button" class="btn ${lockedByNoRetake ? 'btn--ghost' : 'btn--primary'} btn--sm" ${lockedByNoRetake ? 'disabled' : ''}>
-          ${lockedByNoRetake ? '✓ Đã nộp bài' : 'Làm đề ngay ›'}
-        </button>
-      `;
-      const actionBtn = /** @type {HTMLButtonElement|null} */ (row.querySelector('button'));
-      actionBtn?.addEventListener('click', async () => {
-        if (lockedByNoRetake || actionBtn.disabled) return;
-        const origLabel = actionBtn.textContent;
-        actionBtn.disabled = true;
-        actionBtn.textContent = 'Đang tải đề...';
-        try {
-          const questions = await loadQuestionsForAssignment(ex, { stripAnswersForExam: true });
-          if (!questions.length) {
-            toastFn('Không tải được câu hỏi của đề này.', 'error');
-            return;
-          }
-          const exClassIds = [
-            ...(Array.isArray(ex.classIds) ? ex.classIds : []),
-            ...(ex.classId ? [ex.classId] : []),
-          ];
-          const matchedCls = myClasses.find((c) => c.myStatus === 'approved' && exClassIds.includes(c.id)) || null;
-          await openExamEntryConfirmation(ex, questions, matchedCls);
-        } catch (err) {
-          toastFn(err?.message || 'Lỗi tải đề thi. Vui lòng thử lại.', 'error');
-        } finally {
-          if (!lockedByNoRetake) {
-            actionBtn.disabled = false;
-            actionBtn.textContent = origLabel;
-          }
-        }
-      });
-      examsWrap.appendChild(row);
+      examsWrap.appendChild(renderStudentExamRow(ex, { alreadySubmitted, myClasses, isFreeSection: false }));
     });
+  }
+
+  const freeWrap = document.getElementById('student-free-exams-wrap');
+  const freeListEl = document.getElementById('student-free-exams-list');
+  if (freeWrap && freeListEl) {
+    const rawFreeExams = await fetchFreeOpenAssignmentsForStudent();
+    if (mySeq !== classroomWidgetRenderSeq) return;
+    const freeExams = rawFreeExams.filter((ex) => {
+      const key = ex?.id || ex?.code;
+      return key && !seenExamIds.has(key);
+    });
+    if (freeExams.length === 0) {
+      freeWrap.hidden = true;
+      freeListEl.innerHTML = '';
+    } else {
+      freeWrap.hidden = false;
+      const freeSubChecks = await Promise.all(
+        freeExams.map((ex) => hasStudentSubmittedAssignment(ex.id).catch(() => ({ submitted: false })))
+      );
+      if (mySeq !== classroomWidgetRenderSeq) return;
+      freeListEl.innerHTML = '';
+      freeExams.forEach((ex, idx) => {
+        const alreadySubmitted = Boolean(freeSubChecks[idx]?.submitted);
+        freeListEl.appendChild(renderStudentExamRow(ex, { alreadySubmitted, myClasses, isFreeSection: true }));
+      });
+    }
   }
 }
 

@@ -13,3 +13,6 @@ node_modules/
 # Hồ sơ dự thi KHKT & tài liệu nội bộ (không đẩy công khai lên GitHub Pages)
 *.docx
 tai-lieu-giam-khao/
+
+# T�i kho?n test c?c b? (ch?a m?t kh?u)
+.agents/skills/chi-huy/test-accounts.local.json

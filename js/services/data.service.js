@@ -448,7 +448,7 @@ export function inferTopicFromQuestion(question, fallbackSubjectId = 'toan') {
 }
 
 /**
- * Tải danh sách môn (chỉ môn có câu hỏi) vào `state.subjects`.
+ * Tải danh sách môn (gồm cả môn mới dựng khung chưa có câu hỏi) vào `state.subjects`.
  * @returns {Promise<Array<{id: string, name: string, icon: string, total: number}>>}
  */
 export async function loadSubjects() {
@@ -459,8 +459,7 @@ export async function loadSubjects() {
       name: s.name,
       icon: s.icon || '📘',
       total: countFromCatalog(s.id),
-    }))
-    .filter((s) => s.total > 0);
+    }));
   setState('subjects', subjects);
   return subjects;
 }
