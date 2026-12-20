@@ -15,6 +15,8 @@
 #settings-form .modal__body,.pref-pane { margin:0; padding:4px 12px 20px 2px; overflow:auto; min-width:0; overscroll-behavior:contain }
 .pref-pane { display:flex; flex-direction:column; gap:12px }
 .pref-pane>* { flex:none }
+.pref-typography { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; border-top:1px solid var(--c-border); padding-top:16px }
+.pref-typography h3 { margin:0; font-size:18px }
 .pref-pane small,.study-dock small { color:var(--c-text-muted); font-size:14px }
 .pref-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
 .pref-row>span:first-child { margin-right:auto }
@@ -24,6 +26,12 @@
 .pref-row select { max-width:100%; flex:1 }
 .pref-preview { border:1px solid var(--c-border); background:var(--c-surface); border-radius:14px; padding:14px; overflow-wrap:anywhere }
 .pref-preview>* { display:block }
+.quick-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,232px),1fr)); gap:8px }
+.pref-main .quick-grid button { display:grid; gap:3px; text-align:left; padding:11px 14px; border-left:4px solid var(--swatch); line-height:1.45 }
+.quick-grid button strong { font-size:15px }
+.pref-main .quick-grid button[aria-pressed=true] { background:var(--c-primary-soft); outline:2px solid var(--c-primary); outline-offset:-2px }
+.quick-grid button[aria-pressed=true] strong::after { content:' ✓'; color:var(--c-primary-text) }
+.pref-pane button:disabled { opacity:.55; cursor:default }
 .pref-preview .option__text { margin:10px 0; border-left:3px solid var(--c-primary); padding-left:10px }
 .study-dock { position:fixed; z-index:310; right:12px; bottom:calc(14px + var(--safe-bottom)); padding:6px; border-radius:18px; border:1px solid var(--c-border-strong); background:var(--c-bg-elevated); box-shadow:var(--shadow-lg); max-width:94vw; font-size:14px }
 body[data-screen=quiz] .study-dock { bottom:calc(94px + var(--safe-bottom)) }

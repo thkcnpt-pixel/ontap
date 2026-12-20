@@ -11,7 +11,17 @@ const palettes = {
   'Biển': ['#06152a','#102848','#163963'],
   'Tím': ['#efeafa','#faf7ff','#e7def7']
 };
+const quickSets = [
+  ['Tiêu chuẩn','Theo giao diện mặc định','#10b981',{}],
+  ['Học ban đêm','Nền đen · giảm chuyển động','#818cf8',{line:1.75,explanation:17,font:'system-ui',palette:'OLED',question:19,answer:18,still:true}],
+  ['Dễ đọc','Giấy vàng · chữ lớn · giãn dòng','#eab348',{palette:'Giấy vàng',question:23,answer:21,explanation:20,line:1.9,spacing:.4,contrast:true}],
+  ['Siêu tập trung','Ẩn gợi ý · giảm thông báo','#22c1b0',{question:20,answer:18,explanation:17,line:1.6,font:'Arial',palette:'Rừng',quiet:true,dnd:true,still:true,dim:true,columns:'Một cột'}],
+  ['Học thư giãn','Tông tím · khoảng cách thoáng','#bd8fee',{question:20,answer:18,explanation:18,font:'Georgia',palette:'Tím',radius:20,gap:24,options:16,line:1.8}],
+  ['Điện thoại','Một cột · danh sách gọn','#38bdf8',{line:1.5,explanation:16,font:'system-ui',subjectList:true,columns:'Một cột',density:'Thu gọn',question:17,answer:16,gap:12}],
+  ['Màn hình lớn','Khung rộng · đáp án hai cột','#f58a69',{line:1.7,font:'Arial',width:1420,columns:'Hai cột',question:22,answer:20,explanation:19,gap:24}]
+];
 const sections = {
+  'Cài đặt nhanh': {},
   'Giao diện': {
     mode:['Chế độ',['Theo nút sáng/tối','Hệ thống','Sáng','Tối']],
     palette:['Chủ đề',['Mặc định', ...Object.keys(palettes)]],
@@ -160,18 +170,26 @@ export function initPreferences(dialog, form, toast) {
     Object.entries(pages).forEach(([n,{pane,tab}])=>{
       pane.hidden=n!==name; tab.setAttribute('aria-current',String(n===name));
     });
+    // Both views use the same controls and draft.
+    if(name==='Cài đặt nhanh') quickEditor.append(typography);
+    if(name==='Giao diện') design.append(typography);
     pages[name].pane.scrollTop=0;
+    if(dialog.open) pages[name].tab.scrollIntoView({block:'nearest',inline:'nearest'});
     report('');
   }
   const sync = () => {
     for(const fn of Object.values(controls)) fn();
     paint();
   };
+  const typography=document.createElement('section');
+  typography.className='pref-typography';
   for(const [name,fields] of Object.entries(sections)) {
-    const pane = name==='Làm bài'?quiz:document.createElement('section');
-    if(pane!==quiz) pane.className='pref-pane';
-    const tab=button(nav,name,()=>show(name));
-    pages[name]={pane,tab}; main.append(pane);
+    const pane = name==='Văn bản'?typography:name==='Làm bài'?quiz:document.createElement('section');
+    if(pane!==typography) {
+      if(pane!==quiz) pane.className='pref-pane';
+      const tab=button(nav,name==='Giao diện'?'Giao diện & chữ':name,()=>show(name));
+      pages[name]={pane,tab}; main.append(pane);
+    }
     if(name==='Văn bản') pane.innerHTML='<div class="pref-preview"><small>XEM TRƯỚC</small><strong class="question-card__body">Thủ đô của Việt Nam là gì?</strong><span class="option__text">A. Hà Nội</span><span class="accordion__text">Hà Nội là thủ đô của Việt Nam.</span></div><small>Cỡ riêng trên thiết bị ưu tiên hơn cỡ chữ đồng bộ. Phông chữ cần có sẵn trên máy.</small>';
     if(name==='Giao diện') pane.innerHTML='<small>Lưu riêng trên trình duyệt này. Chủ đề màu có chế độ sáng hoặc tối riêng.</small>';
     if(name==='Phím tắt') pane.innerHTML='<small>← và → chuyển câu. Esc đóng cài đặt. Mỗi thao tác có bộ phím riêng để tránh trùng.</small>';
@@ -214,15 +232,86 @@ export function initPreferences(dialog, form, toast) {
     }
     if(Object.keys(fields).length) button(pane,'Đặt lại '+name.toLowerCase()+' trên máy',()=>{
       for(const k in fields) delete draft[k];
-      if(name==='Giao diện') picture='';
       sync();
     });
   }
 
+  const quick = pages['Cài đặt nhanh'].pane;
+  quick.innerHTML=`
+    <small>Chọn mẫu có sẵn màu sắc, bố cục và kiểu chữ. Bạn có thể chỉnh chữ ngay bên dưới trước khi lưu.</small>
+    <div class="quick-grid"></div>
+    <small aria-live="polite">Xem trước</small>
+    <div class="pref-row"></div>
+    <div class="quick-editor"></div>`;
+  const grid=quick.querySelector('.quick-grid'), actions=quick.querySelector('.pref-row');
+  const quickEditor=quick.querySelector('.quick-editor');
+  const preview=quick.querySelector('[aria-live]');
+  const undoStack=[];
+  main.addEventListener('input',event=>{
+    if(!event.target.closest('.pref-pane') || pages['Âm thanh'].pane.contains(event.target) ||
+       pages['Hồ sơ'].pane.contains(event.target))return;
+    if(typography.contains(event.target) && selected) {
+      preview.textContent=selected+' · Đã chỉnh chữ';
+      return;
+    }
+    mark('');
+  });
+  let selected='';
+  function mark(name) {
+    selected=name;
+    preview.textContent=name?'Xem trước · '+name:'Xem trước';
+    for(const card of grid.children) card.setAttribute('aria-pressed',String(card.firstChild.textContent===name));
+    undo.disabled=!undoStack.length;
+  }
+  function previewSet(name,values,reset=false) {
+    undoStack.push({draft:{...draft},picture,selected});
+    // Keep quiz rules and account settings outside every preset.
+    const groups=reset?['Giao diện','Văn bản','Bố cục','Tập trung','Phím tắt']:['Giao diện','Văn bản','Bố cục'];
+    for(const group of groups) for(const k in sections[group]) delete draft[k];
+    for(const k of ['quiet','dim','dnd']) delete draft[k];
+    Object.assign(draft,values);
+    if(reset) picture=image;
+    sync();mark(name);
+  }
+  for(const [name,details,color,values] of quickSets) {
+    const card=button(grid,'',()=>{
+      previewSet(name,values);
+      preview.scrollIntoView({block:'start'});
+    });
+    const title=document.createElement('strong'), detail=document.createElement('small');
+    title.textContent=name;detail.textContent=details;
+    card.style.setProperty('--swatch',color);
+    const sample=document.createElement('small');
+    const size=values.question??(matchMedia('(min-width:768px)').matches?18:17);
+    sample.textContent=(values.font||'Mặc định')+' · '+size+' px · dòng '+(values.line??1.65);
+    sample.style.fontFamily=values.font||'inherit';
+    card.append(title,detail,sample);
+  }
+  const undo=button(actions,'Hoàn tác',()=>{
+    const prior=undoStack.pop();
+    if(!prior)return;
+    draft=prior.draft;picture=prior.picture;sync();mark(prior.selected);
+  });
+  button(actions,'Lưu thành hồ sơ',()=>{
+    show('Hồ sơ');title.value=selected?selected+' của tôi':'';title.focus();title.select();
+  });
+  button(quick,'Khôi phục mặc định',()=>{
+    if(!confirm('Đặt lại giao diện, văn bản, bố cục, tập trung và phím tắt trên thiết bị này? Giữ ảnh nền đã lưu, nhạc, âm thanh, hồ sơ, tài khoản, cài đặt làm bài và tiến độ. Chỉ áp dụng khi bấm Lưu cài đặt.'))return;
+    previewSet('Mặc định',{},true);
+  });
   const upload = document.createElement('input');
   upload.type='file'; upload.accept='image/png,image/jpeg,image/webp';
   upload.setAttribute('aria-label','Ảnh nền');
   const design=pages['Giao diện'].pane;
+  const heading=document.createElement('h3');
+  heading.textContent='Chữ và cách đọc';
+  heading.tabIndex=-1;
+  typography.prepend(heading);
+  const jump=button(design,'Đến phần chỉnh chữ ↓',()=>{
+    heading.focus({preventScroll:true});
+    heading.scrollIntoView({block:'start'});
+  });
+  design.prepend(jump);
   design.append('Ảnh nền • PNG, JPEG, WebP tối đa 1 MB',upload);
   upload.onchange=()=>{
     const file=upload.files[0];
@@ -234,6 +323,7 @@ export function initPreferences(dialog, form, toast) {
     reader.readAsDataURL(file);
   };
   button(design,'Bỏ ảnh nền',()=>{picture=''; paint();});
+  design.append(typography);
   const profiles=pages['Hồ sơ'].pane;
   profiles.innerHTML='<small>Hồ sơ gồm giao diện, văn bản, bố cục, tập trung và phím tắt. Không chứa nhạc, ảnh hay dữ liệu tài khoản. Quản lý hồ sơ có hiệu lực ngay.</small><input maxlength="50" placeholder="Tên hồ sơ" aria-label="Tên hồ sơ"><select aria-label="Hồ sơ"></select>';
   const title=profiles.querySelector('input'), list=profiles.querySelector('select');
@@ -310,7 +400,9 @@ export function initPreferences(dialog, form, toast) {
   });
   const snapshot=()=>JSON.stringify([...new FormData(form)]);
   form.addEventListener('preferences-open',()=>{
-    initial=snapshot();draft={...saved};picture=image;sync();show('Giao diện');
+    undoStack.length=0;mark('');
+    initial=snapshot();draft={...saved};picture=image;sync();show('Cài đặt nhanh');
+    nav.scrollTop=nav.scrollLeft=0;
   });
   dialog.addEventListener('close',()=>{ draft={...saved}; picture=image; paint(); });
   function apply() {
@@ -335,6 +427,7 @@ export function initPreferences(dialog, form, toast) {
   }
   apply();
   return {
+    needsRefresh:()=>['group','advance','goal','percent'].some(k=>draft[k]!==saved[k]),
     quizChanged:()=>snapshot()!==initial,
     commit() {
       if(picture!==image&&!write(key+'.image',picture)) return false;

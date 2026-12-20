@@ -320,6 +320,18 @@ export function initStudyAudio(pane,dock,report) {
     input.checked=settings[id]===true;input.onchange=()=>{settings[id]=input.checked;save();};
     row.append(input,' '+label);pane.append(row);
   }
+  const reset=document.createElement('button');
+  reset.type='button';reset.textContent='Đặt lại âm thanh';
+  reset.onclick=()=>{
+    if(!confirm('Dừng phát ngay, đặt lại âm lượng, hẹn giờ, thứ tự phát và âm báo? Giữ nguyên nhạc, danh sách và các bản phối đã lưu.'))return;
+    halt();
+    for(const [k,render] of Object.entries(sliders)){ delete settings[k];render(); }
+    for(const k of ['alerts','feedback','finish','warning','break']) delete settings[k];
+    for(const checkbox of pane.querySelectorAll('input[type=checkbox]')) checkbox.checked=false;
+    $('input[type=number]').value=0;
+    settings.order=order.selectedIndex=0;save();volume();update();
+  };
+  pane.append(reset);
   document.addEventListener('study-tone',event=>{
     const action=typeof event.detail==='boolean'?'feedback':event.detail||'alerts';
     if(settings[action]!==true||settings.master===0)return;

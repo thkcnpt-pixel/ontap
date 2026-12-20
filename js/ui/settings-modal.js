@@ -64,10 +64,11 @@ export function initSettingsModal({ toast } = {}) {
   // Lưu cài đặt từ Popup
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const refresh = prefs.needsRefresh();
     const localSaved = prefs.commit();
     if (!prefs.quizChanged()) {
       if (!localSaved) return;
-      refreshQuizPreferences();
+      if (refresh) refreshQuizPreferences();
       closeSettingsModal();
       toastFn?.('Đã lưu trên thiết bị.', 'success');
       return;

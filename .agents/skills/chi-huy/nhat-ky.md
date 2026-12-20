@@ -88,4 +88,9 @@
 2026-12-20 12:51 | AUTH-LOGOUT-01 | TEST WEB PARTIAL/BLOCKED | 127.0.0.1:8765 UI sạch, autocomplete=off, gõ/ẩn-hiện MK/đổi Đăng ký OK, Console/HTTP 200 sạch; BLOCKED chạy JS console & đăng xuất phiên thật do sandbox cấm evaluate.
 2026-12-20 13:00 | G1 | TEST WEB PASS chạy tay Gemini Nhiệm vụ tạo và tự lưu GGB + JSON trên Drive. ONTAP mở GGB, b=2 cho 6, b=1 cho 1. Có cấu hình lịch, chưa chạy theo lịch. JSON mẫu cần theo schema ONTAP.
 
-2026-12-20 16:36 | REMOVE-OPT-KBD-BADGE | XONG | Gỡ ô số 1-4 trên phương án MCQ khi render, giữ phím tắt 1-4, nâng SW v5.10.7 | js/quiz/renderer.js, service-worker.js | Không
+2026-12-20 16:36 | REMOVE-OPT-KBD-BADGE | XONG | Gỡ ô số 1-4 trên phương án MCQ khi render, giữ phím tắt 1-4, nâng SW v5.10.7 | js/quiz/renderer.js, service-worker.js | Không2026-12-20 | CH-03 | Ý TƯỞNG | CH-03 – Phòng giảng dạy (để bàn sau, chưa duyệt triển khai). Giáo viên chọn đề có sẵn, đề riêng, đề đã giao hoặc ghép câu để trình chiếu trên lớp hay chia sẻ cửa sổ khi dạy online. Tách màn hình học sinh khỏi đáp án, ghi chú và điều khiển riêng của giáo viên. Cân nhắc hiện lời giải theo bước, viết và lưu nét theo câu, bảng trắng, GeoGebra, hẹn giờ, gọi ngẫu nhiên. Giai đoạn sau xem xét phòng QR, phản hồi trực tiếp, thống kê và điều khiển từ điện thoại. Đánh giá quyền riêng tư và chi phí Firebase trước khi làm. Tách khỏi CH-02.
+2026-12-20 20:48 | CH-02 | THỢ CODE PASS 54e629958d92b6197ea532c4 | 7 thẻ cài đặt nhanh, hoàn tác và khôi phục | preferences.js | CẦN THỢ TEST WEB SOI GV/HS
+2026-12-20 20:49 | CH-02 | TEST CODE PASS 54e629958d92b6197ea532c4 | 7 mẫu, giữ thiết lập làm bài, âm thanh riêng
+2026-12-20 20:49 | CH-02 | TEST WEB PASS | Chrome fixture GV/HS 390/1440, hoàn tác, lưu, tải lại giữ ảnh và hồ sơ
+2026-12-20 20:54 | CH-02 | TEST WEB PASS 65f50fd948d463fae3a9170c | Giao diện và chữ, Chrome 390/1200, kéo 25px, reset 17/18px
+2026-12-20 20:58 | CH-02 | TEST WEB | fe67e09a57d3e8b2f44ce94a | Chrome 390/1200, mẫu chung giữ 25px khi chuyển mục
