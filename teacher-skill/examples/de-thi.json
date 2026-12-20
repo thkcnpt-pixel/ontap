@@ -1,0 +1,113 @@
+{
+  "title": "Ôn tập Toán",
+  "questions": [
+    {
+      "type": "mcq",
+      "question": "Hình dưới có bao nhiêu cạnh?",
+      "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAWgAAADICAIAAABK7OzYAAAEW0lEQVR42u3cwVHDMBCGUeWvIl1REOfUwpk+KIQuzJUZmDHWBFtave/IBXCcN8om2du2bU2SjhSXQBI4JIFDEjgkgUMSOCQJHJLAIQkcksAhCRySBA5J4JAEDg3X/eXVRRA4dFgNdggc6jlrsEPgUM8rFHYIHOqZa7BD4FDPNJQdAod6XGCHwKEdET7eHuwQOHRYDXYIHPpr37341Q6BQ44bO69Qfv7EoQMcokbbPV+wQ+DQc5757ACHqLEzzjAoFTiocUwNdggc1OhRgx0CBzVa9xuu7BA4qNHzMQ12gEPUaOwQOPTvarADHKIGOwQOnaUGO8AharBD4KDGWWqwAxyiBjsEDmqcu1aDHeBQK7mYp9LvEjh09oqNM+1w6ACHqMEOcMhiHn+hwEGNQcYNBqXgEDXYIXBQgx0CBzVGfkOUHeAQNdghcFCDHQIHNdpsH2BlBzhEDXaAQ9Rgh8BBDXYIHNSY+Kuo7ACHqMEOcIga7BA4msU8/heBw4qN8g46dIBD1GAHOGTtjSsADpfAQNSgVOCgBjsEDmos9tYDO8AharADHKIGOwQOarBD4KAGOwQOaogd4BA12AEOUYMd4BA12CFwUIMdAgc1xA5wiBquFThkxYblHeAQNdghcFhL4woLHAaiMigFBzXEDnCIGuwAh6jBDoGDGuwQOKghdoCDGmIHOKhBDXaAQ9Rgh8BBDXYIHNQQO8BBDbEDHNQQO8Ahy2Y8FuCQFRuWdwgc1BA7wGFtjDyC4DAQlUEpOKhBDXaAQ9Rgh8BBDbEDHNQQO8BBDbEDHNQQO8BBDWqwQ+CghtgBDmqIHeCghtgBDmqIHeCghtgBDpeAGmIHOKyQkkccHBbzyOIfcFBD7ACHZVByn4DD3eC4IYNScFBD7AAHNcQOcFBD7AAHNcQOcFBDYgc4qCF2gIMaYgc4qCF2gIMaYgc4qCGxYy04qCF2gIMaYgc4rGmROwocVmyIHeUPHaGGxA5w+AKS3IfgMBCVQSk4qCF2gIMa0op2hBoSO9aFgxpiBzioIXaAgxpiRyE7Qg2JHWvBQQ2xAxzUEDvAQQ2pqB2hhsSO+nBQQ+wAhzUqYoeXKlZsSAss7wg1JHaUhcNiHjWLf8BhICrNOygNNSR2VIODGmIHOKghVbAj1JDYUQQOaogdI9sRakjsmB4Oaogd49sRakjsmBgOakiz2BFqSOyYEg5qSHPZEWpI7Kjwdiw1pMGfEbFiQ7K8YyY4qCFNakcsLJGaxT9TwGEgKk09KA01JHaMDgc1pAJ2hBoSO8aFgxpSGTtCDYkdI8JBDamYHaGGxI6x4KCGVNKOUENixyhwUEMqbEeoIbHjejioIZW3IxbzSBb/XAyHFRvSCss7Qg2JHZfBYTGP1JZZ/HPbto0a0lJ9vj+uP3FQQ1rt3BFqSOw4FQ5qSGvaEWpI7GiXDEclLVVcAkngkAQOSeCQBA5J4JAkcEgChyRwSAKHJHBIEjgkgUPSVX0BWTF1vDMlOFMAAAAASUVORK5CYII=",
+      "options": [
+        {
+          "text": "2",
+          "index": 0,
+          "shuffle": true
+        },
+        {
+          "text": "3",
+          "index": 1,
+          "shuffle": true
+        },
+        {
+          "text": "4",
+          "index": 2,
+          "shuffle": true
+        },
+        {
+          "text": "5",
+          "index": 3,
+          "shuffle": true
+        }
+      ],
+      "answer": 1,
+      "explanation": "Hình tam giác có một cạnh đáy và hai cạnh bên, tổng cộng ba cạnh.",
+      "part": 1,
+      "id": "q1"
+    },
+    {
+      "type": "mcq",
+      "question": "Hình nào có bốn góc vuông?",
+      "options": [
+        {
+          "text": "Hình thứ nhất",
+          "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAWgAAADICAIAAABK7OzYAAACHElEQVR42u3YwQ1AQBCG0V1RhEL04by17FktzvpQiC5GDSYSIe/dOfyHL0ONiAJwx2ACQDgA4QCEAxAOQDgAhAMQDkA4AOEAhANAOADhAIQDEA5AOACEA8gbc49NS7cd/MO5ry4OwKcKIByAcADFz9GkY1tNCV8xt+7iAHyqAMIBCAeAcADCAQgHIByAcADCASAcgHAAwgEIByAcAMIBCAcgHIBwAMIBIByAcADCAQgHIByAcAAIByAcgHAAwgEIB4BwAMIBCAcgHIBwAAgHIByAcADCAQgHgHAAwgEIByAcgHAAwgEgHIBwAMIBCAcgHADCAQgHIByAcADCASAcgHAAwgEIByAcAMIBCAcgHIBwAMIBCAeAcADCAQgHIByAcAAIByAcgHAAwgEIB4BwAMIBCAcgHIBwAAgHIByAcADCAQgHIBwAwgEIByAcgHAAwgEgHIBwAMIBCAcgHADCAQgHIByAcADCAQiHCQDhAIQDEA5AOADhABAOQDgA4QCEAxAOAOEAhAMQDkA4AOEAEA5AOADhAIQDEA5AOACEAxAOQDgA4QCEA0A4AOEAhAMQDkA4AIQDEA5AOADhAIQDQDgA4QCEAxAOQDgA4QAQDkA4AOEAhAMQDgDhAIQDeNn4yFvm1k0JLg4A4QCEAxAO4EtqRFgBcHEAwgEIByAcgHAACAcgHIBwAMIBCAeAcADCAQgHIByAcAAIB5B0AVcMDpcdFNEZAAAAAElFTkSuQmCC",
+          "index": 0,
+          "shuffle": true
+        },
+        {
+          "text": "Tam giác đều",
+          "index": 1,
+          "shuffle": true
+        },
+        {
+          "text": "Hình tròn",
+          "index": 2,
+          "shuffle": true
+        },
+        {
+          "text": "Ngũ giác đều",
+          "index": 3,
+          "shuffle": true
+        }
+      ],
+      "answer": 0,
+      "explanation": "Hình thứ nhất là hình chữ nhật nên cả bốn góc đều vuông.",
+      "part": 1,
+      "id": "q2"
+    },
+    {
+      "type": "truefalse",
+      "question": "Cho $x=2$. Xét các khẳng định sau.",
+      "statements": [
+        {
+          "text": "$x^2=4$",
+          "answer": true,
+          "id": "a"
+        },
+        {
+          "text": "$2x=5$",
+          "answer": false,
+          "id": "b"
+        },
+        {
+          "text": "$x>0$",
+          "answer": true,
+          "id": "c"
+        },
+        {
+          "text": "$x+1=4$",
+          "answer": false,
+          "id": "d"
+        }
+      ],
+      "explanation": "Thay $x=2$ ta có $x^2=4$, $2x=4$, $x>0$ và $x+1=3$. Vậy a và c đúng, b và d sai.",
+      "part": 2,
+      "id": "q3",
+      "answer": [
+        true,
+        false,
+        true,
+        false
+      ]
+    },
+    {
+      "type": "short",
+      "question": "Viết $\\frac{3}{2}$ dưới dạng số thập phân.",
+      "answer": [
+        "1,5",
+        "1.5"
+      ],
+      "explanation": "Thực hiện phép chia $3:2=1{,}5$.",
+      "part": 3,
+      "id": "q4"
+    }
+  ]
+}

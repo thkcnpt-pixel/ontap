@@ -1,0 +1,99 @@
+[
+  {
+    "id": "DTPT",
+    "name": "Di truyền phân tử",
+    "icon": "🔬",
+    "desc": "ADN, nhân đôi, phiên mã, dịch mã, điều hòa biểu hiện gen & đột biến gen",
+    "grade": 12,
+    "domain": "Di truyền học",
+    "prereqId": "SH_10_TB",
+    "prereqName": "Cấu trúc axit nucleic & nguyên tắc bổ sung (Lớp 10)",
+    "keywords": [
+      "adn",
+      "dna",
+      "arn",
+      "rna",
+      "phiên mã",
+      "dịch mã",
+      "codon",
+      "đột biến gen",
+      "operon",
+      "ribosome"
+    ]
+  },
+  {
+    "id": "DTNST",
+    "name": "Di truyền NST & Quy luật di truyền",
+    "icon": "🌱",
+    "desc": "Đột biến NST, quy luật Mendel, tương tác gen, liên kết & hoán vị gen",
+    "grade": 12,
+    "domain": "Di truyền học",
+    "prereqId": "SH_10_PB",
+    "prereqName": "Nguyên phân, giảm phân & thụ tinh (Lớp 10)",
+    "keywords": [
+      "nhiễm sắc thể",
+      "nst",
+      "mendel",
+      "tương tác gen",
+      "liên kết gen",
+      "hoán vị gen",
+      "đa bội",
+      "lệch bội"
+    ]
+  },
+  {
+    "id": "DTQT",
+    "name": "Di truyền học quần thể & Người",
+    "icon": "👨‍👩‍👧‍👦",
+    "desc": "Định luật Hardy–Weinberg, phả hệ, bệnh di truyền ở người",
+    "grade": 12,
+    "domain": "Di truyền học",
+    "prereqId": "DTNST",
+    "prereqName": "Quy luật phân li, liên kết gen & xác suất lai (Lớp 12)",
+    "keywords": [
+      "quần thể",
+      "hardy",
+      "weinberg",
+      "phả hệ",
+      "bệnh di truyền",
+      "tần số alen"
+    ]
+  },
+  {
+    "id": "TIENHOA",
+    "name": "Tiến hóa & Phát sinh loài",
+    "icon": "🦕",
+    "desc": "Bằng chứng tiến hóa, học thuyết Darwin, thuyết tiến hóa tổng hợp hiện đại",
+    "grade": 12,
+    "domain": "Tiến hóa & Sinh thái",
+    "prereqId": "DTQT",
+    "prereqName": "Biến dị di truyền & cấu trúc di truyền quần thể (Lớp 12)",
+    "keywords": [
+      "tiến hóa",
+      "darwin",
+      "chọn lọc tự nhiên",
+      "hình thành loài",
+      "cách li",
+      "hóa thạch"
+    ]
+  },
+  {
+    "id": "SINHTHAI",
+    "name": "Sinh thái học & Môi trường",
+    "icon": "🌍",
+    "desc": "Quần thể, quần xã, hệ sinh thái, chuỗi thức ăn & sinh quyển",
+    "grade": 12,
+    "domain": "Tiến hóa & Sinh thái",
+    "prereqId": "SH_11_ST",
+    "prereqName": "Trao đổi chất, chuyển hóa năng lượng & cảm ứng sinh vật (Lớp 11)",
+    "keywords": [
+      "sinh thái",
+      "quần xã",
+      "hệ sinh thái",
+      "chuỗi thức ăn",
+      "lưới thức ăn",
+      "bậc dinh dưỡng",
+      "sinh quyển"
+    ]
+  }
+]

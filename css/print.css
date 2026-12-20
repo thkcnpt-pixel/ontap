@@ -1,0 +1,55 @@
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 15mm 15mm 16mm 15mm;
+  }
+  html {
+    color-scheme: light !important;
+  }
+  body {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #000000 !important;
+    font-family: "Times New Roman", Times, serif !important;
+    font-size: 12pt !important;
+    line-height: 1.4 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  #app,
+  dialog,
+  .toast-container,
+  #net-status,
+  .net-status,
+  #app-loader,
+  #geogebra-modal {
+    display: none !important;
+  }
+  #student-print-area {
+    display: block !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: "Times New Roman", Times, serif !important;
+    font-size: 12pt !important;
+  }
+  #student-print-area table.exam-print-shell {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+  #student-print-area table.exam-print-shell > tfoot {
+    display: table-footer-group !important;
+  }
+  #student-print-area .katex,
+  #student-print-area .katex * {
+    color: #000000 !important;
+  }
+  .print-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+  .print-avoid-break {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+}

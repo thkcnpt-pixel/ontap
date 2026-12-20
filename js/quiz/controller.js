@@ -67,6 +67,64 @@ let boundEvents = false;
 /** @type {'all'|'unanswered'|'flagged'} */
 let paletteFilter = 'all';
 
+const PALETTE_MODE_STORAGE_KEY = 'thkc_quiz_palette_mode';
+/** @type {'bottom'|'side'} */
+let paletteMode = 'bottom';
+
+/**
+ * Đọc chế độ vị trí Bảng câu hỏi từ localStorage (mặc định 'bottom').
+ * @returns {'bottom'|'side'}
+ */
+function loadPaletteMode() {
+  try {
+    const raw = localStorage.getItem(PALETTE_MODE_STORAGE_KEY);
+    return raw === 'side' ? 'side' : 'bottom';
+  } catch {
+    return 'bottom';
+  }
+}
+
+/**
+ * Áp dụng chế độ vị trí Bảng câu hỏi trên máy tính ('bottom' | 'side') mà không reset bài làm.
+ * @param {'bottom'|'side'} mode
+ * @param {{persist?: boolean, openOnSide?: boolean}} [opts]
+ */
+function applyPaletteMode(mode, { persist = true, openOnSide = false } = {}) {
+  const nextMode = mode === 'side' ? 'side' : 'bottom';
+  paletteMode = nextMode;
+
+  if (persist) {
+    try {
+      localStorage.setItem(PALETTE_MODE_STORAGE_KEY, nextMode);
+    } catch { /* bỏ qua nếu trình duyệt chặn storage */ }
+  }
+
+  const quizScreen = document.getElementById('screen-quiz');
+  if (quizScreen) quizScreen.dataset.paletteMode = nextMode;
+
+  const btn = document.getElementById('btn-quiz-palette-mode');
+  if (btn) {
+    const isSide = nextMode === 'side';
+    const labelEl = btn.querySelector('.btn-palette-mode__label');
+    if (labelEl) labelEl.textContent = isSide ? 'Bảng câu: Phải' : 'Bảng câu: Dưới';
+    btn.setAttribute('aria-pressed', isSide ? 'true' : 'false');
+    btn.setAttribute(
+      'aria-label',
+      isSide
+        ? 'Vị trí bảng câu hỏi: Đang ở bên phải. Bấm để chuyển xuống dưới cùng'
+        : 'Vị trí bảng câu hỏi: Đang ở dưới cùng. Bấm để chuyển sang bên phải'
+    );
+    btn.title = isSide
+      ? 'Bảng câu hỏi đang ở bên phải — bấm để đưa xuống dưới cùng'
+      : 'Bảng câu hỏi đang ở dưới cùng — bấm để đưa sang bên phải';
+  }
+
+  if (openOnSide && nextMode === 'side' && window.innerWidth >= 1024) {
+    const paletteDetails = document.querySelector('#screen-quiz .palette');
+    if (paletteDetails) paletteDetails.setAttribute('open', '');
+  }
+}
+
 /* --------------------------------------------------------------------------
    Khởi tạo & gắn sự kiện cố định
    -------------------------------------------------------------------------- */
@@ -88,6 +146,14 @@ export function initQuizController({ confirm, toast } = {}) {
   const viewToggle = /** @type {HTMLInputElement} */ (document.getElementById('toggle-view-mode'));
   viewToggle?.addEventListener('change', () => {
     setViewMode(viewToggle.checked ? 'single' : 'scroll');
+  });
+
+  // Chuyển vị trí Bảng câu hỏi trên máy tính: Dưới cùng (mặc định) <-> Bên phải
+  applyPaletteMode(loadPaletteMode(), { persist: false });
+  const paletteModeBtn = document.getElementById('btn-quiz-palette-mode');
+  paletteModeBtn?.addEventListener('click', () => {
+    applyPaletteMode(paletteMode === 'side' ? 'bottom' : 'side', { persist: true, openOnSide: true });
+    paletteModeBtn.blur();
   });
 
   // Điều hướng Từng câu
@@ -326,6 +392,7 @@ export async function startQuiz({
   levelId = null,
   parts = null,
   assignmentId = null,
+  allowSelectiveHarvest = true,
   analyticsTier = 'deep',
   customDurationMin = null,
   scoreVisibility = 'immediate',
@@ -458,6 +525,7 @@ export async function startQuiz({
     levelId: levelId || null,
     parts: Array.isArray(parts) ? [...parts] : null,
     assignmentId: assignmentId || null,
+    allowSelectiveHarvest,
     analyticsTier: analyticsTier === 'basic' ? 'basic' : 'deep',
     scoreVisibility: scoreVisibility === 'after_release' ? 'after_release' : 'immediate',
     answerVisibility: ['instant', 'after_release', 'never'].includes(answerVisibility) ? answerVisibility : 'immediate',
@@ -581,11 +649,12 @@ function renderQuizScreen() {
   });
   container.appendChild(frag);
 
-  // Dựng bảng câu hỏi (Palette) — tự mở sẵn trên desktop để tận dụng cột phải
+  // Dựng bảng câu hỏi (Palette) — chỉ tự mở sẵn trên desktop khi đang ở chế độ Bên phải (side)
+  applyPaletteMode(loadPaletteMode(), { persist: false });
   const paletteEl = document.getElementById('quiz-palette');
   renderPalette(paletteEl, quiz.questions, (idx) => goToQuestion(idx, { fromPalette: true }));
   const paletteDetails = document.querySelector('#screen-quiz .palette');
-  if (paletteDetails && window.innerWidth >= 1024) {
+  if (paletteDetails && window.innerWidth >= 1024 && paletteMode === 'side') {
     paletteDetails.setAttribute('open', '');
   }
 
@@ -1126,6 +1195,7 @@ export async function submitQuiz(opts = {}) {
     subjectName: quiz.subjectName,
     topicId: quiz.topicId || null,
     levelId: quiz.levelId || null,
+    allowSelectiveHarvest: quiz.allowSelectiveHarvest !== false,
     assignmentId: quiz.assignmentId || null,
     scoreVisibility: quiz.scoreVisibility || 'immediate',
     answerVisibility: quiz.answerVisibility || 'immediate',

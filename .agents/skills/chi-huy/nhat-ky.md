@@ -70,3 +70,22 @@
 2026-12-19 21:30 | DEPLOY-20261219 | KẸT | Deploy firestore.rules OK, merge main 8876a25 (v5.10.0), kẹt git push cần auth GitHub | firestore.rules, service-worker.js | Push rồi Test Web2026-12-19 21:30 | CH-01 | THỢ CODE PASS d37235f20b3cc47b3e7875f1 | SW v5.10.1 và báo phút cuối một lần | controller.js | CẦN THỢ TEST WEB SOI
 2026-12-19 21:30 | CH-01 | TEST CODE PASS d37235f20b3cc47b3e7875f1 | cache 5.10.1, cảnh báo 60s, lọc JSON
 2026-12-19 21:30 | CH-01 | TEST WEB PASS | Chrome fixture 390/1440, WAV IndexedDB, nhóm 2-2-1, phím, mục tiêu, chưa thử Firebase
+2026-12-19 21:34 | LOAD-01 | KHÁM ky-su-coder + ky-su-designer, QUÉT lao-cong HOÀN TẤT | af4eeb4 app.js:487-524 chờ môn, CSS 132351 B, HTML công khai 4 lượt 172–825 ms | Chờ chọn, chưa test trình duyệt
+2026-12-19 21:48 | LOAD-01 | THỢ CODE + TEST CODE PASS 71198525fc6aa6da3636c606 | 5.10.2 cache runtime và controllerchange, 2 vòng sửa
+2026-12-19 21:48 | LOAD-01 | TEST WEB PASS Chrome fixture 2,5s | home 2927→402 ms, FCP 148→204 ms, thẻ 3733 ms, offline 305/460 ms, thống kê OK, không reload 11s. Chưa thử Firebase thật.
+2026-12-20 08:28 | MATH01 | TEST CODE PASS 7/7, sửa trùng ý khác mức, kiểm 4 mode thiếu GGB. Gói cuối 9e752fcf359762f52d8581ff
+2026-12-20 08:28 | MATH01 | TEST WEB PASS vòng 2 Chrome 390x844 và 1440x900, kéo b=0.5, nhãn S có thể bị che. Chưa thử Gemini/Antigravity trực tiếp.
+2026-12-20 08:36 | SIX01 | THỢ CODE PASS b0df9c5ada77b7a9b6c05dc1, 6 ZIP và 6 skill cài mới, 18 tệp Drive khớp SHA256
+2026-12-20 08:36 | SIX01 | TEST CODE PASS 3/3, 6 gói ghép và xuất 3 dạng, chặn sai môn giữ nháp. Chưa chạy trực tiếp trên ba AI. Không sửa web.
+2026-12-20 09:16 | NL3 | XONG | Hồ sơ 3 môn, lịch ôn và dự báo theo đề, test mô phỏng đạt | learning-evidence.js | CẦN THỢ TEST WEB SOI radar và lịch ôn
+2026-12-20 09:17 | NL3 | TEST CODE PASS 7def0b4a8b6c4656139425a4 sau sửa normalizeQuestion và hiệu chỉnh đề đủ ma trận. Mô phỏng tiến bộ seed 343 MAE cũ→mới Toán 0,82→0,94 Lí 1,17→1,09 Tin 1,10→1,02. Chưa kiểm dữ liệu thực.
+2026-12-20 09:17 | NL3 | TEST WEB PASS Chrome 1440 và 390, đổi môn, radar cũ, lịch, tải lại offline cache v5.10.4 với Firebase/CDN giả. Khối ai-hero-stats cũ tràn nội bộ 36px ở 390.
+2026-12-20 12:43 | AUTH-LOGOUT-01 | XONG | Dọn sạch & chặn autofill Email/Mật khẩu khi đăng xuất, SW v5.10.5 | index.html,js/app.js,auth.service.js | CẦN THỢ TEST WEB SOI: đăng xuất/nhập lại
+
+2026-12-20 12:46 | QUIZ-PALETTE-MODE | XONG | Thêm chế độ Bảng câu hỏi Dưới/Phải (localStorage) + đệm đáy, v5.10.6 | index.html, layout/components.css, controller.js, sw.js | CẦN TEST WEB: desktop/mobile
+2026-12-20 12:51 | QUIZ-PALETTE-MODE | TEST WEB PASS | 127.0.0.1:8788 v5.10.6: T1–T5 đạt (1440px bottom 1112px / side cột phải 260px nhớ reload, phím tắt OK sau click, ý d cách nav 56px, 390px ẩn nút & không tràn, 0 lỗi Console/HTTP).
+2026-12-20 12:51 | AUTH-LOGOUT-01 | TEST CODE PASS | kiem-tra.cjs OK (v5.10.6), node -e giả lập 5 ca biên (thứ tự boot, readOnly 100ms, quét autofill 1s, mở khóa chạm tức thì, preventSilentAccess).
+2026-12-20 12:51 | AUTH-LOGOUT-01 | TEST WEB PARTIAL/BLOCKED | 127.0.0.1:8765 UI sạch, autocomplete=off, gõ/ẩn-hiện MK/đổi Đăng ký OK, Console/HTTP 200 sạch; BLOCKED chạy JS console & đăng xuất phiên thật do sandbox cấm evaluate.
+2026-12-20 13:00 | G1 | TEST WEB PASS chạy tay Gemini Nhiệm vụ tạo và tự lưu GGB + JSON trên Drive. ONTAP mở GGB, b=2 cho 6, b=1 cho 1. Có cấu hình lịch, chưa chạy theo lịch. JSON mẫu cần theo schema ONTAP.
+
+2026-12-20 16:36 | REMOVE-OPT-KBD-BADGE | XONG | Gỡ ô số 1-4 trên phương án MCQ khi render, giữ phím tắt 1-4, nâng SW v5.10.7 | js/quiz/renderer.js, service-worker.js | Không

@@ -16,3 +16,6 @@ tai-lieu-giam-khao/
 
 # Tài kho?n test c?c b? (ch?a m?t kh?u)
 .agents/skills/chi-huy/test-accounts.local.json
+
+/tools/ontap-math/giai-toan.zip
+/tools/ontap-subjects/dist/*.zip

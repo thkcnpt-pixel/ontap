@@ -1,0 +1,24 @@
+{
+  "title": "Ôn tập Toán",
+  "questions": [
+    {
+      "type": "mcq", "question": "Hình dưới có bao nhiêu cạnh?", "image": "tam-giac.png",
+      "options": [{"text":"2"},{"text":"3"},{"text":"4"},{"text":"5"}],
+      "answer": 1, "explanation": "Hình tam giác có một cạnh đáy và hai cạnh bên, tổng cộng ba cạnh."
+    },
+    {
+      "type": "mcq", "question": "Hình nào có bốn góc vuông?",
+      "options": [{"text":"Hình thứ nhất","image":"chu-nhat.png"},{"text":"Tam giác đều"},{"text":"Hình tròn"},{"text":"Ngũ giác đều"}],
+      "answer": 0, "explanation": "Hình thứ nhất là hình chữ nhật nên cả bốn góc đều vuông."
+    },
+    {
+      "type":"truefalse", "question":"Cho $x=2$. Xét các khẳng định sau.",
+      "statements":[{"text":"$x^2=4$","answer":true},{"text":"$2x=5$","answer":false},{"text":"$x>0$","answer":true},{"text":"$x+1=4$","answer":false}],
+      "explanation":"Thay $x=2$ ta có $x^2=4$, $2x=4$, $x>0$ và $x+1=3$. Vậy a và c đúng, b và d sai."
+    },
+    {
+      "type":"short", "question":"Viết $\\frac{3}{2}$ dưới dạng số thập phân.",
+      "answer":["1,5","1.5"], "explanation":"Thực hiện phép chia $3:2=1{,}5$."
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+[
+  {
+    "id": "AI",
+    "name": "Trí tuệ nhân tạo & Máy tính",
+    "icon": "🤖",
+    "desc": "Khái niệm AI, ứng dụng, học máy, trợ lí ảo",
+    "grade": 12,
+    "domain": "AI & Xã hội tri thức",
+    "prereqId": "TH_BASE",
+    "prereqName": "Thông tin, dữ liệu & thiết bị số cơ bản (Lớp 10)",
+    "keywords": [
+      "trí tuệ nhân tạo",
+      "ai",
+      "học máy",
+      "chatbot",
+      "nhận dạng",
+      "trợ lí ảo"
+    ]
+  },
+  {
+    "id": "MANG",
+    "name": "Mạng máy tính & Internet",
+    "icon": "🌐",
+    "desc": "Thiết bị mạng, giao thức, địa chỉ IP, an toàn mạng",
+    "grade": 12,
+    "domain": "Mạng & An toàn số",
+    "prereqId": "TH_BASE",
+    "prereqName": "Khái niệm mạng cục bộ & Internet (Lớp 10)",
+    "keywords": [
+      "mạng",
+      "ip",
+      "tcp",
+      "router",
+      "switch",
+      "modem",
+      "access point",
+      "wifi",
+      "giao thức",
+      "tường lửa"
+    ]
+  },
+  {
+    "id": "DAODUC",
+    "name": "Đạo đức, pháp luật & văn hóa số",
+    "icon": "⚖️",
+    "desc": "Ứng xử trên mạng, bản quyền, thông tin giả, an toàn",
+    "grade": 12,
+    "domain": "Mạng & An toàn số",
+    "prereqId": "TH_BASE",
+    "prereqName": "An toàn thông tin cá nhân trên môi trường số (Lớp 10)",
+    "keywords": [
+      "bản quyền",
+      "sở hữu trí tuệ",
+      "văn hóa mạng",
+      "ứng xử",
+      "tin giả",
+      "lừa đảo"
+    ]
+  },
+  {
+    "id": "WEB",
+    "name": "Thiết kế web: HTML & CSS",
+    "icon": "🕸️",
+    "desc": "Thẻ HTML, biểu mẫu, bảng, định dạng CSS",
+    "grade": 12,
+    "domain": "Phát triển phần mềm & Web",
+    "prereqId": "TH_BASE",
+    "prereqName": "Tư duy cấu trúc tài liệu & siêu văn bản",
+    "keywords": [
+      "html",
+      "css",
+      "thẻ",
+      "trang web",
+      "biểu mẫu",
+      "font-",
+      "hyperlink",
+      "selector"
+    ]
+  },
+  {
+    "id": "CSDL",
+    "name": "Cơ sở dữ liệu & SQL",
+    "icon": "🗄️",
+    "desc": "Hệ quản trị CSDL, bảng, truy vấn SQL, thống kê dữ liệu",
+    "grade": 11,
+    "domain": "Dữ liệu & Lập trình",
+    "prereqId": "TH_BASE",
+    "prereqName": "Tổ chức bảng dữ liệu & khóa tìm kiếm (Lớp 10–11)",
+    "keywords": [
+      "sql",
+      "select",
+      "khóa chính",
+      "khóa ngoài",
+      "cơ sở dữ liệu",
+      "csdl",
+      "bảng dữ liệu"
+    ]
+  },
+  {
+    "id": "LAPTRINH",
+    "name": "Lập trình & Thuật toán",
+    "icon": "🐍",
+    "desc": "Mã giả, Python/C++, thuật toán tìm kiếm – sắp xếp",
+    "grade": 10,
+    "domain": "Dữ liệu & Lập trình",
+    "prereqId": "TH_BASE",
+    "prereqName": "Cấu trúc rẽ nhánh, lặp & hàm cơ bản (Lớp 10)",
+    "keywords": [
+      "python",
+      "def ",
+      "while ",
+      "for ",
+      "thuật toán",
+      "mã giả",
+      "độ phức tạp",
+      "danh sách",
+      "sắp xếp",
+      "tìm kiếm"
+    ]
+  },
+  {
+    "id": "HUONGNGHIEP",
+    "name": "Hướng nghiệp & Ngành CNTT",
+    "icon": "🧑‍💻",
+    "desc": "Nghề nghiệp, quy trình phần mềm, ngành đào tạo",
+    "grade": 12,
+    "domain": "AI & Xã hội tri thức",
+    "prereqId": "TH_BASE",
+    "prereqName": "Ứng dụng CNTT trong thực tiễn",
+    "keywords": [
+      "nghề",
+      "kiểm thử",
+      "quản trị mạng",
+      "lập trình viên",
+      "hướng nghiệp"
+    ]
+  }
+]

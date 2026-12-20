@@ -556,15 +556,39 @@ body.has-quiz-nav #screen-quiz #btn-submit {
   }
 }
 
-/* Bố cục làm bài toàn màn hình 2 cột trên máy tính (>=1024px) */
+/* Nút chuyển vị trí Bảng câu hỏi: chỉ hiện trên máy tính (>=1024px) */
+.btn.btn-palette-mode {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  .btn.btn-palette-mode {
+    display: none !important;
+  }
+}
+
+@media (min-width: 1024px) {
+  .btn.btn-palette-mode:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+}
+
+/* Bố cục làm bài trên máy tính (>=1024px): 2 chế độ vị trí Bảng câu hỏi (bottom | side) */
 @media (min-width: 1024px) {
   #screen-quiz .smart-header {
     padding-inline: var(--sp-6);
   }
 
   #screen-quiz .smart-header__row {
-    max-width: min(1400px, 96vw);
+    max-width: min(1160px, 94vw);
     min-height: 44px;
+  }
+
+  #screen-quiz[data-palette-mode="side"] .smart-header__row {
+    max-width: min(1400px, 96vw);
   }
 
   #screen-quiz .smart-header__row--tools {
@@ -572,13 +596,13 @@ body.has-quiz-nav #screen-quiz #btn-submit {
     gap: var(--sp-2);
   }
 
+  /* Chế độ 1 (mặc định): Dưới cùng (bottom) — khung câu hỏi 1 cột dàn rộng thoáng mắt */
   .container--quiz {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 300px;
-    align-items: start;
-    gap: var(--sp-6);
-    max-width: min(1400px, 96vw);
-    padding: var(--sp-4) var(--sp-6) var(--sp-6);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-4);
+    max-width: min(1160px, 94vw);
+    padding: var(--sp-4) var(--sp-6) var(--sp-8);
   }
 
   .quiz-stage {
@@ -586,6 +610,7 @@ body.has-quiz-nav #screen-quiz #btn-submit {
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
+    width: 100%;
   }
 
   .quiz-sidebar {
@@ -593,12 +618,28 @@ body.has-quiz-nav #screen-quiz #btn-submit {
     flex-direction: column;
     gap: var(--sp-3);
     min-width: 0;
+    width: 100%;
+    position: static;
+    top: auto;
+  }
+
+  /* Chế độ 2: Bên phải (side) — 2 cột gọn gàng (cột phải ~252-260px) */
+  #screen-quiz[data-palette-mode="side"] .container--quiz {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 252px;
+    align-items: start;
+    gap: var(--sp-5);
+    max-width: min(1400px, 96vw);
+  }
+
+  #screen-quiz[data-palette-mode="side"] .quiz-sidebar {
     position: sticky;
     top: calc(var(--smart-header-h) + var(--sp-3));
   }
 
   .quiz-container[data-mode="single"] {
     min-height: 0;
+    padding-bottom: var(--sp-3);
   }
 
   .quiz-nav {
@@ -610,6 +651,15 @@ body.has-quiz-nav #screen-quiz #btn-submit {
     box-shadow: var(--shadow-sm);
   }
 
+  /* Đệm đáy rộng rãi ở chế độ Từng câu để thanh Câu trước/Câu tiếp không che ý cuối (d) */
+  body.has-quiz-nav .container--quiz {
+    padding-bottom: calc(var(--quiz-nav-h) + var(--sp-8));
+  }
+
+  body.has-quiz-nav #screen-quiz[data-palette-mode="side"] .quiz-stage {
+    padding-bottom: var(--sp-6);
+  }
+
   body:not(.has-quiz-nav) #screen-quiz #btn-submit,
   body.has-quiz-nav #screen-quiz #btn-submit {
     position: static;
@@ -618,8 +668,8 @@ body.has-quiz-nav #screen-quiz #btn-submit {
 }
 
 @media (min-width: 1360px) {
-  .container--quiz {
-    grid-template-columns: minmax(0, 1fr) 320px;
+  #screen-quiz[data-palette-mode="side"] .container--quiz {
+    grid-template-columns: minmax(0, 1fr) 260px;
   }
 }
 
@@ -627,12 +677,21 @@ body.has-quiz-nav #screen-quiz #btn-submit {
 @media (min-width: 1024px) {
   body.is-fullscreen #screen-quiz .smart-header__row,
   body.is-fullscreen .container--quiz {
+    max-width: min(1280px, 95vw);
+  }
+
+  body.is-fullscreen #screen-quiz[data-palette-mode="side"] .smart-header__row,
+  body.is-fullscreen #screen-quiz[data-palette-mode="side"] .container--quiz {
     max-width: min(1480px, 96vw);
   }
 
   body.is-fullscreen .container--quiz {
     padding-top: var(--sp-3);
-    padding-bottom: var(--sp-4);
+    padding-bottom: var(--sp-6);
+  }
+
+  body.is-fullscreen.has-quiz-nav .container--quiz {
+    padding-bottom: calc(var(--quiz-nav-h) + var(--sp-8));
   }
 }
 

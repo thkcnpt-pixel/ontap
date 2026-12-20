@@ -171,6 +171,9 @@ export async function completeRedirectLogin() {
 /** Đăng xuất. */
 export async function logout() {
   await signOut(auth);
+  try {
+    await navigator.credentials?.preventSilentAccess?.();
+  } catch { /* ignore */ }
 }
 
 /**

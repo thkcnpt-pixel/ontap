@@ -97,6 +97,8 @@ let historyRenderSeq = 0;
 /** Hoãn reload bản cập nhật SW nếu người dùng đang làm bài hoặc soạn đề */
 let pendingSwReload = false;
 let pendingSwRegistration = null;
+/** Làm sạch & chặn trình duyệt tự điền nền trên form đăng nhập khi quay về #screen-login */
+let resetLoginFormState = () => {};
 
 /* ==========================================================================
    KHỞI ĐỘNG ỨNG DỤNG
@@ -311,12 +313,6 @@ function bootstrap() {
   // Tự động đồng bộ tên & email trên Topbar khi hồ sơ user thay đổi
   subscribe('user', () => syncUserIdentityUI());
 
-  // 3) Tải sẵn danh sách môn học (từ cache SW hoặc mạng)
-  loadSubjects()
-    .then((subjects) => renderSubjectCards(subjects))
-    .catch((err) => console.error('[app] Không tải được danh sách môn:', err));
-
-  // 4) Lắng nghe trạng thái xác thực Firebase
   watchAuth(handleAuthStateChange);
 }
 
@@ -392,7 +388,13 @@ function registerServiceWorker() {
   };
 
   let refreshing = false;
+  let hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // Lần cài đầu clients.claim() nhận trang hiện tại, chưa có bản cũ cần thay.
+    if (!hadController && navigator.serviceWorker.controller) {
+      hadController = true;
+      return;
+    }
     if (refreshing) return;
     if (isBusyScreen()) {
       pendingSwReload = true;
@@ -452,6 +454,7 @@ async function handleAuthStateChange(fbUser) {
     if (classCodeInput) classCodeInput.value = '';
     setStudentHomeTab('classroom');
     await navigate('login', { replace: true, force: true });
+    resetLoginFormState();
     hideLoader(loader);
     return;
   }
@@ -481,13 +484,9 @@ async function handleAuthStateChange(fbUser) {
     logLogin(user);
   }
 
-  // Tải song song Profile + Subjects với timeout 3.5s để không treo màn chờ trên mạng yếu
   refreshPendingCount();
   const withTimeout = (p, ms, fb) => Promise.race([p, new Promise((r) => setTimeout(() => r(fb), ms))]);
-  const [profileData, loadedSubjects] = await Promise.all([
-    withTimeout(loadUserProfile(user), 3500, null),
-    getState('subjects').length ? Promise.resolve(getState('subjects')) : loadSubjects().catch(() => []),
-  ]);
+  const profileData = await withTimeout(loadUserProfile(user), 3500, null);
   if (myEpoch !== authEpoch) return;
 
   // Throttle touchLastLogin sau khi loadUserProfile xong để tránh race condition tạo hồ sơ user mới
@@ -505,10 +504,6 @@ async function handleAuthStateChange(fbUser) {
   syncRoleModeUI();
   syncStep3InlineSettingsUI();
 
-  if (Array.isArray(loadedSubjects) && loadedSubjects.length) {
-    renderSubjectCards(loadedSubjects);
-  }
-
   // Điều hướng thẳng vào không gian tương ứng theo vai trò (Học sinh hoặc Giáo viên)
   patchState('selection', { wizardStep: 1 });
   const hashTarget = window.location.hash;
@@ -525,10 +520,7 @@ async function handleAuthStateChange(fbUser) {
   if (initialScreen === 'home') applyPendingDeepLinkIfAny();
 
   // Chạy ngầm: đồng bộ trạng thái bài đã làm từ progressSummary, đồng bộ 1-read Overlay Manifest, đẩy hàng đợi offline & dọn lịch sử > 365 ngày
-  syncBankOverlayManifest(false).then(() => {
-    if (myEpoch !== authEpoch) return;
-    loadSubjects().then((s) => { if (myEpoch === authEpoch) renderSubjectCards(s); });
-  }).catch(() => {});
+  refreshSubjects(myEpoch);
   syncUserProgress(profileData?.progressSummary || null).then(() => {
     if (myEpoch !== authEpoch) return;
     const subjects = getState('subjects');
@@ -552,10 +544,51 @@ async function handleAuthStateChange(fbUser) {
   scheduleAutoClean();
 }
 
+async function refreshSubjects(epoch) {
+  const hosts = document.querySelectorAll('#subject-list, #teacher-subject-status');
+  const status = document.getElementById('teacher-subject-status');
+  if (!getState('subjects').length) {
+    hosts.forEach(host => { host.textContent = 'Đang tải môn học…'; });
+    if (status) status.hidden = false;
+  }
+  let overlayReady = false;
+  const overlay = syncBankOverlayManifest(false).then(() => { overlayReady = true; }).catch(() => {});
+  try {
+    const subjects = await loadSubjects();
+    if (epoch !== authEpoch) return;
+    if (status) status.hidden = true;
+    renderSubjectCards(subjects);
+    // Cập nhật số câu khi manifest về sau danh mục cục bộ.
+    if (overlayReady) return;
+    await overlay;
+    if (epoch !== authEpoch) return;
+    const updated = await loadSubjects();
+    if (epoch === authEpoch && updated.some((s, i) => s.total !== subjects[i]?.total)) {
+      renderSubjectCards(updated);
+    }
+  } catch (err) {
+    if (epoch !== authEpoch || getState('subjects').length) return;
+    console.warn('[app] Không tải được môn học:', err);
+    hosts.forEach(host => {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn btn--ghost';
+      retry.textContent = 'Tải lại danh sách môn';
+      retry.onclick = () => refreshSubjects(epoch);
+      host.replaceChildren(retry);
+    });
+  }
+}
+
 function hideLoader(loader) {
   if (!loader || loader.classList.contains('is-done')) return;
   loader.classList.add('is-done');
   loader.setAttribute('aria-hidden', 'true');
+  if ('serviceWorker' in navigator) {
+    requestAnimationFrame(() => setTimeout(() => {
+      navigator.serviceWorker.ready.then(reg => reg.active?.postMessage({ type: 'SCREEN_READY' }));
+    }, 0));
+  }
 }
 
 function bindAuthEvents() {
@@ -606,9 +639,127 @@ function bindAuthEvents() {
 
   // Đăng nhập / Tự đăng ký bằng Email & Mật khẩu + Quên mật khẩu
   let isRegisterMode = false;
+  let userTouchedLoginForm = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let loginReadOnlyTimer = null;
+  /** @type {ReturnType<typeof setInterval> | null} */
+  let loginAutofillSweepTimer = null;
+  let loginAutofillGuardUntil = 0;
+
   const toggleRegBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-toggle-register-mode'));
   const forgotBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-forgot-password'));
   const loginBtnText = loginBtn?.querySelector('.btn__text');
+
+  const clearLoginAutofillTimers = () => {
+    if (loginReadOnlyTimer !== null) {
+      clearTimeout(loginReadOnlyTimer);
+      loginReadOnlyTimer = null;
+    }
+    if (loginAutofillSweepTimer !== null) {
+      clearInterval(loginAutofillSweepTimer);
+      loginAutofillSweepTimer = null;
+    }
+  };
+
+  const unlockLoginInputs = () => {
+    userTouchedLoginForm = true;
+    clearLoginAutofillTimers();
+    if (emailInput && emailInput.readOnly) emailInput.readOnly = false;
+    if (passInput && passInput.readOnly) passInput.readOnly = false;
+  };
+
+  const scrubSilentLoginAutofill = () => {
+    if (userTouchedLoginForm) return;
+    if (Date.now() > loginAutofillGuardUntil) {
+      if (loginAutofillSweepTimer !== null) {
+        clearInterval(loginAutofillSweepTimer);
+        loginAutofillSweepTimer = null;
+      }
+      return;
+    }
+    if (document.activeElement === emailInput || document.activeElement === passInput) {
+      unlockLoginInputs();
+      return;
+    }
+    if (emailInput && emailInput.value !== '') emailInput.value = '';
+    if (passInput && passInput.value !== '') passInput.value = '';
+  };
+
+  resetLoginFormState = () => {
+    clearLoginAutofillTimers();
+    userTouchedLoginForm = false;
+    loginAutofillGuardUntil = Date.now() + 1000;
+
+    form?.reset();
+    if (emailInput) {
+      emailInput.defaultValue = '';
+      emailInput.value = '';
+      emailInput.removeAttribute('aria-invalid');
+    }
+    if (passInput) {
+      passInput.defaultValue = '';
+      passInput.value = '';
+      passInput.type = 'password';
+      passInput.removeAttribute('aria-invalid');
+    }
+    if (togglePassBtn) {
+      togglePassBtn.setAttribute('aria-pressed', 'false');
+      togglePassBtn.setAttribute('aria-label', 'Hiện mật khẩu');
+    }
+    if (errorEl) {
+      errorEl.hidden = true;
+      errorEl.textContent = '';
+    }
+    isRegisterMode = false;
+    if (loginBtnText) loginBtnText.textContent = 'Đăng nhập';
+    if (toggleRegBtn) toggleRegBtn.textContent = 'Chưa có tài khoản? Đăng ký';
+
+    const loginScreenEl = document.getElementById('screen-login');
+    const isLoginVisible = Boolean(loginScreenEl && !loginScreenEl.hidden);
+    if (isLoginVisible && document.activeElement !== emailInput && document.activeElement !== passInput) {
+      if (emailInput) emailInput.readOnly = true;
+      if (passInput) passInput.readOnly = true;
+      loginReadOnlyTimer = setTimeout(() => {
+        loginReadOnlyTimer = null;
+        if (emailInput) emailInput.readOnly = false;
+        if (passInput) passInput.readOnly = false;
+        scrubSilentLoginAutofill();
+      }, 100);
+    } else {
+      if (emailInput) emailInput.readOnly = false;
+      if (passInput) passInput.readOnly = false;
+    }
+
+    if (isLoginVisible) {
+      loginAutofillSweepTimer = setInterval(scrubSilentLoginAutofill, 80);
+    }
+  };
+
+  [emailInput, passInput].forEach((inputEl) => {
+    if (!inputEl) return;
+    ['pointerdown', 'mousedown', 'touchstart', 'keydown', 'focusin'].forEach((evtName) => {
+      inputEl.addEventListener(evtName, unlockLoginInputs);
+    });
+    ['input', 'change'].forEach((evtName) => {
+      inputEl.addEventListener(evtName, scrubSilentLoginAutofill);
+    });
+  });
+
+  onScreen('login', {
+    enter: () => resetLoginFormState(),
+    leave: () => {
+      clearLoginAutofillTimers();
+      if (emailInput) {
+        emailInput.readOnly = false;
+        emailInput.value = '';
+      }
+      if (passInput) {
+        passInput.readOnly = false;
+        passInput.value = '';
+        passInput.type = 'password';
+      }
+    },
+  });
 
   toggleRegBtn?.addEventListener('click', () => {
     isRegisterMode = !isRegisterMode;
@@ -654,7 +805,7 @@ function bindAuthEvents() {
       } else {
         await login(emailInput.value, passInput.value);
       }
-      form.reset();
+      resetLoginFormState();
     } catch (err) {
       explicitLoginPending = false;
       if (errorEl) {
@@ -689,6 +840,7 @@ function bindAuthEvents() {
 
     try {
       await logout();
+      if (!userTouchedLoginForm) resetLoginFormState();
       clearSessionCachesOnLogout();
       showToast('Đã đăng xuất và dọn bộ nhớ phiên.', 'info');
     } catch (err) {

@@ -1,0 +1,29 @@
+Chuyển đề đính kèm thành file Word để tôi tự nhập lên Ôn Tập. Không đăng hoặc gửi đề. Đối chiếu trang, mã đề, phần, số câu và bảng đáp án. Giữ nguyên nội dung, lời giải và công thức LaTeX trong $...$. Nếu thiếu đáp án, hình hoặc chữ khó đọc, hỏi gộp theo số câu, không tự đoán. Mỗi dòng một đoạn Word, không dùng danh sách tự động. Dùng tiêu đề PHẦN I, PHẦN II, PHẦN III. Đánh số Câu 1: liên tục. Phần I có A. B. C. D. mỗi lựa chọn một dòng, chỉ đánh sao trước đáp án đúng như *B. Phần II có a) tới d) mỗi ý kết thúc bằng (Đ) hoặc (S). Phần III ghi Đáp án: rồi giá trị. Ghi Lời giải: sau từng câu nếu có. Nhúng PNG ngay sau thân câu hoặc phương án tương ứng, ghép nhiều ảnh cùng vị trí thành một. Kiểm lại đủ câu, ảnh, khóa theo nguồn. Trả file tải về và tóm tắt điểm cần kiểm tra. Nếu không tạo được file, trả văn bản để dán vào Bóc Tách Nhanh và chỉ rõ ảnh cần bổ sung.
+
+
+
+
+Mỗi dòng là một đoạn riêng. Không dùng đánh số tự động. Chỉ đánh dấu một phương án bằng sao. Nếu cần ảnh, báo rõ hình nào phải chèn thủ công.
+
+```text
+PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn
+Câu 1: Số nào là số chẵn?
+A. 1
+*B. 2
+C. 3
+D. 5
+Lời giải: 2 chia hết cho 2.
+
+PHẦN II. Câu trắc nghiệm đúng sai
+Câu 2: Cho x = 2.
+a) x > 0 (Đ)
+b) x = 1 (S)
+c) x² = 4 (Đ)
+d) x < 0 (S)
+
+PHẦN III. Câu trắc nghiệm trả lời ngắn
+Câu 3: Tính 5 chia 2.
+Đáp án: 2,5
+```
+
+Nếu giáo viên yêu cầu kiểm định, báo khác biệt riêng. Chỉ tự giải bổ sung khi được yêu cầu. Nếu không có script xuất JSON đã kiểm tra, ưu tiên Word và nêu giới hạn.

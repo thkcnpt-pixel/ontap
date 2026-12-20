@@ -19,6 +19,8 @@
 - Khóa chiều cao cố định + `overflow:hidden` làm mất mốc đen ở góc phiếu in; dùng chiều cao tự nhiên.
 - Các thẻ `<dialog class="modal">` trong `index.html` đóng/mở bằng thuộc tính `open`, không dùng `[hidden]`; kiểm tra modal đang mở phải dùng `dialog[open], .modal:not(dialog):not([hidden])`.
 
+- LOAD-01 kiểm cả cache runtime cùng phiên bản trước khi tải nền. Lần SW nhận quyền đầu tiên cũng phát controllerchange, tải lại lúc này làm gián đoạn trang vừa mở.
+
 ## Việc đề xuất tiếp (chưa làm)
 - Đẩy bản mới (`QUAN-LY-DE-LINH-HOAT`, `v5.9.21`) gồm web tĩnh + `firestore.rules` lên mạng (để mở khóa phát hành/sửa đề và test web hoàn chỉnh với Firestore thật).
 - Rà soát toàn bộ + đẩy bản mới lên web và Cloudflare.
@@ -44,3 +46,6 @@
 
 - Test Web (2026-12-19): tối đa 5 kịch bản, ít chụp ảnh; việc dựng khung/không giao diện thì bỏ Test Web.
 
+2026-12-20 08:28 | Bẫy mới MATH01 | GGB Classic trên mobile có thể bị bảng đại số che. Kiểm chính tệp xuất ở 390px, kéo cận và xem nhãn S.
+2026-12-20 09:17 | Bẫy mới NL3 | Test qua loadQuestions thật để phát hiện mất cờ nghi vấn và mức từng ý trong normalizeQuestion. Đo dự báo trước khi nạp bài và tách đề bị lọc khỏi hiệu chỉnh.
+2026-12-20 12:51 | Bẫy mới AUTH-LOGOUT-01 | Form login SPA luôn nằm trong DOM nên Chromium tự bơm autofill khi bỏ hidden; phải tắt autocomplete, reset defaultValue/value + khóa readOnly ngắn hạn mở ngay khi chạm/focus, và subagent browser không hỗ trợ evaluate() chạy JS console.

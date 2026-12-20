@@ -1,0 +1,201 @@
+[
+  {
+    "id": "COHOC10",
+    "name": "Động học, Động lực học & Năng lượng",
+    "icon": "🚀",
+    "desc": "Chuyển động thẳng biến đổi đều, ba định luật Newton, công – cơ năng, động lượng",
+    "grade": 10,
+    "domain": "Cơ học & Năng lượng (Lớp 10)",
+    "prereqId": "VL_THCS_CO",
+    "prereqName": "Chuyển động cơ học, vận tốc & biểu diễn lực (THCS)",
+    "keywords": [
+      "gia tốc",
+      "định luật newton",
+      "lực ma sát",
+      "động năng",
+      "thế năng",
+      "cơ năng",
+      "động lượng",
+      "va chạm",
+      "chuyển động tròn",
+      "momen lực"
+    ]
+  },
+  {
+    "id": "DAODONG",
+    "name": "Dao động cơ học",
+    "icon": "〰️",
+    "desc": "Dao động điều hòa, con lắc lò xo, con lắc đơn, tắt dần & cộng hưởng",
+    "grade": 11,
+    "domain": "Dao động & Sóng (Lớp 11)",
+    "prereqId": "COHOC10",
+    "prereqName": "Định luật II Newton, lực đàn hồi & hàm lượng giác (Lớp 10–11)",
+    "keywords": [
+      "dao động",
+      "điều hòa",
+      "con lắc",
+      "biên độ",
+      "tần số góc",
+      "chu kì dao động",
+      "pha ban đầu",
+      "cộng hưởng",
+      "tắt dần",
+      "li độ"
+    ]
+  },
+  {
+    "id": "SONG",
+    "name": "Sóng cơ & Sóng điện từ",
+    "icon": "📡",
+    "desc": "Sóng cơ, giao thoa sóng cơ & ánh sáng (khe Young), sóng dừng, sóng điện từ",
+    "grade": 11,
+    "domain": "Dao động & Sóng (Lớp 11)",
+    "prereqId": "DAODONG",
+    "prereqName": "Phương trình dao động điều hòa & độ lệch pha (Lớp 11)",
+    "keywords": [
+      "bước sóng",
+      "sóng cơ",
+      "sóng dọc",
+      "sóng ngang",
+      "giao thoa",
+      "khe young",
+      "sóng dừng",
+      "bụng sóng",
+      "nút sóng",
+      "sóng điện từ",
+      "cường độ âm"
+    ]
+  },
+  {
+    "id": "DIEN",
+    "name": "Điện trường – Tụ điện & Dòng điện",
+    "icon": "🔋",
+    "desc": "Định luật Coulomb, cường độ điện trường, tụ điện, định luật Ohm & công suất điện",
+    "grade": 11,
+    "domain": "Điện trường & Dòng điện (Lớp 11)",
+    "prereqId": "COHOC10",
+    "prereqName": "Tổng hợp vectơ lực & công của lực thế (Lớp 10)",
+    "keywords": [
+      "điện tích",
+      "coulomb",
+      "điện trường",
+      "điện thế",
+      "hiệu điện thế",
+      "tụ điện",
+      "điện dung",
+      "cường độ dòng điện",
+      "điện trở",
+      "định luật ohm",
+      "suất điện động",
+      "nguồn điện"
+    ]
+  },
+  {
+    "id": "NHIET",
+    "name": "Vật lí nhiệt",
+    "icon": "🌡️",
+    "desc": "Nhiệt độ, nội năng, nhiệt dung riêng, chuyển thể",
+    "grade": 12,
+    "domain": "Nhiệt học & Khí lí tưởng (Lớp 12)",
+    "prereqId": "COHOC10",
+    "prereqName": "Bảo toàn năng lượng & động năng phân tử (Lớp 10)",
+    "keywords": [
+      "nhiệt lượng",
+      "nội năng",
+      "nhiệt dung riêng",
+      "nóng chảy",
+      "hóa hơi",
+      "chuyển thể",
+      "celsius",
+      "kelvin",
+      "nhiệt độ"
+    ]
+  },
+  {
+    "id": "KHI",
+    "name": "Khí lí tưởng",
+    "icon": "🎈",
+    "desc": "Các định luật chất khí, phương trình trạng thái",
+    "grade": 12,
+    "domain": "Nhiệt học & Khí lí tưởng (Lớp 12)",
+    "prereqId": "NHIET",
+    "prereqName": "Thang nhiệt độ tuyệt đối Kelvin & mô hình động học phân tử (Lớp 12)",
+    "keywords": [
+      "khí lí tưởng",
+      "đẳng nhiệt",
+      "đẳng áp",
+      "đẳng tích",
+      "áp suất",
+      "mol khí",
+      "xilanh",
+      "pittông",
+      "phương trình trạng thái",
+      "boyle",
+      "charles"
+    ]
+  },
+  {
+    "id": "TUTRUONG",
+    "name": "Từ trường & cảm ứng điện từ",
+    "icon": "🧲",
+    "desc": "Từ trường, lực từ, cảm ứng điện từ, dòng điện xoay chiều",
+    "grade": 12,
+    "domain": "Từ trường & Hạt nhân (Lớp 12)",
+    "prereqId": "DIEN",
+    "prereqName": "Dòng điện không đổi, suất điện động & vectơ lực (Lớp 11)",
+    "keywords": [
+      "từ trường",
+      "cảm ứng từ",
+      "từ thông",
+      "lực từ",
+      "cảm ứng điện từ",
+      "xoay chiều",
+      "cuộn dây",
+      "nam châm",
+      "tesla",
+      "máy biến áp"
+    ]
+  },
+  {
+    "id": "HATNHAN",
+    "name": "Vật lí hạt nhân",
+    "icon": "☢️",
+    "desc": "Cấu trúc hạt nhân, phóng xạ, phân hạch – nhiệt hạch",
+    "grade": 12,
+    "domain": "Từ trường & Hạt nhân (Lớp 12)",
+    "prereqId": "COHOC10",
+    "prereqName": "Định luật bảo toàn năng lượng, động lượng & cấu tạo nguyên tử (Lớp 10)",
+    "keywords": [
+      "hạt nhân",
+      "phóng xạ",
+      "phân hạch",
+      "nhiệt hạch",
+      "chu kì bán rã",
+      "proton",
+      "neutron",
+      "amu",
+      "đồng vị",
+      "năng lượng liên kết"
+    ]
+  },
+  {
+    "id": "THINGHIEM",
+    "name": "Thí nghiệm, Sai số & Đồ thị Vật lí",
+    "icon": "🔬",
+    "desc": "Sai số phép đo, xử lí số liệu thực hành, đọc đồ thị thực nghiệm",
+    "grade": 12,
+    "domain": "Thí nghiệm & Thực hành (10–11–12)",
+    "prereqId": "COHOC10",
+    "prereqName": "Quy tắc chữ số có nghĩa & sai số phép đo (Lớp 10)",
+    "keywords": [
+      "sai số",
+      "thí nghiệm",
+      "dụng cụ đo",
+      "ampe kế",
+      "vôn kế",
+      "đồng hồ hiện số",
+      "cổng quang điện",
+      "phép đo"
+    ]
+  }
+]

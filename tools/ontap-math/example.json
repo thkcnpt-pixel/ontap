@@ -1,0 +1,22 @@
+{
+  "exam":"demo", "counts":[1,1,1], "mode":"chuan",
+  "questions":[
+    {"part":1,"number":1,"type":"mcq","topicId":"DEM","levelId":"NB",
+     "question":"Có bao nhiêu cách xếp ba người khác nhau thành một hàng?",
+     "options":[{"text":"3","shuffle":true},{"text":"6","shuffle":true},{"text":"9","shuffle":true},{"text":"12","shuffle":true}],
+     "answer":1,"explanation":"Chọn lần lượt có $3,2,1$ cách. Vậy có $3!=6$ cách."},
+    {"part":2,"number":1,"type":"truefalse","topicId":"HSDH","levelId":"TH",
+     "question":"Xét $f(x)=x^2$ trên $\\mathbb R$.",
+     "statements":[
+       {"id":"a","text":"$f(0)=0$","answer":true,"levelId":"NB"},
+       {"id":"b","text":"$f'(1)=1$","answer":false,"levelId":"TH"},
+       {"id":"c","text":"Hàm số chẵn.","answer":true,"levelId":"TH"},
+       {"id":"d","text":"Hàm số có giá trị lớn nhất.","answer":false,"levelId":"TH"}],
+     "answer":[true,false,true,false],
+     "explanation":"a) Thay 0 được 0. b) $f'(1)=2$. c) $f(-x)=x^2=f(x)$. d) Khi $x$ tăng vô hạn thì $f(x)$ tăng vô hạn."},
+    {"part":3,"number":1,"type":"short","topicId":"NHTP","levelId":"TH",
+     "question":"Tính $\\int_0^2 (3x^2-2x+1)\\,dx$.",
+     "answer":["6"],"explanation":"Nguyên hàm $F(x)=x^3-x^2+x$ cho $F(2)-F(0)=8-4+2=6$.",
+     "integral":{"coeff":[1,-2,3],"a":0,"b":2}}
+  ]
+}

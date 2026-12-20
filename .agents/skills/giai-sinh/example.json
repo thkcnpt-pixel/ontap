@@ -1,0 +1,40 @@
+{
+  "exam": "demo",
+  "counts": [
+    1,
+    0,
+    0
+  ],
+  "mode": "chuan",
+  "questions": [
+    {
+      "part": 1,
+      "number": 1,
+      "type": "mcq",
+      "topicId": "DTNST",
+      "levelId": "TH",
+      "question": "Ở một loài, A trội hoàn toàn so với a. Phép lai Aa × Aa cho tỉ lệ kiểu hình lặn nào khi các giao tử và hợp tử có sức sống như nhau?",
+      "options": [
+        {
+          "text": "0%",
+          "shuffle": true
+        },
+        {
+          "text": "25%",
+          "shuffle": true
+        },
+        {
+          "text": "50%",
+          "shuffle": true
+        },
+        {
+          "text": "75%",
+          "shuffle": true
+        }
+      ],
+      "answer": 1,
+      "explanation": "Mỗi bên cho giao tử a với xác suất 1/2. Khi thụ tinh ngẫu nhiên, kiểu hình lặn chỉ xuất hiện ở aa với xác suất 1/2 × 1/2 = 1/4 = 25%."
+    }
+  ],
+  "subject": "sinhhoc"
+}

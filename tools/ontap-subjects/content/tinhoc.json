@@ -1,0 +1,39 @@
+{
+  "exam": "demo",
+  "counts": [
+    1,
+    0,
+    0
+  ],
+  "mode": "chuan",
+  "questions": [
+    {
+      "part": 1,
+      "number": 1,
+      "type": "mcq",
+      "topicId": "LAPTRINH",
+      "levelId": "TH",
+      "question": "Trong Python 3, kết quả in ra là gì?\ns = 0\nfor i in range(1, 5, 2):\n    s += i\nprint(s)",
+      "options": [
+        {
+          "text": "3",
+          "shuffle": true
+        },
+        {
+          "text": "4",
+          "shuffle": true
+        },
+        {
+          "text": "6",
+          "shuffle": true
+        },
+        {
+          "text": "9",
+          "shuffle": true
+        }
+      ],
+      "answer": 1,
+      "explanation": "Theo bảng vết, i nhận 1 rồi 3 vì cận 5 bị loại. s lần lượt là 1 và 4. Lệnh print ở ngoài vòng lặp nên chỉ in 4."
+    }
+  ]
+}

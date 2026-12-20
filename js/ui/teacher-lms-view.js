@@ -18,7 +18,7 @@
    Dev by Thkc
    ========================================================================== */
 
-import { getState } from '../core/state.js';
+import { getState, subscribe } from '../core/state.js';
 import { escapeHtml, isSafeResourceUrl } from '../core/dom.js';
 import {
   fetchMyTeacherRequest,
@@ -76,23 +76,11 @@ import {
 import {
   resolveSubmissionScore,
   resolveSubmissionClass,
-  buildClassComparisonStats,
-  renderClassComparisonHtml,
-  analyzeQuestionMatrix,
-  renderQuestionMatrixHtml,
-  renderGradeDistributionSummaryHtml,
-  renderStudentAttemptSheetHtml,
-  renderClassOnlineGradebookHtml,
-  renderStudentProfileModalHtml,
-  buildZaloMissingListText,
-  buildZaloParentReportText,
-  renderClassWorkspaceHtml,
-  renderStudent360ModalHtml,
   formatExamTimestamp,
   formatAssignmentScopeInfo,
   filterTeacherAssignments,
   renderExamPreviewContentHtml,
-} from './teacher-analytics-azota.js';
+} from './teacher-assignments.js';
 import { ADMIN_EMAIL } from '../core/firebase.js';
 import {
   loadQuestionsByKeys,
@@ -103,7 +91,12 @@ import {
 } from '../services/data.service.js';
 import { initTeacherPrintStudio, addQuestionsToPrintCart } from './teacher-print-studio.js';
 
-// Lazy-load 2 module nặng của Giáo viên — Học sinh không bao giờ phải tải lúc mở app!
+// Nạp nền sau khi danh sách hiện, dùng chung với thao tác mở thống kê sớm.
+let analytics;
+async function loadAnalytics() {
+  analytics ??= await import('./teacher-analytics-azota.js');
+}
+
 const loadExamIngest = () => import('../services/exam-ingest.service.js');
 const loadHarvester = () => import('../services/question-harvester.service.js');
 
@@ -373,11 +366,11 @@ function createAssignmentCardElement(ex, { highlightSelected = false } = {}) {
     }
   });
 
-  item.querySelector('.btn-view-analytics')?.addEventListener('click', async () => {
+  item.querySelector('.btn-view-analytics')?.addEventListener('click', () => {
     activeTeacherExamId = ex.id;
     switchAnalyticsViewMode('exam');
     activateTeacherTab('analytics');
-    await renderTeacherLmsScreen({ scope: 'analytics' });
+
     document.querySelector('[data-teacher-pane="analytics"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   });
 
@@ -616,6 +609,8 @@ function activateTeacherTab(tabKey) {
         samplePre.textContent = EXAM_TEMPLATE_SAMPLE;
       }).catch(() => {});
     }
+  } else if (key === 'analytics') {
+    renderTeacherLmsScreen({ scope: 'analytics' }).catch(console.warn);
   } else if (key === 'assignments') {
     renderAssignedExamsViews();
     renderTeacherLmsScreen({ scope: 'assignments' }).catch(() => {});
@@ -639,6 +634,12 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
   if (typeof confirm === 'function') confirmFn = confirm;
   if (heavyInited) return;
   heavyInited = true;
+  subscribe('subjects', (subjects, previous) => {
+    if (subjects.length && !previous?.length && !document.getElementById('screen-teacher')?.hidden) {
+      populateTeacherScopeSelects().catch(console.warn);
+      renderAssignedExamsViews();
+    }
+  });
 
   document.getElementById('btn-refresh-teacher-requests')?.addEventListener('click', () => {
     renderAdminTeacherRequestsPane();
@@ -1737,7 +1738,7 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
     if (isAdmin) {
       renderAdminTeacherRequestsPane().catch(() => {});
     }
-    await populateTeacherScopeSelects();
+    if (getState('subjects').length) await populateTeacherScopeSelects();
   }
   const needClasses = scope === 'all' || scope === 'classes' || scope === 'analytics';
   const needAssignments = scope === 'all' || scope === 'assignments' || scope === 'analytics';
@@ -1858,7 +1859,6 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
           switchAnalyticsViewMode('class');
           const analyticsTabBtn = /** @type {HTMLElement|null} */ (document.querySelector('[data-teacher-tab="analytics"]'));
           analyticsTabBtn?.click();
-          await renderTeacherClassGradebookView();
         });
 
         card.querySelector('.btn-qr-class')?.addEventListener('click', () => {
@@ -1983,17 +1983,23 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
   // 3) Render danh sách Đề Thi Online đã phát hành (cả tab Đề đã giao tập trung & tab Ma trận)
   renderAssignedExamsViews();
 
-  // 4) Hiển thị Tab Thống kê theo chế độ đang chọn (Theo Đề thi hoặc Sổ điểm theo Lớp)
+  if (scope !== 'analytics' && document.querySelector('[data-teacher-pane="analytics"]')?.hidden) {
+    requestAnimationFrame(() => setTimeout(() => loadAnalytics().catch(console.warn), 0));
+  } else {
+    await renderActiveAnalytics(assignments);
+  }
+
+  if ((scope === 'all' || scope === 'analytics') && isCurrentUserAdmin()) {
+    await renderHarvesterAndErrataConsole();
+  }
+}
+
+async function renderActiveAnalytics(assignments) {
   if (analyticsViewMode === 'class') {
     await renderTeacherClassGradebookView();
   } else {
     const activeExam = assignments.find((a) => a.id === activeTeacherExamId) || assignments[0] || null;
     await renderTeacherExamAnalytics(activeExam);
-  }
-
-  // 5) Render Kho ứng viên thu nhận chọn lọc & Bảng xử lý báo lỗi câu hỏi (chỉ dành cho Admin)
-  if ((scope === 'all' || scope === 'analytics') && isCurrentUserAdmin()) {
-    await renderHarvesterAndErrataConsole();
   }
 }
 
@@ -3062,7 +3068,7 @@ async function openStudentSubmissionDetail(sub, overrideExam = null) {
 
   let currentFilter = 'all';
   const paintSheet = () => {
-    bodyEl.innerHTML = renderStudentAttemptSheetHtml({
+    bodyEl.innerHTML = analytics.renderStudentAttemptSheetHtml({
       sub,
       exam: targetExam,
       questions,
@@ -3187,6 +3193,16 @@ function rerenderAnalyticsExamCurrentView() {
 
 let analyticsReqSeq = 0;
 
+async function prepareAnalytics(wrap, reqId) {
+  try {
+    await loadAnalytics();
+    return reqId === analyticsReqSeq;
+  } catch {
+    if (reqId === analyticsReqSeq) wrap.textContent = 'Không tải được thống kê. Chọn lại tab để thử lại.';
+    return false;
+  }
+}
+
 async function renderTeacherExamAnalytics(exam) {
   const wrap = document.getElementById('teacher-ai-analytics-panel');
   if (!wrap) return;
@@ -3204,6 +3220,7 @@ async function renderTeacherExamAnalytics(exam) {
   }
 
   const reqId = ++analyticsReqSeq;
+  if (!await prepareAnalytics(wrap, reqId)) return;
   const examClassIds = getAssignmentClassIds(exam);
   let [{ submissions, report }, fetchedClassDocs] = await Promise.all([
     fetchSubmissionsAndAnalyzeClass(exam.id, exam),
@@ -3244,7 +3261,7 @@ async function renderTeacherExamAnalytics(exam) {
   }
 
   // Xây dựng so sánh liên lớp & cập nhật dropdown lọc lớp
-  const classCompareStats = buildClassComparisonStats(exam, submissions, cachedTeacherClassesMap, analyticsScoreMode);
+  const classCompareStats = analytics.buildClassComparisonStats(exam, submissions, cachedTeacherClassesMap, analyticsScoreMode);
   const clsFilterEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('analytics-class-filter-select'));
   if (clsFilterEl) {
     if (classCompareStats.length >= 2) {
@@ -3373,7 +3390,7 @@ async function renderTeacherExamAnalytics(exam) {
           ${topWrongBarsHtml}
         </div>
       </div>
-      ${renderGradeDistributionSummaryHtml(scopedSubs, analyticsScoreMode)}
+      ${analytics.renderGradeDistributionSummaryHtml(scopedSubs, analyticsScoreMode)}
     `;
   }
 
@@ -3385,7 +3402,7 @@ async function renderTeacherExamAnalytics(exam) {
       <div class="analytics-kpi-card"><small>Tỷ lệ đạt (≥ 5.0đ)</small><strong>${passRate}%</strong></div>
     </div>
 
-    ${renderClassComparisonHtml(classCompareStats, analyticsClassFilter)}
+    ${analytics.renderClassComparisonHtml(classCompareStats, analyticsClassFilter)}
     ${subTabNavHtml}
     ${subTabBodyHtml}
   `;
@@ -3428,7 +3445,7 @@ async function renderTeacherExamAnalytics(exam) {
       const clsName = analyticsClassFilter !== 'all'
         ? (cachedTeacherClassesMap.get(analyticsClassFilter)?.name || '')
         : (classDoc?.name || '');
-      const text = buildZaloMissingListText({
+      const text = analytics.buildZaloMissingListText({
         examTitle: exam.title || exam.code,
         className: clsName,
         missingList: miss,
@@ -3440,9 +3457,9 @@ async function renderTeacherExamAnalytics(exam) {
     loadAssignmentQuestionsWithAnswersForTeacher(exam)
       .then((qs) => {
         if (reqId !== analyticsReqSeq || !host) return;
-        const matrix = analyzeQuestionMatrix(qs, scopedSubs, exam.subjectId);
+        const matrix = analytics.analyzeQuestionMatrix(qs, scopedSubs, exam.subjectId);
         const paintMatrix = () => {
-          host.innerHTML = renderQuestionMatrixHtml(matrix, { sortMode: lastQuestionMatrixSort });
+          host.innerHTML = analytics.renderQuestionMatrixHtml(matrix, { sortMode: lastQuestionMatrixSort });
           renderKaTeXSafe(host);
           host.querySelector('[data-azota-q-sort]')?.addEventListener('change', (ev) => {
             lastQuestionMatrixSort = /** @type {HTMLSelectElement} */ (ev.target).value || 'wrong_desc';
@@ -3610,6 +3627,7 @@ async function renderTeacherClassGradebookView() {
 
   wrap.innerHTML = `<p class="muted small" style="padding:12px">⏳ Đang tổng hợp sổ điểm trực tuyến cho lớp ${escapeHtml(classDoc.name)}...</p>`;
   const reqId = ++analyticsReqSeq;
+  if (!await prepareAnalytics(wrap, reqId)) return;
   const allExams = cachedTeacherAssignments.length ? cachedTeacherAssignments : await fetchTeacherAssignments();
   const candidateClassExams = allExams
     .filter((e) => getAssignmentClassIds(e).includes(classDoc.id) || (Array.isArray(e.historicalClassIds) && e.historicalClassIds.includes(classDoc.id)))
@@ -3664,7 +3682,7 @@ function paintClassGradebookPanel() {
   if (!wrap || !lastClassGradebookData) return;
   const { classDoc, allClassExams, selectedExamIds, gradebook, submissionsByExam } = lastClassGradebookData;
 
-  wrap.innerHTML = renderClassWorkspaceHtml({
+  wrap.innerHTML = analytics.renderClassWorkspaceHtml({
     classDoc,
     activeTab: activeClassWorkspaceTab,
     allClassExams,
@@ -3738,7 +3756,7 @@ function paintClassGradebookPanel() {
       if (!exam) return;
       const subs = submissionsByExam[examId] || [];
       const { missingRoster } = analyzeRosterSubmissionStatus(classDoc, subs);
-      const text = buildZaloMissingListText({
+      const text = analytics.buildZaloMissingListText({
         examTitle: exam.title || exam.code,
         className: classDoc.name || '',
         missingList: missingRoster,
@@ -4049,7 +4067,7 @@ async function openStudent360Profile({ studentCode = '', studentUid = '', studen
 
   let curFilter = 'all';
   const paint360 = () => {
-    bodyEl.innerHTML = renderStudent360ModalHtml({ profile, filterMode: curFilter });
+    bodyEl.innerHTML = analytics.renderStudent360ModalHtml({ profile, filterMode: curFilter });
     bodyEl.querySelectorAll('[data-s360-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         curFilter = /** @type {HTMLElement} */ (btn).dataset.s360Filter || 'all';
@@ -4057,7 +4075,7 @@ async function openStudent360Profile({ studentCode = '', studentUid = '', studen
       });
     });
     bodyEl.querySelector('[data-s360-action="copy-zalo"]')?.addEventListener('click', () => {
-      const msg = buildZaloParentReportText(profile);
+      const msg = analytics.buildZaloParentReportText(profile);
       copyTextWithToast(msg, `📋 Đã copy báo cáo của em ${profile.studentName} để gửi Zalo Phụ huynh!`);
     });
     bodyEl.querySelector('[data-s360-action="export-csv"]')?.addEventListener('click', () => {
@@ -4212,7 +4230,7 @@ async function executeExportCenterAction() {
     if (format === 'xlsx') {
       const sheets = [{ name: 'TongHop', rows: csvTextToRows(mainCsv) }];
       if (splitSheets && targetFilter === 'all') {
-        const stats = buildClassComparisonStats(lastAnalyzedExam, lastAnalyzedSubmissions, cachedTeacherClassesMap, analyticsScoreMode);
+        const stats = analytics.buildClassComparisonStats(lastAnalyzedExam, lastAnalyzedSubmissions, cachedTeacherClassesMap, analyticsScoreMode);
         if (stats.length >= 2) {
           stats.forEach((st) => {
             const clsCsv = formatSingleExamCsv({

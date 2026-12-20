@@ -1,0 +1,119 @@
+[
+  {
+    "id": "ESTE",
+    "name": "Ester – Lipid & Xà phòng",
+    "icon": "🫧",
+    "desc": "Cấu tạo, danh pháp, phản ứng xà phòng hóa, chất béo",
+    "grade": 12,
+    "domain": "Hóa học hữu cơ",
+    "prereqId": "HH_11_HC",
+    "prereqName": "Alcohol, Carboxylic acid & phản ứng ester hóa (Lớp 11)",
+    "keywords": [
+      "ester",
+      "este",
+      "lipid",
+      "chất béo",
+      "xà phòng",
+      "triolein",
+      "tristearin",
+      "thủy phân"
+    ]
+  },
+  {
+    "id": "CACBO",
+    "name": "Carbohydrate",
+    "icon": "🍬",
+    "desc": "Glucose, fructose, saccharose, tinh bột, cellulose",
+    "grade": 12,
+    "domain": "Hóa học hữu cơ",
+    "prereqId": "HH_11_HC",
+    "prereqName": "Nhóm chức aldehyde, alcohol đa chức & phản ứng tráng bạc (Lớp 11)",
+    "keywords": [
+      "glucose",
+      "fructose",
+      "saccharose",
+      "tinh bột",
+      "cellulose",
+      "carbohydrate",
+      "tráng bạc"
+    ]
+  },
+  {
+    "id": "AMINE",
+    "name": "Amine – Amino acid – Peptide & Protein",
+    "icon": "⚗️",
+    "desc": "Tính base của amine, tính lưỡng tính amino acid, phản ứng màu biuret",
+    "grade": 12,
+    "domain": "Hóa học hữu cơ",
+    "prereqId": "HH_11_N",
+    "prereqName": "Tính base của ammonia & hợp chất hữu cơ chứa nitơ (Lớp 11)",
+    "keywords": [
+      "amine",
+      "amin",
+      "amino acid",
+      "glycine",
+      "alanine",
+      "peptide",
+      "protein",
+      "biuret",
+      "aniline"
+    ]
+  },
+  {
+    "id": "POLIME",
+    "name": "Polymer & Vật liệu polymer",
+    "icon": "🧵",
+    "desc": "Phản ứng trùng hợp, trùng ngưng, chất dẻo, tơ, cao su",
+    "grade": 12,
+    "domain": "Hóa học hữu cơ",
+    "prereqId": "HH_11_HC",
+    "prereqName": "Alkene, alkyne & phản ứng cộng mở vòng (Lớp 11)",
+    "keywords": [
+      "polymer",
+      "polime",
+      "trùng hợp",
+      "trùng ngưng",
+      "cao su",
+      "tơ nilon",
+      "chất dẻo"
+    ]
+  },
+  {
+    "id": "DIENHOA",
+    "name": "Pin điện & Điện phân",
+    "icon": "🔋",
+    "desc": "Thế điện cực chuẩn, suất điện động pin, định luật Faraday",
+    "grade": 12,
+    "domain": "Hóa học vô cơ & Điện hóa",
+    "prereqId": "HH_10_OXH",
+    "prereqName": "Phản ứng oxi hóa – khử & dãy hoạt động hóa học (Lớp 10)",
+    "keywords": [
+      "pin điện",
+      "điện phân",
+      "thế điện cực",
+      "suất điện động",
+      "faraday",
+      "anode",
+      "cathode"
+    ]
+  },
+  {
+    "id": "KIMLOAI",
+    "name": "Đại cương kim loại & Nguyên tố chuyển tiếp",
+    "icon": "⚙️",
+    "desc": "Tính chất kim loại, ăn mòn điện hóa, điều chế, phức chất",
+    "grade": 12,
+    "domain": "Hóa học vô cơ & Điện hóa",
+    "prereqId": "DIENHOA",
+    "prereqName": "Liên kết kim loại, thế điện cực chuẩn & bảo toàn electron (Lớp 10–12)",
+    "keywords": [
+      "kim loại",
+      "ăn mòn",
+      "phức chất",
+      "chuyển tiếp",
+      "sắt",
+      "đồng",
+      "nhôm"
+    ]
+  }
+]

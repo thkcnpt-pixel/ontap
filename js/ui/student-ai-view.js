@@ -1,3 +1,4 @@
+import { axes as evidenceAxes, targets, retention } from '../services/learning-evidence.js';
 /* ==========================================================================
    js/ui/student-ai-view.js — Màn hình Trung tâm Chẩn đoán Năng lực AI Học sinh
    - Tách riêng khỏi module Giáo viên để Học sinh chỉ tải phần AI cần thiết.
@@ -241,6 +242,8 @@ export function renderStudentAiDashboard() {
 
   const subjProfile = getSubjectAiProfile(model, selectedRadarSubject, { createIfMissing: false });
   const predDetail = getSubjectPredictionDetail(subjProfile);
+  const modern = Object.hasOwn(targets,selectedRadarSubject);
+  const evidence = subjProfile.evidence;
   const hasSubjectData = predDetail !== null;
 
   const setTxt = (id, val) => {
@@ -274,7 +277,16 @@ export function renderStudentAiDashboard() {
   });
 
   const radarWrap = document.getElementById('ai-radar-svg-wrap');
-  if (radarWrap) radarWrap.innerHTML = buildRadarChartSvg(axesData);
+  document.getElementById('ai-evidence-map')?.remove();
+  if (radarWrap) {
+    radarWrap.hidden = false;
+    if (modern && (evidence || !subjProfile.totalQuestionsAnswered)) renderEvidenceMap(radarWrap, selectedRadarSubject, subjProfile);
+    else radarWrap.innerHTML = buildRadarChartSvg(axesData);
+  }
+  if (evidence) {
+    setTxt('ai-dash-confidence', Math.round(subjProfile.confidence*100)+'%');
+    if (!predDetail) setTxt('ai-dash-predicted','Cần 6 câu khác nhau');
+  }
 
   const cogLevels = [
     { id: 'NB', name: 'Nhận biết', desc: 'Tái hiện công thức, khái niệm cơ bản' },
@@ -332,7 +344,7 @@ export function renderStudentAiDashboard() {
         const rateText = att > 0 ? `${Math.round((cor / att) * 100)}%` : 'Chưa có dữ liệu';
         return `
           <div class="ai-stmt-card">
-            <span class="ai-stmt-card__id">Ý ${m.id} (${m.tag})</span>
+            <span class="ai-stmt-card__id">Ý ${m.id}${modern ? '' : ' ('+m.tag+')'}</span>
             <strong class="ai-stmt-card__rate">${rateText}</strong>
             <small class="muted">${att > 0 ? `${cor}/${att} lượt` : 'Chưa có dữ liệu'}</small>
           </div>
@@ -345,6 +357,7 @@ export function renderStudentAiDashboard() {
   if (archWrap) {
     const counts = subjProfile.archetypeCounts || {};
     const sorted = Object.values(ERROR_ARCHETYPES)
+      .filter(a=>!modern || a.id !== 'RUSH_GUESSING')
       .map((a) => ({ ...a, count: Number(counts[a.id]) || 0 }))
       .sort((a, b) => b.count - a.count);
     archWrap.innerHTML = sorted
@@ -365,8 +378,41 @@ export function renderStudentAiDashboard() {
   }
 }
 
+function renderEvidenceMap(wrap,subject,profile) {
+  const state = profile.evidence;
+  const data = evidenceAxes[subject].map(([label],i)=>{
+    const op = state?.operations[i];
+    const unique = state?.recent.filter(row=>row.matched.includes(i)).length || 0;
+    return {label,short:String(i+1),percent:unique>=3 ? Math.round(100*op.right/op.n) : null};
+  });
+  const ready = data.every(row=>row.percent != null);
+  wrap.hidden = !ready;
+  wrap.innerHTML = ready ? buildRadarChartSvg(data) : '';
+  const panel = document.createElement('div');
+  panel.id = 'ai-evidence-map';
+  const topics = Object.values(profile.longitudinal?.knowledgeNodes || {}).filter(node=>node.halfLife)
+    .map(node=>({...node, recall:retention((Date.now()-node.lastPracticedAt)/86400000,node.halfLife)}))
+    .sort((a,b)=>a.recall-b.recall);
+  const due = topics.filter((node,i)=>topics.findIndex(other=>other.bankTopic===node.bankTopic)===i);
+  const parts = targets[subject].map(([n])=>n).join(' / ');
+  panel.innerHTML = `
+    <strong>Tỉ lệ đúng theo năng lực</strong>
+    <ol>${data.map(row=>`<li>${row.label} · <strong>${row.percent == null ? 'Chưa đo' : row.percent+'%'}</strong></li>`).join('')}</ol>
+    <p class="small muted">Ước tính theo nội dung câu hỏi. Mỗi trục cần ít nhất 3 câu khác nhau.</p>
+    <strong>Chủ đề và lịch ôn</strong>
+    ${due.length ? '<ul>'+due.map(node=>{
+      const days = Math.ceil(node.halfLife*Math.log2(node.recall/.7));
+      const mastery = Math.round(100/(1+Math.exp(-.95*node.theta)));
+      return `<li>${escapeHtml(node.topicName)} · ${state?.recent.filter(row=>row.topic===node.bankTopic).length>=3 ? mastery+'% thành thạo' : 'Chưa đo'} · ${days<=0 ? 'Nên ôn hôm nay' : 'Ôn sau '+days+' ngày'}</li>`;
+    }).join('')+'</ul>' : '<p>Chưa có lượt luyện mới.</p>'}
+    <p class="small muted">Đề tham chiếu I / II / III gồm ${parts} câu. Dự báo tham khảo dựa trên độ khó trong kho và năng lực từng chủ đề. Chủ đề chưa đo dùng mức trung bình.
+      Mô hình và mỗi đề đủ điều kiện có trọng số ngang nhau. Đã dùng ${state?.exams?.length || 0}/5 đề gần nhất đủ cấu trúc, làm hết, không lặp câu và phủ ít nhất nửa số chủ đề.</p>
+    <small class="muted">Độ tin cậy phản ánh số câu khác nhau (35%), độ phủ chủ đề (30%), mức độ khó (20%) và sự ổn định qua nhiều buổi (15%).</small>`;
+  wrap.after(panel);
+}
+
 function buildRadarChartSvg(axesData) {
-  const size = 290;
+  const size = axesData[0]?.short === '1' ? 350 : 290;
   const cx = size / 2;
   const cy = size / 2;
   const maxR = 94;
@@ -390,7 +436,7 @@ function buildRadarChartSvg(axesData) {
   });
 
   const dataCoords = axesData.map((ax, i) => {
-    const r = (maxR * Math.max(12, ax.percent)) / 100;
+    const r = (maxR * Math.max(size === 350 ? 0 : 12, ax.percent)) / 100;
     const ang = -Math.PI / 2 + i * angleStep;
     return [cx + r * Math.cos(ang), cy + r * Math.sin(ang)];
   });

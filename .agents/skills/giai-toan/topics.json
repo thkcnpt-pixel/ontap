@@ -1,0 +1,303 @@
+[
+  {
+    "id": "HSDH",
+    "name": "Hàm số & ứng dụng đạo hàm",
+    "icon": "📈",
+    "desc": "Khảo sát hàm số, mô hình hàm số, ý nghĩa cơ học của đạo hàm",
+    "grade": 12,
+    "domain": "Đại số & Giải tích",
+    "prereqId": "DAOHAM11",
+    "prereqName": "Đạo hàm, tiếp tuyến & tính đơn điệu cơ bản (Lớp 11)",
+    "keywords": [
+      "đồng biến",
+      "nghịch biến",
+      "cực trị",
+      "cực đại",
+      "cực tiểu",
+      "tiệm cận",
+      "đồ thị hàm số",
+      "giá trị lớn nhất",
+      "giá trị nhỏ nhất",
+      "khảo sát hàm số",
+      "ứng dụng đạo hàm"
+    ]
+  },
+  {
+    "id": "NHTP",
+    "name": "Nguyên hàm – Tích phân",
+    "icon": "∫",
+    "desc": "Tích phân, diện tích, thể tích, bài toán chuyển động",
+    "grade": 12,
+    "domain": "Đại số & Giải tích",
+    "prereqId": "DAOHAM11",
+    "prereqName": "Bảng đạo hàm, nguyên hàm cơ bản & vi phân (Lớp 11–12)",
+    "keywords": [
+      "nguyên hàm",
+      "tích phân",
+      "\\int",
+      "diện tích hình phẳng",
+      "khối tròn xoay",
+      "thể tích vật thể",
+      "vận tốc",
+      "gia tốc",
+      "quãng đường"
+    ]
+  },
+  {
+    "id": "DEM",
+    "name": "Tổ hợp – Quy tắc đếm",
+    "icon": "🔢",
+    "desc": "Quy tắc đếm, hoán vị, xếp chỗ, chia kẹo Euler",
+    "grade": 10,
+    "domain": "Thống kê & Xác suất",
+    "prereqId": "ALG10",
+    "prereqName": "Tập hợp & quy tắc đếm cơ bản (Lớp 10)",
+    "keywords": [
+      "quy tắc đếm",
+      "quy tắc cộng",
+      "quy tắc nhân",
+      "hoán vị",
+      "chỉnh hợp",
+      "tổ hợp",
+      "xếp chỗ",
+      "chia kẹo",
+      "nhị thức newton"
+    ]
+  },
+  {
+    "id": "XSCD",
+    "name": "Xác suất cổ điển",
+    "icon": "🎲",
+    "desc": "Xác suất trong bài toán đếm, quy tắc cộng – nhân",
+    "grade": 11,
+    "domain": "Thống kê & Xác suất",
+    "prereqId": "DEM",
+    "prereqName": "Quy tắc đếm, hoán vị, chỉnh hợp & tổ hợp (Lớp 10)",
+    "keywords": [
+      "xác suất",
+      "biến cố",
+      "không gian mẫu",
+      "xúc xắc",
+      "rút ngẫu nhiên",
+      "biến cố độc lập",
+      "biến cố hợp",
+      "biến cố giao"
+    ]
+  },
+  {
+    "id": "XSDK",
+    "name": "Xác suất có điều kiện & Bayes",
+    "icon": "🔀",
+    "desc": "Xác suất có điều kiện, công thức Bayes, Bernoulli",
+    "grade": 12,
+    "domain": "Thống kê & Xác suất",
+    "prereqId": "XSCD",
+    "prereqName": "Xác suất cổ điển, quy tắc cộng – nhân xác suất (Lớp 10–11)",
+    "keywords": [
+      "xác suất có điều kiện",
+      "bayes",
+      "xác suất toàn phần",
+      "sơ đồ cây",
+      "bernoulli"
+    ]
+  },
+  {
+    "id": "UDTH",
+    "name": "Toán ứng dụng: QHTT, hệ BPT & đồ thị",
+    "icon": "🧩",
+    "desc": "Quy hoạch tuyến tính, hệ bất phương trình, lý thuyết đồ thị",
+    "grade": 10,
+    "domain": "Đại số & Toán thực tế",
+    "prereqId": "ALG10",
+    "prereqName": "Biểu diễn miền nghiệm bất phương trình bậc nhất hai ẩn (Lớp 10)",
+    "keywords": [
+      "quy hoạch tuyến tính",
+      "miền nghiệm",
+      "hệ bất phương trình",
+      "bất phương trình bậc nhất hai ẩn",
+      "đồ thị euler",
+      "đường đi ngắn nhất"
+    ]
+  },
+  {
+    "id": "DSTC",
+    "name": "Dãy số – Cấp số – Tài chính",
+    "icon": "💹",
+    "desc": "Dãy số, cấp số cộng/nhân, giới hạn, toán tài chính",
+    "grade": 11,
+    "domain": "Đại số & Giải tích",
+    "prereqId": "ALG10",
+    "prereqName": "Biến đổi đại số & hàm số sơ cấp (Lớp 10)",
+    "keywords": [
+      "dãy số",
+      "cấp số cộng",
+      "cấp số nhân",
+      "công sai",
+      "công bội",
+      "giới hạn dãy số",
+      "giới hạn hàm số",
+      "hàm số liên tục",
+      "lãi suất",
+      "vay vốn",
+      "tài chính"
+    ]
+  },
+  {
+    "id": "HHTD",
+    "name": "Hình học tọa độ (Oxy, Oxyz)",
+    "icon": "🧭",
+    "desc": "Conic, vectơ, mặt cầu, mặt phẳng, đường thẳng trong Oxyz",
+    "grade": 12,
+    "domain": "Hình học & Đo lường",
+    "prereqId": "VECTO10",
+    "prereqName": "Hệ thức lượng, vectơ & tọa độ Oxy (Lớp 10)",
+    "keywords": [
+      "oxyz",
+      "mặt cầu",
+      "mặt phẳng",
+      "vectơ pháp tuyến",
+      "vectơ chỉ phương",
+      "đường thẳng trong không gian",
+      "tọa độ điểm",
+      "tích có hướng"
+    ]
+  },
+  {
+    "id": "HHKG",
+    "name": "Hình học không gian",
+    "icon": "🧊",
+    "desc": "Góc, khoảng cách, thể tích khối đa diện – nón – trụ – cầu",
+    "grade": 11,
+    "domain": "Hình học & Đo lường",
+    "prereqId": "VECTO10",
+    "prereqName": "Hệ thức lượng trong tam giác & quan hệ vuông góc cơ bản (Lớp 10–11)",
+    "keywords": [
+      "góc nhị diện",
+      "khoảng cách",
+      "hai đường thẳng chéo nhau",
+      "hình chóp",
+      "lăng trụ",
+      "khối đa diện",
+      "khối nón",
+      "khối trụ",
+      "khối cầu",
+      "vuông góc"
+    ]
+  },
+  {
+    "id": "ALG10",
+    "name": "Mệnh đề – Tập hợp – Hàm số bậc hai & BPT (Toán 10)",
+    "icon": "🧮",
+    "desc": "Mệnh đề, tập hợp, hàm số bậc hai, dấu tam thức bậc hai",
+    "grade": 10,
+    "domain": "Đại số & Toán thực tế",
+    "prereqId": "THCS_ALG",
+    "prereqName": "Hằng đẳng thức, căn thức & phương trình bậc hai (THCS)",
+    "keywords": [
+      "mệnh đề",
+      "tập hợp",
+      "tam thức bậc hai",
+      "parabol",
+      "bất phương trình bậc hai",
+      "hàm số bậc hai",
+      "định lý vi-ét"
+    ]
+  },
+  {
+    "id": "VECTO10",
+    "name": "Hệ thức lượng – Vectơ & Tọa độ Oxy (Toán 10)",
+    "icon": "📐",
+    "desc": "Định lí sin/cosin, vectơ, tích vô hướng, đường thẳng, đường tròn & conic Oxy",
+    "grade": 10,
+    "domain": "Hình học & Đo lường",
+    "prereqId": "THCS_GEO",
+    "prereqName": "Hệ thức lượng tam giác vuông & Đường tròn (THCS)",
+    "keywords": [
+      "tích vô hướng",
+      "định lí cosin",
+      "định lí sin",
+      "oxy",
+      "elip",
+      "hypebol",
+      "đường tròn trong mặt phẳng",
+      "phương trình đường thẳng"
+    ]
+  },
+  {
+    "id": "LUONGGIAC11",
+    "name": "Hàm số lượng giác & Phương trình lượng giác (Toán 11)",
+    "icon": "🌀",
+    "desc": "Góc lượng giác, công thức lượng giác, hàm số & phương trình lượng giác",
+    "grade": 11,
+    "domain": "Đại số & Giải tích",
+    "prereqId": "VECTO10",
+    "prereqName": "Giá trị lượng giác góc từ 0° đến 180° (Lớp 10)",
+    "keywords": [
+      "lượng giác",
+      "chu kì tuần hoàn",
+      "công thức cộng",
+      "công thức nhân đôi",
+      "sin",
+      "cos",
+      "tan",
+      "cot",
+      "phương trình lượng giác"
+    ]
+  },
+  {
+    "id": "MULOG11",
+    "name": "Hàm số mũ – Hàm số lôgarit & Phương trình (Toán 11)",
+    "icon": "📊",
+    "desc": "Lũy thừa, lôgarit, hàm số mũ – lôgarit, phương trình & bất phương trình",
+    "grade": 11,
+    "domain": "Đại số & Giải tích",
+    "prereqId": "ALG10",
+    "prereqName": "Phép tính lũy thừa & bất phương trình cơ bản (Lớp 10)",
+    "keywords": [
+      "lôgarit",
+      "logarit",
+      "\\log",
+      "\\ln",
+      "hàm số mũ",
+      "phương trình mũ",
+      "bất phương trình logarit",
+      "lũy thừa"
+    ]
+  },
+  {
+    "id": "DAOHAM11",
+    "name": "Đạo hàm & Tiếp tuyến cơ bản (Toán 11)",
+    "icon": "✏️",
+    "desc": "Định nghĩa đạo hàm, quy tắc tính đạo hàm, phương trình tiếp tuyến",
+    "grade": 11,
+    "domain": "Đại số & Giải tích",
+    "prereqId": "DSTC",
+    "prereqName": "Giới hạn hàm số & Hàm số liên tục (Lớp 11)",
+    "keywords": [
+      "quy tắc tính đạo hàm",
+      "đạo hàm cấp hai",
+      "phương trình tiếp tuyến",
+      "vi phân",
+      "tiếp tuyến"
+    ]
+  },
+  {
+    "id": "TK1012",
+    "name": "Thống kê mẫu số liệu ghép nhóm (Toán 10–11–12)",
+    "icon": "📉",
+    "desc": "Số trung bình, trung vị, tứ phân vị, khoảng biến thiên, phương sai & độ lệch chuẩn",
+    "grade": 12,
+    "domain": "Thống kê & Xác suất",
+    "prereqId": "TK_BASE",
+    "prereqName": "Số trung bình, trung vị & tứ phân vị (Lớp 10–11)",
+    "keywords": [
+      "mẫu số liệu ghép nhóm",
+      "khoảng biến thiên",
+      "khoảng tứ phân vị",
+      "phương sai",
+      "độ lệch chuẩn",
+      "tứ phân vị",
+      "trung vị"
+    ]
+  }
+]

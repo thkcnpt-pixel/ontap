@@ -1,3 +1,5 @@
+import { targets, eligible, prepareEvidence, recordReferenceExam, confidence, forecast } from './learning-evidence.js';
+import { ensureTaxonomyLoaded, getReferencePacks } from './data.service.js';
 /* ==========================================================================
    js/services/ai-diagnostic.service.js — Lõi AI Đánh Giá Năng Lực & Tự Học Liên Tục
    - Thuật toán 1: Bayesian Knowledge Tracing (BKT) — Cập nhật xác suất thành thạo
@@ -447,6 +449,10 @@ function normalizeBranchShape(raw = {}) {
  * @returns {{score10: number, margin: number, min10: number, max10: number, confidence: number, questions: number}|null}
  */
 export function getSubjectPredictionDetail(branch) {
+  if (branch?.evidence) {
+    if (!Number.isFinite(branch.predictedScore10)) return null;
+    return {score10:branch.predictedScore10, margin:null, confidence:branch.confidence, questions:branch.evidence.recent.length};
+  }
   const n = Number(branch?.totalQuestionsAnswered) || 0;
   if (n <= 0) return null;
 
@@ -577,7 +583,7 @@ export function getOverallAiSummary(model) {
   const avgMargin = rows.reduce((s, r) => s + r.margin * Math.min(60, r.questions), 0) / wSum;
   return {
     score10: Math.round(avg * 10) / 10,
-    margin: Math.round(avgMargin * 10) / 10,
+    margin: rows.some(r=>r.margin == null) ? null : Math.round(avgMargin * 10) / 10,
     confidence: rows.reduce((s, r) => s + r.conf, 0) / rows.length,
     totalQuestions: rows.reduce((s, r) => s + r.questions, 0),
     subjects: rows.map(({ id, score10, margin, questions }) => ({ id, score10, margin, questions })),
@@ -915,9 +921,16 @@ function buildCompactQuestionSnapshot(q, subjectId, topicMeta) {
  */
 export async function updateAiModelAfterQuiz(fullResult) {
   const model = hydrateAiModel();
-  const questions = Array.isArray(fullResult.questions) ? fullResult.questions : [];
-  const details = fullResult.details || {};
   const subj = String(fullResult.subjectId || 'toan').toLowerCase();
+  const modern = Object.hasOwn(targets,subj);
+  let questions = Array.isArray(fullResult.questions) ? fullResult.questions : [];
+  let details = fullResult.details || {};
+  if (modern) {
+    const valid = questions.filter(q=>eligible(q,fullResult));
+    const durationSec = Number(fullResult.durationSec || 0)*valid.length/(questions.length || 1);
+    fullResult = {...fullResult, questions:valid, durationSec, excludedAll: !valid.length, filteredOut:valid.length !== questions.length};
+    questions = valid;
+  }
   const answeredCount = questions.filter((q) => {
     const det = details?.[q?.key] ?? (q?.id != null ? details?.[q.id] : undefined);
     return det?.answered === true;
@@ -927,11 +940,23 @@ export async function updateAiModelAfterQuiz(fullResult) {
     return { model, sessionDiagnosis: buildSessionDiagnosis(fullResult, model, []) };
   }
 
+  // Preserve the pre-subject Math profile before writing any new subject.
+  if (modern && !Object.keys(model.subjects).length && model.totalQuestionsAnswered > 0) {
+    model.subjects.toan = getSubjectAiProfile(model,'toan');
+  }
   const branch = getSubjectAiProfile(model, subj, { createIfMissing: true });
   model.lastActiveSubjectId = subj;
 
   const now = Date.now();
   const kg = await import('./knowledge-graph.service.js');
+  const before = branch.evidence ? branch.predictedScore10 : null;
+  if (modern) {
+    await ensureTaxonomyLoaded();
+    const raw = fullResult;
+    fullResult = prepareEvidence(raw,subj,branch,now,inferCognitiveLevel);
+    recordReferenceExam(raw,fullResult,branch.evidence,getReferencePacks());
+    ({questions,details} = fullResult);
+  }
   const normalizedTimes = kg.normalizeQuestionTimes(
     questions,
     details,
@@ -952,7 +977,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
     const isCorrect = Boolean(det.isCorrect);
     const answered = Boolean(det.answered);
     const qTimeSec = Math.min(300, Math.max(1, Number(normalizedTimes[q.key]) || avgTimePerQ));
-    const level = inferCognitiveLevel(q, idx);
+    const level = modern ? q.level : inferCognitiveLevel(q, idx);
     const axisId = inferSkillAxisId({ ...q, subjectId: subj });
     const skillKey = `${subj}:${axisId}`;
     const topicMeta = inferTopicFromQuestion({ ...q, subjectId: subj }, subj);
@@ -1007,7 +1032,8 @@ export async function updateAiModelAfterQuiz(fullResult) {
         if (cog) {
           cog.attempts += 1;
           if (stmtCorrect) cog.correct += 1;
-          cog.mastery = updateBayesianMastery(cog.mastery, stmtCorrect, sLevel, crowdDiff);
+          const next = updateBayesianMastery(cog.mastery, stmtCorrect, sLevel, crowdDiff);
+          cog.mastery += (next-cog.mastery)*(modern ? q.weight/q.statements.length : 1);
         }
 
         if ((sLevel === 'NB' || sLevel === 'TH') && stmtCorrect) correctEasy += 1;
@@ -1015,7 +1041,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
       });
 
       if (stmtDone > 0) {
-        effectiveCorrectRatio = Number(det.maxPoints) > 0
+        effectiveCorrectRatio = modern ? q.ratio : Number(det.maxPoints) > 0
           ? Math.min(1, (Number(det.points) || 0) / Number(det.maxPoints))
           : (stmtRight / q.statements.length);
       }
@@ -1033,7 +1059,8 @@ export async function updateAiModelAfterQuiz(fullResult) {
       if (cog) {
         cog.attempts += 1;
         if (isCorrect) cog.correct += 1;
-        cog.mastery = updateBayesianMastery(cog.mastery, isCorrect, level, crowdDiff);
+        const next = updateBayesianMastery(cog.mastery, isCorrect, level, crowdDiff);
+        cog.mastery += (next-cog.mastery)*(modern ? q.weight : 1);
       }
     }
 
@@ -1056,8 +1083,13 @@ export async function updateAiModelAfterQuiz(fullResult) {
 
     const skillHit = q.type === 'truefalse' ? effectiveCorrectRatio >= 0.5 : isCorrect;
     prevSkill.attempts += 1;
-    if (skillHit) prevSkill.correct += 1;
-    prevSkill.mastery = updateBayesianMastery(prevSkill.mastery, skillHit, level, crowdDiff);
+    prevSkill.correct += modern ? q.ratio : Number(skillHit);
+    const observations = modern && q.type === 'truefalse'
+      ? q.statements.map(s=>[s.levelId, s.answer === det.userAnswer[s.id]]) : [[level,skillHit]];
+    for (const [lv,hit] of observations) {
+      const next = updateBayesianMastery(prevSkill.mastery,hit,lv,crowdDiff);
+      prevSkill.mastery += (next-prevSkill.mastery)*(modern ? q.weight/observations.length : 1);
+    }
     prevSkill.avgTimeSec = Math.round(((prevSkill.avgTimeSec * (prevSkill.attempts - 1)) + qTimeSec) / prevSkill.attempts);
     prevSkill.lastAt = now;
     branch.skills[skillKey] = prevSkill;
@@ -1069,12 +1101,12 @@ export async function updateAiModelAfterQuiz(fullResult) {
       if (q.type === 'truefalse') {
         if (q.geogebra || /Oxyz|hình chóp|lăng trụ|không gian|mặt cầu/.test(`${q.question}`.toLowerCase())) {
           primaryArchetype = 'SPATIAL_3D_GAP';
-        } else if (answered && qTimeSec < 15) {
+        } else if (!modern && answered && qTimeSec < 15) {
           primaryArchetype = 'RUSH_GUESSING';
         } else {
           primaryArchetype = null;
         }
-      } else if (answered && qTimeSec < 11 && level !== 'NB') {
+      } else if (!modern && answered && qTimeSec < 11 && level !== 'NB') {
         primaryArchetype = 'RUSH_GUESSING';
       } else if (q.geogebra || ['chuong_2', 'chuong_5', 'chuong_6'].includes(axisId)) {
         if (q.geogebra || /thể tích|khối tròn xoay|oxyz|mặt phẳng|mặt cầu|hình chóp|lăng trụ|khoảng cách/.test(`${q.question}`.toLowerCase())) {
@@ -1141,14 +1173,14 @@ export async function updateAiModelAfterQuiz(fullResult) {
 
   // 4) Cập nhật Đồ thị tri thức dọc & thống nhất 1 thước đo năng lực Theta duy nhất
   try {
-    await kg.updateKnowledgeGraphFromQuiz(fullResult, model, inferCognitiveLevel);
+    await kg.updateKnowledgeGraphFromQuiz(fullResult, model, inferCognitiveLevel, modern);
   } catch (err) {
     console.warn('[ai] Cập nhật Longitudinal Knowledge Graph lỗi:', err);
   }
 
   const longBranch = kg.ensureSubjectLongitudinalProfile(model, subj, { createIfMissing: true });
   branch.theta = kg.computeUnifiedSubjectTheta(longBranch.longitudinal);
-  branch.confidence = Math.round(Math.min(0.98, 0.25 + 0.73 * (1 - Math.exp(-branch.totalQuestionsAnswered / 60))) * 100) / 100;
+  branch.confidence = modern ? confidence(branch.evidence,branch.longitudinal.knowledgeNodes,getReferencePacks()) : Math.round(Math.min(0.98, 0.25 + 0.73 * (1 - Math.exp(-branch.totalQuestionsAnswered / 60))) * 100) / 100;
   branch.updatedAt = now;
 
   if (answeredCount > 0) {
@@ -1157,7 +1189,7 @@ export async function updateAiModelAfterQuiz(fullResult) {
       date: now,
       subjectId: subj,
       score: Number(fullResult.score) || 0,
-      predicted: branch.predictedScore10,
+      predicted: modern ? before : branch.predictedScore10,
       n: answeredCount,
       diff: Math.round(diffIndex * 100) / 100,
     });
@@ -1165,8 +1197,12 @@ export async function updateAiModelAfterQuiz(fullResult) {
       branch.scoreHistory = branch.scoreHistory.slice(-30);
     }
   }
-  branch.predictedScore10 = computeSubjectPredictedScore(branch);
-  if (branch.scoreHistory.length > 0) {
+  if (modern) {
+    const score = forecast(branch,kg,getReferencePacks(),now);
+    branch.predictedScore10 = Number.isFinite(score) && branch.evidence.recent.length >= 6
+      ? Math.round(score*10)/10 : null;
+  } else branch.predictedScore10 = computeSubjectPredictedScore(branch);
+  if (!modern && branch.scoreHistory.length > 0) {
     branch.scoreHistory[branch.scoreHistory.length - 1].predicted = branch.predictedScore10;
   }
 
@@ -1218,7 +1254,7 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
   const predictedScore10 = detail ? detail.score10 : null;
   const predictedMargin = detail ? detail.margin : null;
   const predictedDisplay = detail ? formatPredictedScore(detail.score10, detail.margin, 'đ') : 'Chưa có dữ liệu';
-  const confidencePercent = detail ? Math.round(((branch.confidence && branch.confidence !== 0.25 ? branch.confidence : detail.confidence) || 0.25) * 100) : 0;
+  const confidencePercent = branch.evidence ? Math.round(branch.confidence*100) : detail ? Math.round(((branch.confidence && branch.confidence !== 0.25 ? branch.confidence : detail.confidence) || 0.25) * 100) : 0;
   const longProfile = ensureSubjectLongitudinalLite(model, subj, false).longitudinal;
 
   const topArchetypes = sessionArchetypes
@@ -1245,6 +1281,13 @@ export function buildSessionDiagnosis(fullResult, model, sessionArchetypes = [])
   const answeredInSession = questions.length > 0
     ? questions.filter((q) => (details?.[q?.key] ?? (q?.id != null ? details?.[q.id] : undefined))?.answered === true).length
     : -1;
+  if (fullResult.excludedAll) {
+    return {
+      headline:'Lượt này chưa có câu đủ điều kiện đánh giá năng lực.',
+      predictedScore10,predictedMargin,predictedDisplay,confidencePercent,
+      topArchetypes:[],weakestAxis:null,recommendation:'Hồ sơ năng lực được giữ nguyên.',
+    };
+  }
   if (answeredInSession === 0) {
     return {
       headline: 'Chưa ghi nhận câu trả lời nào trong lượt nộp này.',

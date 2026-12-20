@@ -1,0 +1,108 @@
+[
+  {
+    "id": "TGCT",
+    "name": "Thế giới trong và sau Chiến tranh lạnh",
+    "icon": "🌐",
+    "desc": "Trật tự thế giới hai cực I-an-ta, Liên hợp quốc và xu thế đa cực",
+    "grade": 12,
+    "domain": "Lịch sử thế giới hiện đại",
+    "prereqId": "LS_11_TG",
+    "prereqName": "Cách mạng tháng Mười Nga & Trật tự thế giới giữa hai cuộc chiến tranh (Lớp 11)",
+    "keywords": [
+      "liên hợp quốc",
+      "i-an-ta",
+      "chiến tranh lạnh",
+      "đa cực",
+      "toàn cầu hóa"
+    ]
+  },
+  {
+    "id": "ASEAN",
+    "name": "ASEAN: Những chặng đường lịch sử",
+    "icon": "🌏",
+    "desc": "Sự ra đời, phát triển của ASEAN và Cộng đồng ASEAN",
+    "grade": 12,
+    "domain": "Lịch sử thế giới hiện đại",
+    "prereqId": "LS_11_DNA",
+    "prereqName": "Quá trình giành độc lập của các nước Đông Nam Á (Lớp 11)",
+    "keywords": [
+      "asean",
+      "cộng đồng asean",
+      "tuyên bố băng cốc",
+      "hiến chương asean",
+      "tầm nhìn asean"
+    ]
+  },
+  {
+    "id": "CMT8KCCP",
+    "name": "Cách mạng tháng Tám (1945) & Kháng chiến chống Pháp (1945–1954)",
+    "icon": "🇻🇳",
+    "desc": "Tổng khởi nghĩa tháng Tám 1945, nước Việt Nam Dân chủ Cộng hòa và kháng chiến chống Pháp",
+    "grade": 12,
+    "domain": "Lịch sử Việt Nam hiện đại",
+    "prereqId": "LS_11_VN",
+    "prereqName": "Phong trào yêu nước và quá trình thành lập Đảng Cộng sản Việt Nam (Lớp 11)",
+    "keywords": [
+      "cách mạng tháng tám",
+      "tổng khởi nghĩa",
+      "kháng chiến chống pháp",
+      "điện biên phủ",
+      "việt bắc",
+      "hiệp định giơ-ne-vơ"
+    ]
+  },
+  {
+    "id": "KCCM",
+    "name": "Kháng chiến chống Mỹ, cứu nước (1954–1975) & Bảo vệ Tổ quốc",
+    "icon": "🛡️",
+    "desc": "Phong trào Đồng khởi, các chiến lược chiến tranh, Đại thắng mùa Xuân 1975 và bảo vệ biên giới, biển đảo",
+    "grade": 12,
+    "domain": "Lịch sử Việt Nam hiện đại",
+    "prereqId": "CMT8KCCP",
+    "prereqName": "Thắng lợi của Cách mạng tháng Tám 1945 & Kháng chiến chống Pháp (Lớp 12)",
+    "keywords": [
+      "kháng chiến chống mỹ",
+      "đồng khởi",
+      "mậu thân",
+      "hiệp định pa-ri",
+      "hồ chí minh",
+      "biên giới",
+      "biển đảo"
+    ]
+  },
+  {
+    "id": "DOIMOI",
+    "name": "Công cuộc Đổi mới ở Việt Nam từ năm 1986 đến nay",
+    "icon": "🚀",
+    "desc": "Bối cảnh, nội dung đường lối Đổi mới và thành tựu kinh tế – xã hội – hội nhập",
+    "grade": 12,
+    "domain": "Lịch sử Việt Nam hiện đại",
+    "prereqId": "KCCM",
+    "prereqName": "Thống nhất đất nước & xây dựng CNXH giai đoạn 1975–1986 (Lớp 12)",
+    "keywords": [
+      "đổi mới",
+      "đại hội vi",
+      "kinh tế thị trường",
+      "hội nhập quốc tế",
+      "thành tựu đổi mới"
+    ]
+  },
+  {
+    "id": "DOINGOAI",
+    "name": "Lịch sử đối ngoại Việt Nam & Hồ Chí Minh trong lịch sử",
+    "icon": "🕊️",
+    "desc": "Hoạt động đối ngoại của Việt Nam thời hiện đại và vai trò của Chủ tịch Hồ Chí Minh",
+    "grade": 12,
+    "domain": "Lịch sử Việt Nam & Nhân vật",
+    "prereqId": "CMT8KCCP",
+    "prereqName": "Tiến trình lịch sử Việt Nam hiện đại & tư tưởng độc lập dân tộc (Lớp 11–12)",
+    "keywords": [
+      "đối ngoại",
+      "ngoại giao",
+      "hồ chí minh",
+      "nguyễn ái quốc",
+      "đa phương hóa",
+      "đa dạng hóa"
+    ]
+  }
+]

@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.10.1';
+const CACHE_VERSION = 'thkc-quiz-v5.10.7';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -21,7 +21,6 @@ const BANK_CACHE = 'thkc-bank-v1';
  * được cache tự động qua Runtime Cache-First khi mở lần đầu để nhẹ băng thông cho Học sinh.
  */
 const CORE_SHELL_ASSETS = [
-  './',
   './index.html',
   './geogebra.html',
   './manifest.json',
@@ -31,6 +30,8 @@ const CORE_SHELL_ASSETS = [
   './css/base.css',
   './css/layout.css',
   './css/components.css',
+  './css/quiz.css',
+  './css/print.css',
   './css/preferences.css',
   './js/ui/preferences.js',
   './js/ui/study-audio.js',
@@ -52,6 +53,7 @@ const CORE_SHELL_ASSETS = [
   './js/services/offline.service.js',
   './js/services/data.service.js',
   './js/services/ai-diagnostic.service.js',
+  './js/services/learning-evidence.js',
 
   // JS Quiz
   './js/quiz/shuffle.js',
@@ -83,14 +85,11 @@ const CORE_SHELL_ASSETS = [
   'https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js',
 ];
 
-/** Tài nguyên bổ trợ (tải mềm bằng Promise.allSettled, không làm fail install khi mạng yếu). */
+/** Tải tối đa hai tệp bổ trợ cùng lúc. Lỗi từng tệp không làm hỏng cài đặt. */
 const OPTIONAL_PRECACHE_ASSETS = [
   './js/services/knowledge-graph.service.js',
   './js/services/classroom.service.js',
-  './js/services/exam-print.service.js',
   './js/services/difficulty-rubric.service.js',
-  './js/ui/teacher-gradebook.js',
-  './js/ui/teacher-analytics-azota.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -125,6 +124,30 @@ const BYPASS_HOSTS = [
 /* --------------------------------------------------------------------------
    Lifecycle: Install (Precache)
    -------------------------------------------------------------------------- */
+const TEACHER_ASSETS = [
+  './js/services/exam-print.service.js',
+  './js/ui/teacher-gradebook.js',
+  './js/ui/teacher-assignments.js',
+  './js/ui/teacher-analytics-azota.js',
+];
+
+async function warmAssets(cache, assets, runtime) {
+  const queue = [...assets];
+  async function worker() {
+    while (queue.length) {
+      const url = queue.shift();
+      try {
+        if (await cache.match(url) || await runtime?.match(url, { ignoreSearch: true })) continue;
+        const res = await fetch(new Request(url, { cache: 'no-cache' }));
+        if (res.ok || res.type === 'opaque') await cache.put(url, res);
+      } catch (err) {
+        console.warn('[sw] Không precache được tệp phụ:', url, err);
+      }
+    }
+  }
+  await Promise.all([worker(), worker()]);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -132,27 +155,16 @@ self.addEventListener('install', (event) => {
       // Tài nguyên lõi phải tải đủ 100% — nếu mạng đứt giữa chừng thì hủy install, giữ nguyên bản cache cũ
       await Promise.all(
         CORE_SHELL_ASSETS.map(async (url) => {
-          const req = new Request(url, { cache: 'reload' });
+          const req = new Request(url, { cache: 'no-cache' });
           const res = await fetch(req);
           if (!res.ok && res.type !== 'opaque') {
             throw new Error(`[sw] Không precache được tệp lõi (${res.status}): ${url}`);
           }
+          if (url === './index.html') await cache.put('./', res.clone());
           await cache.put(url, res);
         })
       );
-      await Promise.allSettled(
-        OPTIONAL_PRECACHE_ASSETS.map(async (url) => {
-          try {
-            const req = new Request(url, { cache: 'reload' });
-            const res = await fetch(req);
-            if (res.ok || res.type === 'opaque') {
-              await cache.put(url, res);
-            }
-          } catch (err) {
-            console.warn('[sw] Không precache được tệp phụ:', url, err);
-          }
-        })
-      );
+      await warmAssets(cache, OPTIONAL_PRECACHE_ASSETS);
       if (!self.registration.active) {
         await self.skipWaiting();
       }
@@ -160,7 +172,14 @@ self.addEventListener('install', (event) => {
   );
 });
 
+let warming;
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SCREEN_READY') {
+    warming ??= Promise.all([caches.open(STATIC_CACHE), caches.open(RUNTIME_CACHE)])
+      .then(([cache, runtime]) => warmAssets(cache, TEACHER_ASSETS, runtime))
+      .finally(() => { warming = null; });
+    event.waitUntil(warming);
+  }
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }

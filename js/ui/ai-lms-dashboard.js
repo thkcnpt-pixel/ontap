@@ -152,6 +152,7 @@ async function openExamEntryConfirmation(exam, questions, matchedClass = null) {
     subjectId: exam.subjectId,
     subjectName: `📋 ${String(exam.title || '').trim()}`.slice(0, 100),
     assignmentId: exam.id,
+    allowSelectiveHarvest: exam.allowSelectiveHarvest !== false,
     analyticsTier: (exam.isCustomTeacherExam && exam.allowSelectiveHarvest === false)
       ? 'basic'
       : (exam.analyticsTier || 'deep'),

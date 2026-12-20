@@ -1,0 +1,39 @@
+{
+  "exam": "demo",
+  "counts": [
+    1,
+    0,
+    0
+  ],
+  "mode": "chuan",
+  "questions": [
+    {
+      "part": 1,
+      "number": 1,
+      "type": "mcq",
+      "topicId": "ASEAN",
+      "levelId": "TH",
+      "question": "Sự kiện nào diễn ra trước ba sự kiện còn lại?",
+      "options": [
+        {
+          "text": "Việt Nam gia nhập ASEAN",
+          "shuffle": true
+        },
+        {
+          "text": "ASEAN được thành lập",
+          "shuffle": true
+        },
+        {
+          "text": "Cộng đồng ASEAN được hình thành",
+          "shuffle": true
+        },
+        {
+          "text": "Campuchia gia nhập ASEAN",
+          "shuffle": true
+        }
+      ],
+      "answer": 1,
+      "explanation": "ASEAN thành lập năm 1967. Việt Nam gia nhập năm 1995, Campuchia năm 1999 và Cộng đồng ASEAN hình thành năm 2015. Mốc sớm nhất là năm 1967."
+    }
+  ]
+}

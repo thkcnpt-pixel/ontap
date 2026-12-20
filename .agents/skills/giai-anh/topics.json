@@ -1,0 +1,57 @@
+[
+  {
+    "id": "NGUPHAP",
+    "name": "Ngữ pháp",
+    "icon": "🧱",
+    "desc": "Thì, so sánh kép, cấu trúc câu",
+    "grade": 12,
+    "domain": "Ngôn ngữ & Đọc hiểu",
+    "prereqId": "TA_BASE",
+    "prereqName": "Các thì cơ bản & cấu trúc câu đơn/ghép (Lớp 10–11)",
+    "keywords": [
+      "the more",
+      "the higher",
+      "since ",
+      "recently",
+      "yesterday",
+      "while ",
+      "relative",
+      "passive"
+    ]
+  },
+  {
+    "id": "TUVUNG",
+    "name": "Từ vựng",
+    "icon": "📖",
+    "desc": "Chọn từ phù hợp ngữ cảnh",
+    "grade": 12,
+    "domain": "Ngôn ngữ & Đọc hiểu",
+    "prereqId": "TA_BASE",
+    "prereqName": "Từ loại, kết hợp từ & cụm động từ cơ bản",
+    "keywords": [
+      "collocation",
+      "phrasal verb",
+      "synonym",
+      "antonym",
+      "vocabulary"
+    ]
+  },
+  {
+    "id": "DOCDIEN",
+    "name": "Đọc điền từ",
+    "icon": "📰",
+    "desc": "Điền từ vào đoạn văn",
+    "grade": 12,
+    "domain": "Ngôn ngữ & Đọc hiểu",
+    "prereqId": "NGUPHAP",
+    "prereqName": "Từ nối, mệnh đề quan hệ & từ vựng ngữ cảnh",
+    "keywords": [
+      "read the following",
+      "advertisement",
+      "leaflet",
+      "announcement",
+      "notice",
+      "passage"
+    ]
+  }
+]

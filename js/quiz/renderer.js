@@ -137,18 +137,10 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
 
       const labelEl = btn.querySelector('.option__label');
       const textEl = btn.querySelector('.option__text');
-      const kbdEl = /** @type {HTMLElement|null} */ (btn.querySelector('.option__kbd'));
+      btn.querySelector('.option__kbd')?.remove();
 
       labelEl.textContent = String.fromCharCode(65 + pos); // A, B, C, D luôn theo thứ tự hiển thị
       textEl.textContent = opt.text || '';
-      if (kbdEl) {
-        if (pos < 4) {
-          kbdEl.textContent = (document.documentElement.dataset.digits || '1234')[pos];
-          btn.title = `Phím tắt: ${pos + 1}`;
-        } else {
-          kbdEl.hidden = true;
-        }
-      }
       if (opt.image && isSafeResourceUrl(opt.image)) {
         const optImg = document.createElement('img');
         optImg.className = 'option__image';

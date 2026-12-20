@@ -1,0 +1,40 @@
+{
+  "exam": "demo",
+  "counts": [
+    1,
+    0,
+    0
+  ],
+  "mode": "chuan",
+  "questions": [
+    {
+      "part": 1,
+      "number": 1,
+      "type": "mcq",
+      "topicId": "KHI",
+      "levelId": "TH",
+      "question": "Một lượng khí lý tưởng ở thể tích không đổi có áp suất 100 kPa tại 300 K. Áp suất khi tăng lên 450 K là bao nhiêu?",
+      "options": [
+        {
+          "text": "50 kPa",
+          "shuffle": true
+        },
+        {
+          "text": "100 kPa",
+          "shuffle": true
+        },
+        {
+          "text": "150 kPa",
+          "shuffle": true
+        },
+        {
+          "text": "200 kPa",
+          "shuffle": true
+        }
+      ],
+      "answer": 2,
+      "explanation": "Ở thể tích và lượng khí cố định, áp suất tỉ lệ với nhiệt độ tuyệt đối. Áp suất mới bằng 100 × 450/300 = 150 kPa. Nhiệt độ tăng nên áp suất cũng tăng."
+    }
+  ],
+  "subject": "vatly"
+}

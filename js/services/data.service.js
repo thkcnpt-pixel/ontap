@@ -85,6 +85,7 @@ const TYPE_TO_PART = {
 /** Taxonomy + catalog tĩnh đã nạp */
 let taxonomy = null;
 let catalog = null;
+export const getReferencePacks = () => catalog?.packs;
 
 /**
  * Lớp phủ Delta-Sync (`system_meta/catalog_manifest`):
@@ -973,6 +974,7 @@ function normalizeQuestion(raw, ctx) {
   const rawPart = Number(raw.part);
   const part = rawPart === 1 || rawPart === 2 || rawPart === 3 ? rawPart : TYPE_TO_PART[type];
 
+  const keepEvidence = ['toan','vatly','tinhoc'].includes(ctx.subjectId);
   const base = {
     key: id,
     id,
@@ -981,6 +983,10 @@ function normalizeQuestion(raw, ctx) {
     subjectId: ctx.subjectId,
     topicId: ctx.topicId,
     levelId: ctx.levelId,
+    ...(keepEvidence && typeof raw.qualityFlag === 'string' && {qualityFlag:raw.qualityFlag}),
+    ...(keepEvidence && typeof raw.evalSource === 'string' && {evalSource:raw.evalSource}),
+    ...(keepEvidence && typeof raw.allowSelectiveHarvest === 'boolean' && {allowSelectiveHarvest:raw.allowSelectiveHarvest}),
+    ...(keepEvidence && raw.stmtLevels && typeof raw.stmtLevels === 'object' && {stmtLevels:raw.stmtLevels}),
     skill: typeof raw.skill === 'string' && raw.skill ? raw.skill : null,
     question,
     image: typeof raw.image === 'string' && raw.image.trim() ? raw.image.trim() : null,
@@ -1050,6 +1056,8 @@ function normalizeQuestion(raw, ctx) {
           id: sId,
           text: sText,
           answer: sAns,
+          ...(keepEvidence && typeof s.levelId === 'string' && {levelId:s.levelId}),
+          ...(keepEvidence && typeof s.level === 'string' && {level:s.level}),
           explanation: typeof s.explanation === 'string' ? s.explanation.trim() : '',
         });
       }

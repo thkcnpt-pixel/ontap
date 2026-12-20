@@ -1,0 +1,40 @@
+{
+  "exam": "demo",
+  "counts": [
+    1,
+    0,
+    0
+  ],
+  "mode": "chuan",
+  "questions": [
+    {
+      "part": 1,
+      "number": 1,
+      "type": "mcq",
+      "topicId": "ESTE",
+      "levelId": "TH",
+      "question": "Thủy phân hoàn toàn 0,20 mol CH₃COOC₂H₅ bằng NaOH vừa đủ. Số mol NaOH đã dùng là bao nhiêu?",
+      "options": [
+        {
+          "text": "0,10",
+          "shuffle": true
+        },
+        {
+          "text": "0,20",
+          "shuffle": true
+        },
+        {
+          "text": "0,30",
+          "shuffle": true
+        },
+        {
+          "text": "0,40",
+          "shuffle": true
+        }
+      ],
+      "answer": 1,
+      "explanation": "CH₃COOC₂H₅ + NaOH → CH₃COONa + C₂H₅OH. Ester có một nhóm chức ester và phản ứng theo tỉ lệ 1 : 1 nên cần 0,20 mol NaOH."
+    }
+  ],
+  "subject": "hoahoc"
+}

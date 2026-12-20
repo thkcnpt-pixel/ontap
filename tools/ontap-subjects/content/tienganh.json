@@ -1,0 +1,67 @@
+{
+  "exam": "demo",
+  "counts": [
+    2,
+    0,
+    0
+  ],
+  "mode": "chuan",
+  "questions": [
+    {
+      "part": 1,
+      "number": 1,
+      "type": "mcq",
+      "topicId": "NGUPHAP",
+      "levelId": "TH",
+      "question": "Choose the best answer. Neither of the two keys ___ in the drawer yesterday.",
+      "options": [
+        {
+          "text": "is",
+          "shuffle": true
+        },
+        {
+          "text": "was",
+          "shuffle": true
+        },
+        {
+          "text": "were being",
+          "shuffle": true
+        },
+        {
+          "text": "has been",
+          "shuffle": true
+        }
+      ],
+      "answer": 1,
+      "explanation": "Yesterday chỉ quá khứ. Trong văn phong chuẩn, neither đi với động từ số ít nên chọn was. Is là hiện tại, were being không phù hợp với trạng thái vị trí ở đây, has been không đi với mốc quá khứ đã kết thúc. Cả hai chìa khóa đều không ở trong ngăn kéo hôm qua."
+    },
+    {
+      "part": 1,
+      "number": 2,
+      "type": "mcq",
+      "topicId": "DOCDIEN",
+      "levelId": "TH",
+      "question": "The rain was heavy. ___, the match continued as planned. Choose the best connector.",
+      "options": [
+        {
+          "text": "Therefore",
+          "shuffle": true
+        },
+        {
+          "text": "However",
+          "shuffle": true
+        },
+        {
+          "text": "For example",
+          "shuffle": true
+        },
+        {
+          "text": "Similarly",
+          "shuffle": true
+        }
+      ],
+      "answer": 1,
+      "explanation": "Trời mưa lớn nhưng trận đấu vẫn diễn ra. However diễn đạt tương phản. Therefore nêu hệ quả, For example đưa ví dụ, Similarly chỉ sự tương đồng."
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { retention, targets, eligible, prepareEvidence } from './learning-evidence.js';
 /* ==========================================================================
    js/services/knowledge-graph.service.js — Longitudinal Cognitive Diagnosis Engine
    Thiết kế theo 4 nguyên tắc cốt lõi + 4 bản vá kỹ thuật chuẩn Đo lường ĐGNL:
@@ -402,13 +403,13 @@ export function clampTheta(val) {
  * @param {number} [nowMs]
  * @returns {{decayedTheta: number, retentionFactor: number, daysElapsed: number}}
  */
-export function applySafeTimeDecay(theta, lastPracticedAt, nowMs = Date.now()) {
+export function applySafeTimeDecay(theta, lastPracticedAt, nowMs = Date.now(), halfLife = null) {
   const cleanTheta = clampTheta(theta);
   if (!lastPracticedAt || lastPracticedAt <= 0) {
     return { decayedTheta: cleanTheta, retentionFactor: 1.0, daysElapsed: 0 };
   }
   const daysElapsed = Math.max(0, (nowMs - Number(lastPracticedAt)) / (24 * 3600 * 1000));
-  const retentionFactor = Math.round(Math.exp(-DECAY_LAMBDA_PER_DAY * daysElapsed) * 1000) / 1000;
+  const retentionFactor = halfLife > 0 ? retention(daysElapsed,halfLife) : Math.round(Math.exp(-DECAY_LAMBDA_PER_DAY * daysElapsed) * 1000) / 1000;
 
   // Chỉ suy giảm theta về 0 khi theta > 0; giữ nguyên nếu theta <= 0
   const decayedTheta = cleanTheta > 0
@@ -741,7 +742,7 @@ export function computeUnifiedSubjectTheta(subjectLongProfile) {
   for (const node of nodes) {
     const attempts = Number(node?.attempts) || 0;
     if (attempts <= 0) continue;
-    const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
+    const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now, node.halfLife);
     const w = Math.max(0.2, Math.min(1.0, attempts / 5));
     weightedSum += decayed.decayedTheta * w;
     weightTotal += w;
@@ -756,8 +757,15 @@ export function computeUnifiedSubjectTheta(subjectLongProfile) {
  * và đối chiếu **Sổ Theo Dõi Nhận Thức (`Cognitive Watchlist`)** ngay sau khi nộp bài.
  * Chạy 100% cục bộ trong < 10ms, KHÔNG gọi Gemini API (Lazy Loading).
  */
-export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLevelFn) {
+export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLevelFn, prepared = false) {
   const subjectId = String(fullResult.subjectId || 'toan').toLowerCase();
+  const modern = Object.hasOwn(targets,subjectId);
+  if (modern && !prepared) {
+    const valid = (fullResult.questions || []).filter(q=>eligible(q,fullResult));
+    if (!valid.length) return;
+    const branch = ensureSubjectLongitudinalProfile(aiModel,subjectId);
+    fullResult = prepareEvidence({...fullResult,questions:valid},subjectId,branch,Date.now(),inferLevelFn || (()=>'TH'));
+  }
   const subjBranch = ensureSubjectLongitudinalProfile(aiModel, subjectId, { createIfMissing: true });
   const longProfile = subjBranch.longitudinal;
   const topicStats = subjBranch.graphTopicStats || {};
@@ -827,6 +835,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
     const spentSec = Math.min(MAX_QUESTION_TIME_SEC, Math.max(1, rawSpentSec));
 
     const mapped = mapQuestionToGraphTopic(q, subjectId);
+    const weight = modern ? q.weight : 1;
     const topicMeta = mapped.topicMeta || getTopicMetadata(mapped.topicId, subjectId) || { id: mapped.topicId, name: mapped.topicId, prereqName: 'Kiến thức nền tảng THPT' };
 
     const node = longProfile.knowledgeNodes[mapped.topicId] || {
@@ -844,11 +853,22 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
     if (!decayedInSession.has(mapped.topicId)) {
       decayedInSession.add(mapped.topicId);
       if (node.attempts > 0) {
-        const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
+        const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now, node.halfLife);
         node.theta = decayed.decayedTheta;
       }
     }
 
+    if (modern) {
+      const topic = inferTopicFromQuestion(q,subjectId);
+      node.bankTopic = topic.topicId;
+      node.topicName = topic.name || topic.topicId;
+      node.halfLife ||= 7;
+      const days = Math.max(0,(now-node.lastPracticedAt)/86400000);
+      // Spaced recall adjusts half-life more than immediate practice.
+      const gain = days >= 1 ? 1 : .2;
+      node.halfLife = Math.min(180,Math.max(1,node.halfLife*2**(gain*weight*(q.ratio-.5))));
+      node.evidenceCount = (node.evidenceCount || 0)+weight;
+    }
     const touch = sessionTopicTouch.get(mapped.topicId) || {
       topicId: mapped.topicId,
       topicMeta,
@@ -860,7 +880,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
       right: 0,
     };
     touch.total += 1;
-    if (det.isCorrect) touch.right += 1;
+    touch.right += modern ? q.ratio : Number(!!det.isCorrect);
 
     // 2) Cập nhật IRT 3PL theo đúng định dạng câu hỏi
     if (q.type === 'truefalse' && Array.isArray(q.statements) && q.statements.length > 0) {
@@ -869,16 +889,20 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
       const stmtSec = spentSec / q.statements.length;
       q.statements.forEach((s) => {
         const sId = String(s.id || 'a').toLowerCase();
-        const sParams = FIXED_IRT_3PL_PARAMS.truefalse_statement[sId] || FIXED_IRT_3PL_PARAMS.truefalse_statement.b;
+        const sParams = modern
+          ? Object.values(FIXED_IRT_3PL_PARAMS.truefalse_statement).find(p=>p.level === s.levelId)
+          : FIXED_IRT_3PL_PARAMS.truefalse_statement[sId] || FIXED_IRT_3PL_PARAMS.truefalse_statement.b;
         const picked = userAnsObj[s.id];
         if (typeof picked !== 'boolean') return; // Không phạt mệnh đề học sinh chưa làm
         const stmtCorrect = picked === s.answer;
 
-        node.theta = updateThetaIrt3pl(node.theta, stmtCorrect, sParams, node.attempts);
-        node.attempts += 1;
-        if (stmtCorrect) node.correct += 1;
+        const share = modern ? weight/q.statements.length : 1;
+        const next = updateThetaIrt3pl(node.theta, stmtCorrect, sParams, node.attempts);
+        node.theta += share*(next-node.theta);
+        node.attempts += share;
+        if (stmtCorrect) node.correct += share;
 
-        if (sId === 'a' || sId === 'b') {
+        if (modern ? ['NB','TH'].includes(s.levelId) : sId === 'a' || sId === 'b') {
           easyAttempted += 1;
           if (!stmtCorrect && (node.theta >= 0.25 || stmtSec < 8)) {
             easySlips += 1;
@@ -891,7 +915,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
           if (stmtCorrect) hardCorrect += 1;
         }
       });
-      node.pointsSum += Number(det.points) || 0;
+      node.pointsSum += modern ? weight*q.ratio : Number(det.points) || 0;
       if (spentSec >= 35 && spentSec <= MAX_QUESTION_TIME_SEC) {
         pacingGoodCount += 1;
       }
@@ -901,10 +925,11 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
       const isCorrect = Boolean(det.isCorrect);
       const prevTheta = node.theta;
 
-      node.theta = updateThetaIrt3pl(prevTheta, isCorrect, qParams, node.attempts);
-      node.attempts += 1;
-      if (isCorrect) node.correct += 1;
-      node.pointsSum += Number(det.points) || 0;
+      const next = updateThetaIrt3pl(prevTheta, isCorrect, qParams, node.attempts);
+      node.theta += weight*(next-prevTheta);
+      node.attempts += weight;
+      if (isCorrect) node.correct += weight;
+      node.pointsSum += modern ? weight*q.ratio : Number(det.points) || 0;
 
       // Kiểm tra Pacing hợp lý (trong khoảng 0.35x -> 2.2x thời gian chuẩn, đã trần 300s)
       if (spentSec >= qParams.expectedSec * 0.35 && spentSec <= Math.min(MAX_QUESTION_TIME_SEC, qParams.expectedSec * 2.2)) {
@@ -929,7 +954,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
         if (isCorrect) {
           hardCorrect += 1;
           const isFastMcq = qParams.c >= 0.2 && spentSec < qParams.expectedSec * 0.35;
-          if (isFastMcq && (prevTheta < -0.1 || touch.easyWrong > 0)) {
+          if (!modern && isFastMcq && (prevTheta < -0.1 || touch.easyWrong > 0)) {
             touch.hardRightFastMcq += 1;
             consistencyPenalty += 0.2;
           } else {
@@ -947,24 +972,24 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
 
     // Giữ tương thích với graphTopicStats
     const prevSt = topicStats[mapped.topicId] || { attempts: 0, correct: 0, pointsSum: 0 };
-    prevSt.attempts += 1;
-    if (det.isCorrect) prevSt.correct += 1;
-    prevSt.pointsSum += Number(det.points) || 0;
+    prevSt.attempts += weight;
+    prevSt.correct += modern ? weight*q.ratio : Number(!!det.isCorrect);
+    prevSt.pointsSum += modern ? weight*q.ratio : Number(det.points) || 0;
     topicStats[mapped.topicId] = prevSt;
 
     // Cập nhật Cấp 4: Thao tác tư duy
     const text = `${q.question || ''}`.toLowerCase();
     if (q.geogebra || mapped.domainId === 'toan_hinh' || mapped.topicId === 'tp_thetich') {
-      opStats.spatial.attempts += 1;
-      if (det.isCorrect) opStats.spatial.correct += 1;
+      opStats.spatial.attempts += weight;
+      opStats.spatial.correct += modern ? weight*q.ratio : Number(!!det.isCorrect);
     }
     if (text.length > 180 || mapped.topicId === 'tp_chuyendong' || mapped.topicId === 'xs_bayes') {
-      opStats.modeling.attempts += 1;
-      if (det.isCorrect) opStats.modeling.correct += 1;
+      opStats.modeling.attempts += weight;
+      opStats.modeling.correct += modern ? weight*q.ratio : Number(!!det.isCorrect);
     }
     if (q.part === 3 || q.type === 'short' || (q.type === 'truefalse' && det.correctCount >= 2)) {
-      opStats.calculation.attempts += 1;
-      if (det.isCorrect) opStats.calculation.correct += 1;
+      opStats.calculation.attempts += weight;
+      opStats.calculation.correct += modern ? weight*q.ratio : Number(!!det.isCorrect);
     }
   });
 
@@ -1256,7 +1281,7 @@ export function buildEvaluatedKnowledgeTree(aiModel, subjectId = 'toan') {
 
         if (attempts > 0) {
           if (node) {
-            const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now);
+            const decayed = applySafeTimeDecay(node.theta, node.lastPracticedAt, now, node.halfLife);
             theta = decayed.decayedTheta;
             retentionFactor = decayed.retentionFactor;
           } else {
