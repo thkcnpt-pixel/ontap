@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { utc, jobs, update } from './lt9-model.js';
-import { paginate } from './lt9-store.js';
-import { deliver } from './lt9.js';
+import { paginate, storage } from './lt9-store.js';
+import { deliver, loadCatalog } from './lt9.js';
 import { initial, enroll } from '../js/roadmap/core.js';
 
 const a = { uid:'a', version:0, restores:[], devices:{phone:'token'}, sent:[] };
@@ -156,3 +156,109 @@ assert.equal(update(bigAcc, { state: staleClient, version: 1, op: 'after-page' }
 assert.ok(bigAcc.state.sessions.length < bigState.sessions.length);
 assert.equal(bigAcc.state.archive.pages, 1);
 console.log('PASS quiet sent cap & server pagination');
+
+// Cloudflare KV + R2 dual-compatible loadCatalog & WeakMap TTL cache.
+{
+  let kvReads = 0;
+  let kvValue = null;
+  const kvMock = { async get(key) { assert.equal(key, 'catalog.json'); kvReads++; return kvValue; } };
+  // Missing key returns [] and is NOT cached, so uploading immediately takes effect.
+  assert.deepEqual(await loadCatalog(kvMock, 1000), []);
+  assert.equal(kvReads, 1);
+  kvValue = JSON.stringify([{ id: 'mock-1', subject: 'TOAN' }]);
+  const first = await loadCatalog(kvMock, 1001);
+  assert.equal(first.length, 1);
+  assert.equal(kvReads, 2);
+  // Within 5-minute TTL -> 0 additional KV reads.
+  const cachedHit = await loadCatalog(kvMock, 1001 + 299999);
+  assert.equal(cachedHit, first);
+  assert.equal(kvReads, 2);
+  // After TTL expires -> re-fetches from KV.
+  await loadCatalog(kvMock, 1001 + 300001);
+  assert.equal(kvReads, 3);
+  // R2ObjectBody (.json() method) compatibility + invalid non-array guard.
+  const r2Mock = { async get() { return { async json() { return [{ id: 'r2-1' }]; } }; } };
+  assert.equal((await loadCatalog(r2Mock, 2000))[0].id, 'r2-1');
+  const badMock = { async get() { return '{"not":"array"}'; } };
+  assert.equal(await loadCatalog(badMock, 2000), null);
+}
+
+// Cloudflare D1 storage engine (real SQLite via node:sqlite + lt9-schema.sql): CAS, overflow pages & zero-OAuth due().
+{
+  const { DatabaseSync } = await import('node:sqlite');
+  const rawDb = new DatabaseSync(':memory:');
+  rawDb.exec(readFileSync(new URL('./lt9-schema.sql', import.meta.url), 'utf8'));
+  const d1Mock = {
+    prepare(sql) {
+      const bind = (...args) => ({
+        _runSync() {
+          const info = rawDb.prepare(sql).run(...args);
+          return { success: true, results: [], meta: { changes: Number(info.changes) } };
+        },
+        async run() { return this._runSync(); },
+        async first() {
+          const row = rawDb.prepare(sql).get(...args);
+          return row ? { ...row } : null;
+        },
+        async all() {
+          const rows = rawDb.prepare(sql).all(...args).map(r => ({ ...r }));
+          return { success: true, results: rows, meta: { changes: 0 } };
+        }
+      });
+      return { bind, ...bind() };
+    },
+    async batch(stmts) {
+      rawDb.exec('BEGIN IMMEDIATE');
+      try {
+        const out = stmts.map(s => s._runSync());
+        rawDb.exec('COMMIT');
+        return out;
+      } catch (e) {
+        rawDb.exec('ROLLBACK');
+        throw e;
+      }
+    }
+  };
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('D1 read/write/due must NEVER call OAuth/Firestore fetch'); };
+  try {
+    const store = await storage({ LT9_DB: d1Mock, LT9_PAGE_BYTES: '4000', FIREBASE_PROJECT_ID: 'thkc-project' });
+    const fresh = await store.read('hs-1');
+    assert.equal(fresh.version, 0);
+    assert.equal(fresh.stamp, undefined);
+
+    // Concurrent initial creation: exactly 1 winner, 1 CAS loser (null).
+    const [c1, c2] = await Promise.all([
+      store.write({ ...fresh, version: 1, state: { sessions: [{ id: 's1' }] } }, 5000),
+      store.write({ ...fresh, version: 1, state: { sessions: [{ id: 's2' }] } }, 5000)
+    ]);
+    assert.equal(Boolean(c1) !== Boolean(c2), true);
+    const winner = c1 || c2;
+
+    // Concurrent update with overflow page: loser must NOT overwrite lt9_pages of winner!
+    const overflowWinner = { ...winner, state: structuredClone(bigState), version: 2 };
+    const overflowLoser = { ...winner, state: structuredClone(bigState), version: 99 };
+    overflowLoser.state.zone = 'Pacific/Auckland';
+    const [u1, u2] = await Promise.all([
+      store.write(overflowWinner, 1000),
+      store.write(overflowLoser, 2000)
+    ]);
+    assert.equal(Boolean(u1) !== Boolean(u2), true);
+    const saved = await store.read('hs-1');
+    assert.equal(saved.version, u1 ? 2 : 99);
+    const pageRow = await d1Mock.prepare('SELECT payload FROM lt9_pages WHERE uid = ? AND page_id = ?').bind('hs-1', '000001').first();
+    assert.ok(pageRow && JSON.parse(pageRow.payload).sessions.length >= 12);
+
+    // due(now) returns up to 6 due accounts ordered by due ASC with 0 OAuth calls.
+    for (let i = 0; i < 7; i++) {
+      const initRow = await store.read('due-' + i);
+      await store.write({ ...initRow, version: 1 }, 100 + i);
+    }
+    const dueRows = await store.due(1000);
+    assert.equal(dueRows.length, 6);
+    assert.equal(dueRows[0].uid, 'due-0');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+  console.log('PASS KV WeakMap cache & D1 SQLite CAS/pagination');
+}

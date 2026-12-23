@@ -42,7 +42,68 @@ async function access(env) {
   return cached.token;
 }
 
+async function sendFcm(env, token, data) {
+  const headers = { Authorization: 'Bearer ' + await access(env), 'Content-Type': 'application/json' };
+  const res = await fetch('https://fcm.googleapis.com/v1/projects/' + env.FIREBASE_PROJECT_ID + '/messages:send', {
+    headers, method: 'POST', signal: AbortSignal.timeout(8000),
+    body: JSON.stringify({ message: { token, data, webpush: { headers: { TTL: '300' } } } })
+  });
+  if (res.ok) return 'sent';
+  const details = (await res.json()).error?.details || [];
+  return details.some(d => d.errorCode === 'UNREGISTERED') ? 'invalid' : 'retry';
+}
+
 export async function storage(env) {
+  if (env?.LT9_DB) {
+    const db = env.LT9_DB;
+    const parseRow = row => ({ ...JSON.parse(row.payload), stamp: row.stamp });
+    return {
+      async read(uid) {
+        const row = await db.prepare('SELECT payload, stamp FROM lt9_accounts WHERE uid = ?').bind(uid).first();
+        if (!row) return { uid, version: 0, devices: {}, restores: [], sent: [] };
+        return parseRow(row);
+      },
+      async write({ stamp, ...account }, due) {
+        const pageLimit = Number(env.LT9_PAGE_BYTES) || 700000;
+        const now = Date.now();
+        const overflow = paginate(account, pageLimit, now);
+        let pageStr = '';
+        if (overflow) {
+          pageStr = JSON.stringify(overflow);
+          if (enc.encode(pageStr).length > 950000) throw Error('size');
+        }
+        const payloadStr = JSON.stringify(account);
+        if (enc.encode(payloadStr).length > 950000) throw Error('size');
+        const nextStamp = crypto.randomUUID();
+        const safeVersion = Number.isFinite(account.version) ? Math.trunc(account.version) : 0;
+        const safeDue = Number.isFinite(due) ? Math.trunc(due) : Number.MAX_SAFE_INTEGER;
+        const casStmt = stamp
+          ? db.prepare('UPDATE lt9_accounts SET version = ?, stamp = ?, due = ?, payload = ?, updated_at = ? WHERE uid = ? AND stamp = ?')
+              .bind(safeVersion, nextStamp, safeDue, payloadStr, now, account.uid, stamp)
+          : db.prepare('INSERT INTO lt9_accounts (uid, version, stamp, due, payload, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(uid) DO NOTHING')
+              .bind(account.uid, safeVersion, nextStamp, safeDue, payloadStr, now);
+        if (overflow) {
+          const pageStmt = db.prepare(
+            'INSERT OR REPLACE INTO lt9_pages (uid, page_id, created_at, payload) SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM lt9_accounts WHERE uid = ? AND stamp = ?)'
+          ).bind(account.uid, overflow.id, overflow.createdAt, pageStr, account.uid, nextStamp);
+          const [casRes] = await db.batch([casStmt, pageStmt]);
+          if ((casRes?.meta?.changes ?? 0) !== 1) return null;
+        } else {
+          const casRes = await casStmt.run();
+          if ((casRes?.meta?.changes ?? 0) !== 1) return null;
+        }
+        return { ...JSON.parse(payloadStr), stamp: nextStamp };
+      },
+      async due(now) {
+        const res = await db.prepare('SELECT payload, stamp FROM lt9_accounts WHERE due <= ? ORDER BY due ASC LIMIT 6').bind(Math.trunc(now)).all();
+        return (res?.results || []).map(parseRow);
+      },
+      async send(token, data) {
+        return sendFcm(env, token, data);
+      }
+    };
+  }
+
   const headers = { Authorization: 'Bearer ' + await access(env), 'Content-Type': 'application/json' };
   const project = env.FIREBASE_PROJECT_ID;
   const root = 'https://firestore.googleapis.com/v1/projects/' + project + '/databases/(default)/documents';
@@ -83,13 +144,7 @@ export async function storage(env) {
       return (await res.json()).flatMap(row => row.document ? [parse(row.document)] : []);
     },
     async send(token, data) {
-      const res = await fetch('https://fcm.googleapis.com/v1/projects/' + project + '/messages:send', {
-        headers, method: 'POST', signal: AbortSignal.timeout(8000),
-        body: JSON.stringify({ message: { token, data, webpush: { headers: { TTL: '300' } } } })
-      });
-      if (res.ok) return 'sent';
-      const details = (await res.json()).error?.details || [];
-      return details.some(d => d.errorCode === 'UNREGISTERED') ? 'invalid' : 'retry';
+      return sendFcm(env, token, data);
     }
   };
 }

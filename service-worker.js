@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.10.17';
+const CACHE_VERSION = 'thkc-quiz-v5.10.18';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';

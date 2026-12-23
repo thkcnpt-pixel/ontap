@@ -10,9 +10,13 @@ Worker riêng theo cấu hình lt9.jsonc. CI Gemini không cần triển khai Wo
 
 Mỗi tài khoản lưu một tài liệu chính tại `lt9Accounts/{uid}`, giới hạn cứng 950.000 byte cho JSON. Khi dung lượng vượt ngưỡng tách trang 700.000 byte (`LT9_PAGE_BYTES`), Worker tự động tách các buổi học và chi tiết lượt thi đã hoàn tất cũ sang tài liệu trang bất biến `lt9Accounts/{uid}/pages/{page}` trước khi PATCH tài liệu chính bằng điều kiện `updateTime`, đồng thời giữ bản tóm tắt gọn trong tài liệu chính để bảo toàn chuỗi lửa 1.000+ ngày, Hồ sơ 3.0, mốc 9+ (kể cả thu hồi đề lộ) và chống lặp câu. Máy chủ xác nhận phiên bản, thời hạn và số lượt khôi phục. Kết quả học do ứng dụng cung cấp, chưa chống gian lận. Nếu mất kết nối khi hủy liên kết, máy chặn hiển thị bằng dấu chủ thiết bị cục bộ, máy chủ có thể còn giữ token đến khi FCM trả UNREGISTERED.
 
-## Đề kín
+## Lưu trữ D1 & Đề kín trên Cloudflare KV (Gói Free không cần gắn thẻ)
 
-Gắn binding R2 LT9_BANK vào Worker riêng sau khi được duyệt. Bucket không có public URL hay tên miền công khai. Không đẩy tệp ngân hàng vào thư mục web, Git hoặc service worker. Thiếu binding hoặc thiếu đề đạt yêu cầu thì dùng bài luyện công khai. Không dùng tệp ứng viên đang chờ duyệt để xác nhận mốc.
+Ưu tiên gắn binding **D1** `LT9_DB` (khởi tạo bảng bằng `lt9-schema.sql`, cắt toàn bộ 1.440 lượt query Cron/ngày và OAuth khỏi Firestore; chỉ cần `LT9_SERVICE_ACCOUNT` khi bật `LT9_SEND="true"` gửi FCM) và binding **Workers KV** `LT9_BANK` (vẫn tương thích lùi với R2 `LT9_BANK` và Firestore REST nếu chưa gắn D1). Tuyệt đối không đẩy tệp đề kín vào thư mục web, Git hoặc Service Worker. Lệnh 1 dòng nạp kho đề kín ngoài repo lên KV sau khi điền ID vào `lt9.jsonc`:
+
+`npx -y wrangler@4 kv key put "catalog.json" --binding=LT9_BANK --path="C:\Users\54rrr\Documents\LT9-2027\catalog.json" --remote --config cloudflare-worker/lt9.jsonc`
+
+Thiếu binding hoặc thiếu đề đạt yêu cầu thì giao diện vẫn cho học sinh làm bài luyện công khai bình thường. Không dùng tệp ứng viên đang chờ duyệt để xác nhận mốc.
 
 Khóa catalog.json chứa một mảng đề. Mỗi đề có id duy nhất, revision bất biến cho nội dung, subject (TOAN, VATLY hoặc TINHOC), week (1, 6, 9, 10, 11), releaseAt (epoch mili giây theo lịch phát đề do người quản trị duyệt), approved, private, leaked và items theo cấu trúc ứng viên. Chỉ dùng bộ đã thẩm định độc lập và chưa từng công khai, approved và private phải là true, leaked phải là false. Mỗi câu có id ổn định riêng. MCQ dùng chỉ số từ 0. Đúng sai dùng statements[].answer kiểu boolean. Tin học dùng track Chung và THUD. Kiểm tra riêng hình, nội dung câu, lựa chọn, văn bản và đường dẫn ảnh không kèm đáp án. Mỗi môn có một đề dự phòng với reserve bằng true và week bằng null, mã câu không trùng. Chỉ dùng khi không còn đề chính hợp lệ và mới cho tuần đó. Không dùng dự phòng để vượt giờ mở đề chính. Khi lộ đề, đặt leaked thành true và giữ bản ghi để thu hồi mốc. Không tái sử dụng id.
 

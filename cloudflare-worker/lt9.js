@@ -3,6 +3,22 @@ import { isAllowedOrigin, buildCorsHeaders, verifyFirebaseIdToken } from './gemi
 import { storage } from './lt9-store.js';
 import { jobs, update, nextDue, silent } from './lt9-model.js';
 
+const bankCache = new WeakMap();
+export async function loadCatalog(bank, now = Date.now()) {
+  const hit = bankCache.get(bank);
+  if (hit && hit.until > now) return hit.catalog;
+  const raw = await bank.get('catalog.json');
+  if (raw == null) return [];
+  const parsed = typeof raw === 'string'
+    ? JSON.parse(raw)
+    : typeof raw.json === 'function'
+      ? await raw.json()
+      : raw;
+  if (!Array.isArray(parsed)) return null;
+  bankCache.set(bank, { catalog: parsed, until: now + 300000 });
+  return parsed;
+}
+
 export async function deliver(db, account, now) {
   const batch = jobs(account, now).filter(j => j.at <= now);
   if (!batch.length || silent(account.state, now)) {
@@ -59,7 +75,7 @@ export default {
         let a = await db.read(uid);
         const now = Date.now();
         if ((req.exam || a.attempts?.length || a.attemptArchive?.records?.length) && env.LT9_BANK && !catalog) {
-          catalog = await (await env.LT9_BANK.get('catalog.json'))?.json() || [];
+          catalog = await loadCatalog(env.LT9_BANK, now);
           if (!Array.isArray(catalog)) return respond({},503);
         }
         if (req.exam) {

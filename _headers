@@ -1,0 +1,36 @@
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+https://ontap-web.thkc-ontap.workers.dev/*
+  X-Robots-Tag: noindex
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/geogebra.html
+  Cache-Control: no-cache
+
+/teacher_studio.html
+  Cache-Control: no-cache
+
+/service-worker.js
+  Cache-Control: no-cache
+
+/manifest.json
+  Cache-Control: no-cache
+
+/data/catalog.json
+  Cache-Control: no-cache
+
+/data/taxonomy.json
+  Cache-Control: no-cache
+
+/data/ai-neural-weights.json
+  Cache-Control: no-cache
+
+/data/bank/*
+  Cache-Control: public, max-age=31536000, immutable

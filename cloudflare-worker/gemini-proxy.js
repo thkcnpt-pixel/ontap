@@ -44,6 +44,7 @@ const ALLOWED_ACTIONS = new Set([
 const ALLOWED_ORIGINS = new Set([
   'https://onluyendevbythkc.click',
   'https://www.onluyendevbythkc.click',
+  'https://ontap-web.thkc-ontap.workers.dev',
 ]);
 const MAX_RAW_BODY_BYTES = 512 * 1024; // 512 KB trần bảo vệ bộ nhớ Worker
 const ACTION_MAX_BODY_BYTES = Object.freeze({

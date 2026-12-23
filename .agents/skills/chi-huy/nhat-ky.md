@@ -99,3 +99,9 @@
 2026-12-22 14:20 | LT9 | Test Code PASS 7daa16dc2a98930ed96d6e6b, 135/135 mô phỏng, 30 lượt r4. Test Web PASS Chrome 390/1440 offline ICS tự nộp. Chặn phát hành 18 đề chờ thẩm định. Chưa deploy. Thời gian tổng, lượt giao/sửa và token N/A do gián đoạn. Xem tiep-tuc.md.
 2026-12-22 15:32 | LT9-P2 | PASS dd8f18a15f65a91b6a6a83d3 | SW v5.10.17, tách trang <950KB (1000 buổi->204KB bit-exact), thẩm định 3 ma trận 2026, +38 câu LT9P02 (95 pilot), rà 18 đề kín r5 BLOCKED
 2026-12-22 16:49 | LT9-R5-APPROVE | XONG | Duyệt 18/18 đề kín r5 theo ủy quyền chủ dự án, đóng gói catalog.json ngoài repo (417KB), audit PASS 18/18 ready, sim PASS 30 lượt, đối chiếu LT9P01 Drive khớp 46/46
+2026-12-23 19:32 | CF-MIGRATE-01 | KHÁM XONG | CF Free (1 Worker, 1 KV, 0 D1, R2 tắt 10042, DNS ở iNET); tĩnh 1161 file/112.5MiB, đề kín 408KiB; xuất bao-cao/coder-20261223-cloudflare.md
+2026-12-23 19:42 | CF-MIGRATE-01 | LẬP PHIẾU XONG | Xuất 3 phiếu (01 Web tĩnh+CI, 02 LT9 KV+D1+test SQLite, 03 Nối LT9_API+SW v5.10.18) tại bao-cao/phieu-CODER-20261223-01..03.md
+2026-12-23 19:52 | CF-WEB-CI-01..03 | XONG | Dựng CF Static Assets, KV+D1 CAS LT9, nối LT9_API | wrangler.jsonc,lt9-store.js,js/app.js | SOI: LT9 local & fallback đề công khai
+2026-12-23 20:02 | CF-MIGRATE-01 | TEST-CODE | PASS efcbaef7925738f912e8e014 | 1145 tệp tĩnh 111MB sạch .assetsignore, parser JSONC CI, CAS D1+pages+KV WeakMap+20 ca regex LT9_API đều đạt
+2026-12-23 20:05 | CF-MIGRATE-01 | TEST-WEB | PASS | Chrome 390/1440 cache v5.10.18: T1-T4 đạt (offline 1/24, fallback đề công khai êm, E2E thi kín D1+KV đạt 10/10 lên Mốc 1/3, 0 lộ khóa)
+2026-12-23 20:54 | CF-DEPLOY-01 | XONG | Tạo KV LT9_BANK + D1 ontap-lt9-db (SIN APAC), nạp 18 đề kín r5, deploy ontap-web (1142 tệp) + ontap-lt9 + thkc-gemini-proxy lên *.thkc-ontap.workers.dev PASS

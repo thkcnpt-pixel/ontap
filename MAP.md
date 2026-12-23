@@ -3,7 +3,7 @@
 ## Stack
 - Vanilla HTML/CSS/JS (ES modules, no bundler/package.json), PWA (manifest.json + service-worker.js)
 - Firebase Firestore (project `thkc-project`, rules: firestore.rules), Cloudflare Worker (Gemini proxy + KV cache)
-- Hosting: static (GitHub Pages via `CNAME` → onluyendevbythkc.click); CI/CD: `.github/workflows/` (ci, deploy-worker, deploy-firestore)
+- Hosting: static (Cloudflare Workers Static Assets `ontap-web` via `wrangler.jsonc`/`.assetsignore`/`_headers`/`_redirects` + GitHub Pages `CNAME` → onluyendevbythkc.click); CI/CD: `.github/workflows/` (ci, deploy-worker, deploy-firestore)
 - Python helpers: scripts/build_bank.py (build question bank), scripts/train_cognitive_ai.py
 
 ## Entry points
@@ -21,7 +21,7 @@
   student-ai-view, teacher-analytics-azota, teacher-gradebook, teacher-lms-view, teacher-print-studio
 - css/: variables, base, layout, components (84KB), teacher
 - design-system/MASTER.md + pages/*.md (UI rules, small)
-- cloudflare-worker/: gemini-proxy.js, wrangler.jsonc (KV AI_CACHE_KV; secret GEMINI_API_KEY on Worker); `lt9.js`, `lt9-model.js`, `lt9-store.js`, `lt9-exam.js`, `lt9.jsonc` (Worker riêng Lộ trình 9+)
+- cloudflare-worker/: gemini-proxy.js, wrangler.jsonc (KV AI_CACHE_KV; secret GEMINI_API_KEY on Worker); `lt9.js`, `lt9-model.js`, `lt9-store.js`, `lt9-exam.js`, `lt9-schema.sql`, `lt9.jsonc` (Worker riêng Lộ trình 9+ hỗ trợ KV `LT9_BANK` + D1 `LT9_DB`)
 
 ## Configs
 - firebase.json, .firebaserc, manifest.json, wrangler.jsonc, .specify/ + .agents/skills (speckit)

@@ -1,7 +1,20 @@
+// cloudflare-worker/lt9.jsonc — Cấu hình Worker Lộ trình 9+ (KV LT9_BANK + D1 LT9_DB gói Free)
 {
   "name": "ontap-lt9",
   "main": "lt9.js",
   "compatibility_date": "2026-12-02",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "triggers": { "crons": ["* * * * *"] },
-  "vars": { "FIREBASE_PROJECT_ID": "thkc-project", "LT9_SEND": "false" }
+  "vars": { "FIREBASE_PROJECT_ID": "thkc-project", "LT9_SEND": "false" },
+  "kv_namespaces": [
+    { "binding": "LT9_BANK", "id": "c8c03898eb6049f88ba72b0fd1147fe9" }
+  ],
+  "d1_databases": [
+    { "binding": "LT9_DB", "database_name": "ontap-lt9-db", "database_id": "9df24566-8f76-4ce1-9196-2359731f848c" }
+  ]
 }

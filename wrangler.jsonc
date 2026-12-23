@@ -1,0 +1,11 @@
+// wrangler.jsonc — Cấu hình Cloudflare Workers Static Assets cho Web tĩnh Ôn Tập (Dev by Thkc)
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ontap-web",
+  "compatibility_date": "2026-12-02",
+  "assets": {
+    "directory": ".",
+    "html_handling": "none",
+    "not_found_handling": "none"
+  }
+}

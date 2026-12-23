@@ -94,7 +94,9 @@ let explicitLoginPending = false;
 /** Chống race condition khi đổi tài khoản nhanh trong `handleAuthStateChange` */
 let authEpoch = 0;
 let roadmap;
-globalThis.LT9_API ??= '';
+globalThis.LT9_API ??= /^(?:(?:www\.)?onluyendevbythkc\.click|[a-z0-9-]+\.thkc-ontap\.workers\.dev)$/i.test(globalThis.location?.hostname || '')
+  ? 'https://ontap-lt9.thkc-ontap.workers.dev'
+  : '';
 globalThis.LT9_VAPID ??= '';
 let historyRenderSeq = 0;
 /** Hoãn reload bản cập nhật SW nếu người dùng đang làm bài hoặc soạn đề */
