@@ -105,3 +105,4 @@
 2026-12-23 20:02 | CF-MIGRATE-01 | TEST-CODE | PASS efcbaef7925738f912e8e014 | 1145 tệp tĩnh 111MB sạch .assetsignore, parser JSONC CI, CAS D1+pages+KV WeakMap+20 ca regex LT9_API đều đạt
 2026-12-23 20:05 | CF-MIGRATE-01 | TEST-WEB | PASS | Chrome 390/1440 cache v5.10.18: T1-T4 đạt (offline 1/24, fallback đề công khai êm, E2E thi kín D1+KV đạt 10/10 lên Mốc 1/3, 0 lộ khóa)
 2026-12-23 20:54 | CF-DEPLOY-01 | XONG | Tạo KV LT9_BANK + D1 ontap-lt9-db (SIN APAC), nạp 18 đề kín r5, deploy ontap-web (1142 tệp) + ontap-lt9 + thkc-gemini-proxy lên *.thkc-ontap.workers.dev PASS
+2026-12-23 21:20 | CF-DNS-LIVE | PASS | Đổi NS iNET->Cloudflare & gắn Custom Domain onluyendevbythkc.click + www vào ontap-web thành công (0 downtime, 0đ Free)
