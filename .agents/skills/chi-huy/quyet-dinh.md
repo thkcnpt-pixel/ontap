@@ -49,3 +49,5 @@
 2026-12-20 08:28 | Bẫy mới MATH01 | GGB Classic trên mobile có thể bị bảng đại số che. Kiểm chính tệp xuất ở 390px, kéo cận và xem nhãn S.
 2026-12-20 09:17 | Bẫy mới NL3 | Test qua loadQuestions thật để phát hiện mất cờ nghi vấn và mức từng ý trong normalizeQuestion. Đo dự báo trước khi nạp bài và tách đề bị lọc khỏi hiệu chỉnh.
 2026-12-20 12:51 | Bẫy mới AUTH-LOGOUT-01 | Form login SPA luôn nằm trong DOM nên Chromium tự bơm autofill khi bỏ hidden; phải tắt autocomplete, reset defaultValue/value + khóa readOnly ngắn hạn mở ngay khi chạm/focus, và subagent browser không hỗ trợ evaluate() chạy JS console.
+2026-12-22 | Bẫy mới LT9 | Kiểm đường dẫn kho chữ thường. Chấm Đ/S theo bốn ý, kiểm khóa sau đảo lựa chọn. Dùng giờ máy chủ cho hạn thi và giữ xuống dòng mã nguồn.
+2026-12-22 | Bẫy mới LT9-P2 | Phân trang compact() chỉ tách tiền tố cũ hơn các buổi giữ lại và giữ attemptArchive để thu hồi mốc đề lộ; nhánh giờ yên lặng deliver() cũng phải kẹp sent.slice(-500).

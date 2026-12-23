@@ -386,6 +386,8 @@ export function initQuizController({ confirm, toast } = {}) {
  * @param {number|null} [params.customDurationMin=null]
  */
 export async function startQuiz({
+  roadmapId = null,
+  roadmapPractice = false,
   subjectId,
   subjectName,
   topicId = null,
@@ -419,7 +421,7 @@ export async function startQuiz({
   // Tự động kiểm tra & khôi phục bản nháp nếu học sinh lỡ F5 / tụt pin giữa giờ (trong 4 giờ)
   const uid = getState('user')?.uid || 'anon';
   const partsScope = Array.isArray(parts) && parts.length ? `_p${[...parts].sort().join('-')}` : '';
-  const draftScope = assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}${partsScope}`;
+  const draftScope = roadmapId ? 'lt9_' + roadmapId : assignmentId || `${subjectId}_${topicId || 'all'}_${levelId || 'all'}${partsScope}`;
   const draftKey = `thkc_quiz_draft_v1_${uid}_${draftScope}`;
   const existingDraft = (!isRetry && !isRemedial) ? loadQuizDraft(draftKey) : null;
 
@@ -534,6 +536,8 @@ export async function startQuiz({
     studentCode: String(studentCode || '').trim().toUpperCase(),
     assignedClassId: assignedClassId || null,
     assignedClassName: String(assignedClassName || '').trim(),
+    roadmapId,
+    roadmapPractice,
     draftKey,
     questions: prepared,
     answers: restoredAnswers,
@@ -706,7 +710,7 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
   }
 
   // Bài giao lớp học (assignmentId) mặc định chế độ thi nghiêm ngặt ('after'), trừ khi GV bật chế độ luyện tập ('instant')
-  const explainMode = quiz.assignmentId
+  const explainMode = quiz.roadmapId ? 'after' : quiz.assignmentId
     ? (quiz.answerVisibility === 'instant' ? 'instant' : 'after')
     : getState('settings').explainMode;
   const shouldInstantCheck =
@@ -1100,8 +1104,16 @@ async function requestSubmitQuiz() {
   if (quiz.submitted) return;
 
   const total = quiz.questions.length;
-  const answeredCount = quiz.questions.filter((q) => isAnswered(quiz.answers[q.key], q)).length;
+  const answeredCount = quiz.questions.filter(q => quiz.roadmapId
+    ? gradeQuestion(q, quiz.answers[q.key], { subjectId: quiz.subjectId }).isFullyAnswered
+    : isAnswered(quiz.answers[q.key], q)).length;
   const remaining = total - answeredCount;
+  if (quiz.roadmapPractice && remaining) {
+    const first = quiz.questions.findIndex(q => !gradeQuestion(q, quiz.answers[q.key], { subjectId: quiz.subjectId }).isFullyAnswered);
+    goToQuestion(first);
+    toastFn?.('Còn ' + remaining + ' câu chưa đủ đáp án. Hãy chọn đủ cả bốn ý Đúng/Sai trước khi nộp bài luyện.', 'warning');
+    return;
+  }
   if (!quiz.assignmentId && remaining === 0 && document.documentElement.hasAttribute('data-quick-submit')) {
     return submitQuiz({auto:false});
   }
@@ -1189,6 +1201,7 @@ export async function submitQuiz(opts = {}) {
   }
 
   const fullResult = {
+    roadmapId: quiz.roadmapId || null,
     ...graded,
     deferredGrading,
     subjectId: quiz.subjectId,
@@ -1219,7 +1232,7 @@ export async function submitQuiz(opts = {}) {
   // Chỉ chạy mô hình AI chẩn đoán năng lực chuyên sâu khi đề KHÔNG ở chế độ Cơ bản và đã có đáp án chấm điểm
   const isBasicOnly = quiz.analyticsTier === 'basic';
   let sessionDiagnosis = null;
-  if (!isBasicOnly && !deferredGrading) {
+  if (!quiz.roadmapId && !isBasicOnly && !deferredGrading) {
     try {
       const aiOut = await updateAiModelAfterQuiz(fullResult);
       sessionDiagnosis = aiOut.sessionDiagnosis;
@@ -1231,8 +1244,18 @@ export async function submitQuiz(opts = {}) {
 
   setState('lastResult', fullResult);
   renderResultScreen(fullResult);
+  if (quiz.roadmapId) {
+    const syncEl = document.getElementById('result-sync-status');
+    if (syncEl) {
+      syncEl.className = 'sync-status';
+      syncEl.textContent = 'Luyện tập 9+ · Lưu riêng trong lộ trình, không tính vào điểm thi.';
+    }
+    window.dispatchEvent(new CustomEvent('lt9-submit', { detail: { quiz, graded } }));
+  }
   await navigate('result', { replace: true, force: true });
   document.dispatchEvent(new CustomEvent('study-tone',{detail:'finish'}));
+
+  if (quiz.roadmapId) return;
 
   // Lưu lên Firestore (nếu rớt mạng -> history.service tự xếp vào localStorage)
   const syncEl = document.getElementById('result-sync-status');
@@ -1292,6 +1315,7 @@ export async function submitQuiz(opts = {}) {
  * @param {'synced'|'queued'|'error'} status
  */
 export function updateResultSyncBadge(status) {
+  if (getState('lastResult')?.roadmapId) return;
   const syncEl = document.getElementById('result-sync-status');
   if (!syncEl) return;
 
@@ -1309,6 +1333,7 @@ export function updateResultSyncBadge(status) {
 }
 
 function renderResultScreen(result) {
+  document.getElementById('lt9-result').hidden = true;
   const isDeferred = Boolean(result.deferredGrading);
   const canShowScore = !isDeferred && (!result.assignmentId || result.resultsReleased === true || (result.scoreVisibility || 'immediate') === 'immediate');
   const canShowAnswers = !isDeferred && (!result.assignmentId || (result.answerVisibility || 'immediate') === 'immediate' || result.answerVisibility === 'instant' || (result.answerVisibility === 'after_release' && result.resultsReleased === true));
@@ -1354,13 +1379,13 @@ function renderResultScreen(result) {
   const retryAllBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-retry-all'));
   const printBtn = /** @type {HTMLButtonElement} */ (document.getElementById('btn-student-print-result'));
   if (retryWrongBtn) {
-    retryWrongBtn.hidden = !canShowAnswers || (result.assignmentId && result.allowRetake === false);
+    retryWrongBtn.hidden = Boolean(result.roadmapId) || !canShowAnswers || (result.assignmentId && result.allowRetake === false);
     retryWrongBtn.disabled = result.wrongIds.length === 0;
     retryWrongBtn.textContent = result.wrongIds.length > 0
       ? `Chỉ làm lại những câu sai (${result.wrongIds.length})`
       : 'Đã đúng toàn bộ câu hỏi 🎉';
   }
-  if (retryAllBtn) retryAllBtn.hidden = !canShowAnswers || (Boolean(result.assignmentId) && result.allowRetake === false);
+  if (retryAllBtn) retryAllBtn.hidden = Boolean(result.roadmapId) || !canShowAnswers || (Boolean(result.assignmentId) && result.allowRetake === false);
   if (printBtn) printBtn.hidden = !canShowAnswers;
 
   // Hiển thị hộp Chẩn Đoán Năng Lực AI Tức Thì ngay trên màn Kết quả

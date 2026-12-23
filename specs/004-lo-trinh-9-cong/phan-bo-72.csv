@@ -1,0 +1,73 @@
+﻿subject,week,session,lesson,kind,minutes,I,II,III,NB,TH,VD,VDC,unrated,usedBefore,missing,remainingIfReserved
+VATLY,1,A,"Chẩn đoán Vật lí",exam,60,18,4,6,18,6,4,0,0,0,0,28
+VATLY,1,B,"Rà đơn vị và công thức",review,60,4,2,2,4,2,1,1,0,1,0,8
+VATLY,2,A,"Nội năng và định luật I",practice,60,4,2,2,2,2,0,0,4,0,0,8
+VATLY,2,B,"Nhiệt lượng và chuyển thể",practice,60,4,2,2,4,2,1,1,0,0,0,8
+VATLY,3,A,"Trạng thái khí",practice,60,4,2,2,0,0,0,0,8,0,0,8
+VATLY,3,B,"Đồ thị và nhiệt độ",practice,60,4,2,2,1,0,1,1,5,0,0,8
+VATLY,4,A,"Lực từ",practice,60,4,2,2,2,1,1,2,2,0,0,8
+VATLY,4,B,"Từ thông và cảm ứng",practice,60,4,2,2,3,1,1,0,3,0,0,8
+VATLY,5,A,"Năng lượng liên kết",practice,60,4,2,2,1,4,1,2,0,0,0,8
+VATLY,5,B,"Phóng xạ và chu kỳ bán rã",practice,60,4,2,2,3,2,1,2,0,0,0,8
+VATLY,6,A,"Đề giữa lộ trình",exam,60,18,4,6,18,2,6,2,0,0,0,28
+VATLY,6,B,"Sửa hai lỗi tái diễn",review,60,4,2,2,4,0,2,2,0,1,0,8
+VATLY,7,A,"Đồ thị và bảng đo",practice,60,4,2,2,0,4,1,3,0,0,0,8
+VATLY,7,B,"Thí nghiệm và sai số",practice,60,4,2,2,0,0,0,0,8,0,0,8
+VATLY,8,A,"Bài nhiều bước",practice,60,4,2,2,2,4,0,2,0,0,0,8
+VATLY,8,B,"Ôn kiến thức nền",practice,60,4,2,2,1,3,2,2,0,0,0,8
+VATLY,9,A,"Đề luyện 1",exam,60,18,4,6,10,10,3,5,0,0,0,28
+VATLY,9,B,"Đơn vị và dấu",review,60,4,2,2,1,3,0,1,3,1,0,8
+VATLY,10,A,"Đề luyện 2",exam,60,18,4,6,3,19,2,4,0,0,0,28
+VATLY,10,B,"Đọc đồ thị",review,60,4,2,2,0,2,1,0,5,5,0,8
+VATLY,11,A,"Đề luyện 3",exam,60,18,4,6,0,21,3,4,0,0,0,28
+VATLY,11,B,"So sánh ba đề",review,60,4,2,2,1,0,3,2,2,1,0,8
+VATLY,12,A,"Công thức, chiều và đơn vị",practice,60,4,2,2,0,4,2,1,1,1,0,8
+VATLY,12,B,"Ôn sổ lỗi Vật lí",practice,60,4,2,2,1,0,4,2,1,1,0,8
+TOAN,1,A,"Chẩn đoán Toán",exam,90,12,4,6,12,9,1,0,0,0,0,22
+TOAN,1,B,"Tìm ba lỗi lớn",review,30,2,1,1,2,1,1,0,0,1,0,4
+TOAN,2,A,"Đơn điệu và cực trị",practice,60,4,2,2,2,3,1,1,1,0,0,8
+TOAN,2,B,"Tiệm cận và đồ thị",practice,60,3,3,2,0,1,2,2,3,1,0,8
+TOAN,3,A,"Vectơ và tọa độ",practice,60,4,2,2,2,3,1,1,1,0,0,8
+TOAN,3,B,"Mặt phẳng, đường thẳng và mặt cầu",practice,60,4,2,2,2,2,1,1,2,0,0,8
+TOAN,4,A,"Nguyên hàm",practice,60,2,2,4,2,4,0,2,0,0,0,8
+TOAN,4,B,"Tích phân, diện tích và thể tích",practice,60,3,2,3,0,4,1,0,3,0,0,8
+TOAN,5,A,"Đếm, xác suất có điều kiện và Bayes",practice,60,4,2,2,4,2,1,1,0,0,0,8
+TOAN,5,B,"Thống kê ghép nhóm",practice,60,4,2,2,0,0,0,0,8,0,0,8
+TOAN,6,A,"Đề giữa lộ trình",exam,90,12,4,6,12,7,3,0,0,0,0,22
+TOAN,6,B,"So điểm với tuần đầu",review,30,2,1,1,2,1,0,1,0,1,0,4
+TOAN,7,A,"Góc và khoảng cách",practice,60,4,2,2,4,2,0,0,2,0,0,8
+TOAN,7,B,"Tối ưu thực tế",practice,60,4,2,2,2,4,0,1,1,0,0,8
+TOAN,8,A,"Mô hình hóa",practice,60,1,2,5,0,5,0,0,3,1,0,8
+TOAN,8,B,"Mũ, logarit và tài chính",practice,60,4,2,2,3,0,0,0,5,3,0,8
+TOAN,9,A,"Đề luyện 1",exam,90,12,4,6,12,7,3,0,0,0,0,22
+TOAN,9,B,"Chữa phần III",review,30,0,0,4,0,4,0,0,0,0,0,4
+TOAN,10,A,"Đề luyện 2",exam,90,12,4,6,12,7,3,0,0,0,0,22
+TOAN,10,B,"Chữa mô hình hóa",review,30,1,1,2,0,2,0,0,2,2,0,4
+TOAN,11,A,"Đề luyện 3",exam,90,12,4,6,11,8,3,0,0,0,0,22
+TOAN,11,B,"So sánh ba đề",review,30,2,1,1,1,2,0,1,0,1,0,4
+TOAN,12,A,"Điều kiện và làm tròn",practice,60,1,2,5,1,5,2,0,0,1,0,8
+TOAN,12,B,"Ôn sổ lỗi Toán",practice,60,4,2,2,1,5,0,2,0,1,0,8
+TINHOC,1,A,"Chẩn đoán Tin học ứng dụng",exam,60,24,4,0,24,1,0,3,0,0,0,28
+TINHOC,1,B,"Phân biệt phần chung và THƯD",review,60,6,2,0,6,0,0,2,0,1,0,8
+TINHOC,2,A,"AI và ứng dụng",practice,60,7,1,0,7,0,0,1,0,0,0,8
+TINHOC,2,B,"Đạo đức số và hướng nghiệp",practice,60,7,1,0,6,1,0,1,0,0,0,8
+TINHOC,3,A,"Mạng và thiết bị",practice,60,7,1,0,6,0,0,0,2,0,0,8
+TINHOC,3,B,"Kết nối an toàn",practice,60,7,1,0,6,0,0,0,2,0,0,8
+TINHOC,4,A,"Cấu trúc HTML",practice,60,6,2,0,6,0,0,2,0,0,0,8
+TINHOC,4,B,"CSS và kết quả hiển thị",practice,60,6,2,0,6,0,0,2,0,0,0,8
+TINHOC,5,A,"Bảng, khóa và quan hệ",practice,60,6,2,0,0,0,0,0,8,0,0,8
+TINHOC,5,B,"Truy vấn SQL",practice,60,6,2,0,3,0,0,0,5,0,0,8
+TINHOC,6,A,"Đề giữa lộ trình THƯD",exam,60,24,4,0,24,1,0,3,0,0,0,28
+TINHOC,6,B,"Xác định hai kỹ năng cần bù",review,60,6,2,0,6,0,0,2,0,1,0,8
+TINHOC,7,A,"Tình huống cơ sở dữ liệu",practice,60,6,2,0,7,1,0,0,0,0,0,8
+TINHOC,7,B,"Kiểm tra kết quả truy vấn",practice,60,6,2,0,5,1,0,0,2,4,0,8
+TINHOC,8,A,"Tạo sản phẩm số và trang web",practice,60,6,2,0,6,0,0,2,0,0,0,8
+TINHOC,8,B,"Đúng/Sai tình huống THƯD",practice,60,0,8,0,1,0,0,7,0,0,0,8
+TINHOC,9,A,"Đề luyện 1",exam,60,24,4,0,24,1,0,3,0,0,0,28
+TINHOC,9,B,"Rà phần chung",review,60,7,1,0,5,0,0,1,2,1,0,8
+TINHOC,10,A,"Đề luyện 2",exam,60,24,4,0,24,1,0,3,0,0,0,28
+TINHOC,10,B,"Chữa hai câu riêng THƯD",review,60,0,8,0,0,2,0,6,0,0,0,8
+TINHOC,11,A,"Đề luyện 3",exam,60,24,4,0,17,8,0,3,0,0,0,28
+TINHOC,11,B,"So sánh ba đề",review,60,6,2,0,6,0,0,2,0,1,0,8
+TINHOC,12,A,"Tình huống dễ nhầm",practice,60,6,2,0,6,1,0,1,0,0,0,8
+TINHOC,12,B,"Ôn sổ lỗi Tin học",practice,60,6,2,0,6,0,0,2,0,1,0,8

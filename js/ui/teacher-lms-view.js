@@ -710,6 +710,7 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
   });
 
   document.getElementById('exam-subject-select')?.addEventListener('change', () => {
+    if (blueprintRows.some(r => r.track)) blueprintRows = [];
     blueprintDraftItems = [];
     renderBlueprintDraftPreview();
     populateTeacherScopeSelects().catch((err) => console.warn('[ai-ui] Lỗi nạp chuyên đề:', err));
@@ -761,15 +762,25 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
 
     if (btn) btn.disabled = true;
     try {
-      let finalKeys = blueprintDraftItems.map((it) => it.question.key);
-      if (!finalKeys.length) {
+      let finalItems = blueprintDraftItems;
+      if (!finalItems.length) {
         const draft = await buildExamDraftFromBlueprint({
           subjectId: subjEl?.value || 'toan',
           rows: blueprintRows,
           allowAdjacentFallback: fallbackEl ? fallbackEl.checked : true,
         });
-        finalKeys = draft.items.map((it) => it.question.key);
+        finalItems = draft.items;
       }
+      if (blueprintRows.some(row => row.track)) {
+        const { trackOf } = await import('../roadmap/core.js');
+        const items = finalItems.map(it => it.question);
+        if (subjEl.value !== 'tinhoc' || items.length !== 28 || items.filter(q => q.part === 1).length !== 24 ||
+            ['common','THUD'].some(track => items.filter(q => trackOf(q) === track).length !== 2)) {
+          toastFn('Mẫu Tin cần đủ 24 câu trắc nghiệm, 2 câu chung và 2 câu THƯD. Hãy tạo lại bản nháp.', 'warning');
+          return;
+        }
+      }
+      const finalKeys = finalItems.map(it => it.question.key);
 
       const scoreVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('exam-score-visibility'));
       const answerVisEl = /** @type {HTMLSelectElement|null} */ (document.getElementById('exam-answer-visibility'));
@@ -1367,7 +1378,21 @@ function applyBlueprintPreset(presetKey) {
   const t1 = cachedTeacherTopics[1]?.id || t0;
   const t2 = cachedTeacherTopics[2]?.id || '';
 
-  if (presetKey === 'thpt_khtn') {
+  if (presetKey === 'thpt_tin') {
+    const select = document.getElementById('exam-subject-select');
+    if (select.value !== 'tinhoc') {
+      select.value = 'tinhoc';
+      select.dispatchEvent(new Event('change'));
+    }
+    blueprintDraftItems = [];
+    if (durEl) durEl.value = '50';
+    blueprintRows = [
+      createBlueprintRow({ topicId: '', part: 1, NB: 10, TH: 8, VD: 6, VDC: 0 }),
+      ...['common', 'THUD'].map(track => ({
+        ...createBlueprintRow({ topicId: '', part: 2, NB: 0, TH: 1, VD: 1, VDC: 0 }), track,
+      })),
+    ];
+  } else if (presetKey === 'thpt_khtn') {
     if (durEl) durEl.value = '50';
     blueprintRows = [
       createBlueprintRow({ topicId: t0, part: 1, NB: 4, TH: 3, VD: 2, VDC: 0 }),
@@ -1463,7 +1488,8 @@ async function renderBlueprintRowsTable() {
         </select>
       </td>
       <td>
-        <select data-bp-field="part" aria-label="Phần thi dòng ${idx + 1}">
+        ${row.track === 'common' ? 'Phần chung' : row.track === 'THUD' ? 'THƯD' : ''}
+        <select ${row.track ? 'disabled' : ''} data-bp-field="part" aria-label="Phần thi dòng ${idx + 1}">
           <option value="1">Phần I · MCQ</option>
           <option value="2">Phần II · Đ/S</option>
           <option value="3">Phần III · Ngắn</option>

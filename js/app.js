@@ -93,6 +93,9 @@ import {
 let explicitLoginPending = false;
 /** Chống race condition khi đổi tài khoản nhanh trong `handleAuthStateChange` */
 let authEpoch = 0;
+let roadmap;
+globalThis.LT9_API ??= '';
+globalThis.LT9_VAPID ??= '';
 let historyRenderSeq = 0;
 /** Hoãn reload bản cập nhật SW nếu người dùng đang làm bài hoặc soạn đề */
 let pendingSwReload = false;
@@ -441,6 +444,12 @@ function registerServiceWorker() {
 async function handleAuthStateChange(fbUser) {
   const loader = document.getElementById('app-loader');
   const myEpoch = ++authEpoch;
+  // Do not leave lock-screen notifications linked to a different signed-in user.
+  if (navigator.serviceWorker?.controller) {
+    navigator.serviceWorker.controller.postMessage({ type:'LT9_ACCOUNT', uid:fbUser?.uid || null });
+  }
+  roadmap?.dispose();
+  roadmap = null;
 
   if (!fbUser) {
     explicitLoginPending = false;
@@ -518,6 +527,11 @@ async function handleAuthStateChange(fbUser) {
   if (myEpoch !== authEpoch) return;
   hideLoader(loader);
   if (initialScreen === 'home') applyPendingDeepLinkIfAny();
+  if (globalThis.LT9_ENABLED !== false) {
+    import('./roadmap/ui.js').then(({ mount }) => {
+      if (myEpoch === authEpoch) roadmap = mount(fbUser, loadQuestions, startQuiz);
+    }).catch(() => console.warn('Chưa tải được Lộ trình 9+'));
+  }
 
   // Chạy ngầm: đồng bộ trạng thái bài đã làm từ progressSummary, đồng bộ 1-read Overlay Manifest, đẩy hàng đợi offline & dọn lịch sử > 365 ngày
   refreshSubjects(myEpoch);
@@ -839,6 +853,7 @@ function bindAuthEvents() {
     if (!ok) return;
 
     try {
+      await roadmap?.unlink().catch(() => {});
       await logout();
       if (!userTouchedLoginForm) resetLoginFormState();
       clearSessionCachesOnLogout();

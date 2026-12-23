@@ -681,3 +681,5 @@ export default {
     }
   },
 };
+
+export { verifyFirebaseIdToken, isAllowedOrigin, buildCorsHeaders };

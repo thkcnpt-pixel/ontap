@@ -1,0 +1,7 @@
+{
+  "name": "ontap-lt9",
+  "main": "lt9.js",
+  "compatibility_date": "2026-12-02",
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": { "FIREBASE_PROJECT_ID": "thkc-project", "LT9_SEND": "false" }
+}

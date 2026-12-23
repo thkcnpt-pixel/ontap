@@ -1,0 +1,43 @@
+﻿subject,part,track,topic,code2025,questions2025,points2025,code2026,questions2026,points2026,delta,source2025
+VATLY,1,Chung,HATNHAN,0243,4 10 15 18,1.0,0214,1 8 15,0.75,-0.25,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,1,Chung,KHI,0243,2 11 12,0.75,0214,4 6 9 17,1.0,0.25,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,1,Chung,NHIET,0243,1 5 8 9 14 16 17,1.75,0214,2 3 11 13 14 18,1.5,-0.25,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,1,Chung,TUTRUONG,0243,3 6 7 13,1.0,0214,5 7 10 12 16,1.25,0.25,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,2,Chung,HATNHAN,0243,2,1.0,0214,3,1.0,0.0,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,2,Chung,KHI,0243,,0.0,0214,1,1.0,1.0,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,2,Chung,NHIET,0243,3,1.0,0214,2,1.0,0.0,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,2,Chung,TUTRUONG,0243,1 4,2.0,0214,4,1.0,-1.0,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,3,Chung,HATNHAN,0243,5 6,0.5,0214,1 2,0.5,0.0,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,3,Chung,KHI,0243,3 4,0.5,0214,3 4,0.5,0.0,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+VATLY,3,Chung,TUTRUONG,0243,1 2,0.5,0214,5 6,0.5,0.0,https://caodangyhanoi.edu.vn/de-thi-chinh-thuc-mon-vat-ly-ky-thi-tot-nghiep-thpt-nam-2025/
+TOAN,1,Chung,DSTC,0101,6 10,0.5,0102,5 6 7 10,1.0,0.5,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,1,Chung,HHKG,0101,1 2 12,0.75,0102,1,0.25,-0.5,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,1,Chung,HHTD,0101,4 9,0.5,0102,3,0.25,-0.25,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,1,Chung,HSDH,0101,11,0.25,0102,2 12,0.5,0.25,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,1,Chung,LUONGGIAC,0101,7,0.25,0102,,0.0,-0.25,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,1,Chung,NHTP,0101,5 8,0.5,0102,4 8,0.5,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,1,Chung,THONGKE,0101,3,0.25,0102,11,0.25,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,1,Chung,XSCD,0101,,0.0,0102,9,0.25,0.25,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,2,Chung,HHTD,0101,3,1.0,0102,4,1.0,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,2,Chung,HSDH,0101,1,1.0,0102,2,1.0,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,2,Chung,NHTP,0101,2,1.0,0102,1,1.0,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,2,Chung,XSDK,0101,4,1.0,0102,3,1.0,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,3,Chung,DEM,0101,5,0.5,0102,3,0.5,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,3,Chung,DSTC,0101,3,0.5,0102,5,0.5,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,3,Chung,HHKG,0101,4,0.5,0102,2,0.5,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,3,Chung,NHTP,0101,6,0.5,0102,1,0.5,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,3,Chung,UDTH,0101,2,0.5,0102,4,0.5,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TOAN,3,Chung,XSCD,0101,1,0.5,0102,6,0.5,0.0,https://hs.edu.vn/uploads/thi-thu-2025/e-thi-tn-thpt-toan-2025.pdf
+TINHOC,1,Chung,AI,0526,3 4 14 19,1.0,0525,2 6 13 20,1.0,0.0,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,1,Chung,CSDL,0526,,0.0,0525,10 17,0.5,0.5,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,1,Chung,DAODUC,0526,6 10 12,0.75,0525,7 9 19,0.75,0.0,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,1,Chung,DONVI,0526,,0.0,0525,3,0.25,0.25,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,1,Chung,HUONGNGHIEP,0526,8 13 20,0.75,0525,21 22 23 24,1.0,0.25,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,1,Chung,LAPTRINH,0526,17 18,0.5,0525,8 12 16,0.75,0.25,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,1,Chung,MANG,0526,11 15 21 23,1.0,0525,4 15,0.5,-0.5,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,1,Chung,WEB,0526,1 2 5 7 9 16 22 24,2.0,0525,1 5 11 14 18,1.25,-0.75,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,2,Chung,CSDL,0526,2,1.0,0525,,0.0,-1.0,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,2,Chung,MANG,0526,1,1.0,0525,2,1.0,0.0,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,2,Chung,WEB,0526,,0.0,0525,1,1.0,1.0,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,2,THUD,CSDL,0526,6,1.0,0525,5,1.0,0.0,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf
+TINHOC,2,THUD,WEB,0526,5,1.0,0525,6,1.0,0.0,https://navi.edu.vn/thu-vien/wp-content/uploads/2025/06/de-thi-tot-nghiep-thpt-mon-tin-hoc-nam-2025.pdf

@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.10.10';
+const CACHE_VERSION = 'thkc-quiz-v5.10.17';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -38,6 +38,16 @@ const CORE_SHELL_ASSETS = [
 
   // JS Core
   './js/app.js',
+  './css/lt9.css',
+  './js/roadmap/ui.js',
+  './js/roadmap/pilot.js',
+  './js/roadmap/exam-ui.js',
+  './js/roadmap/calendar.js',
+  './js/services/classroom.service.js',
+  './js/services/exam-ingest.service.js',
+  './js/roadmap/core.js',
+  './js/roadmap/lessons.js',
+  './js/roadmap/sync.js',
   './js/core/firebase.js',
   './js/core/router.js',
   './js/core/state.js',
@@ -88,7 +98,6 @@ const CORE_SHELL_ASSETS = [
 /** Tải tối đa hai tệp bổ trợ cùng lúc. Lỗi từng tệp không làm hỏng cài đặt. */
 const OPTIONAL_PRECACHE_ASSETS = [
   './js/services/knowledge-graph.service.js',
-  './js/services/classroom.service.js',
   './js/services/difficulty-rubric.service.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -174,6 +183,19 @@ self.addEventListener('install', (event) => {
 
 let warming;
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'LT9_ACCOUNT') {
+    event.waitUntil((async () => {
+      if (!await caches.has('lt9-device')) return;
+      const cache = await caches.open('lt9-device');
+      const key = new URL('lt9-owner', self.registration.scope);
+      const owner = await cache.match(key);
+      if (owner && await owner.text() !== event.data.uid) await cache.delete(key);
+      const visible = await self.registration.getNotifications();
+      for (const n of visible) {
+        if (n.data?.type === 'lt9' && n.data.uid !== event.data.uid) n.close();
+      }
+    })());
+  }
   if (event.data?.type === 'SCREEN_READY') {
     warming ??= Promise.all([caches.open(STATIC_CACHE), caches.open(RUNTIME_CACHE)])
       .then(([cache, runtime]) => warmAssets(cache, TEACHER_ASSETS, runtime))
@@ -194,7 +216,7 @@ self.addEventListener('activate', (event) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE && key !== BANK_CACHE)
+          .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE && key !== BANK_CACHE && key !== 'lt9-device')
           .map((key) => caches.delete(key))
       );
       await self.clients.claim();
@@ -342,3 +364,37 @@ async function handleNavigationRequest(request) {
     );
   }
 }
+
+self.addEventListener('push', event => {
+  const data = event.data?.json()?.data;
+  if (data?.type !== 'lt9') return;
+  event.waitUntil((async () => {
+    const cache = await caches.open('lt9-device');
+    if (await (await cache.match(new URL('lt9-owner', self.registration.scope)))?.text() !== data.uid) return;
+    const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const active = tabs.find(tab => tab.visibilityState === 'visible');
+    if (active) return active.postMessage(data);
+    await self.registration.showNotification(data.title, { body: data.body, tag: data.tag, data });
+  })());
+});
+
+self.addEventListener('notificationclick', event => {
+  const data = event.notification.data;
+  if (data?.type !== 'lt9') return;
+  event.notification.close();
+  const url = new URL('./', self.registration.scope);
+  event.waitUntil((async () => {
+    const cache = await caches.open('lt9-device');
+    const owner = await cache.match(new URL('lt9-owner', self.registration.scope));
+    if (!owner || await owner.text() !== data.uid) return;
+    const windows = await self.clients.matchAll({ type: 'window' });
+    const tab = windows.find(w => w.url.startsWith(self.registration.scope));
+    if (tab) {
+      await tab.focus();
+      tab.postMessage(data);
+      return;
+    }
+    url.hash = new URLSearchParams({ lt9:data.sessionId, uid:data.uid }).toString();
+    return self.clients.openWindow(url.href);
+  })());
+});

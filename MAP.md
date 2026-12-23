@@ -12,6 +12,7 @@
 
 ## Modules
 - `js/ui/preferences.js`, `css/preferences.css` — cài đặt thiết bị, hồ sơ, giao diện, bộ đếm học. `js/ui/study-audio.js` — Web Audio và thư viện IndexedDB riêng. Cả hai khởi tạo từ `js/ui/settings-modal.js`.
+- `js/roadmap/` (`core`, `lessons`, `pilot`, `ui`, `exam-ui`, `calendar`, `sync`), `css/lt9.css` — Lộ trình 9+ THPT 2027 (lịch 12 tuần, Hồ sơ 3.0, chuỗi lửa, phân trang lưu dài hạn, thi đề kín).
 - js/core/: ai-config, dom, firebase, router, state, storage
 - js/quiz/: controller, grader, renderer, shuffle
 - js/services/: auth, classroom, data, history, profile, offline, audit, ai-diagnostic,
@@ -20,7 +21,7 @@
   student-ai-view, teacher-analytics-azota, teacher-gradebook, teacher-lms-view, teacher-print-studio
 - css/: variables, base, layout, components (84KB), teacher
 - design-system/MASTER.md + pages/*.md (UI rules, small)
-- cloudflare-worker/: gemini-proxy.js, wrangler.jsonc (KV AI_CACHE_KV; secret GEMINI_API_KEY on Worker)
+- cloudflare-worker/: gemini-proxy.js, wrangler.jsonc (KV AI_CACHE_KV; secret GEMINI_API_KEY on Worker); `lt9.js`, `lt9-model.js`, `lt9-store.js`, `lt9-exam.js`, `lt9.jsonc` (Worker riêng Lộ trình 9+)
 
 ## Configs
 - firebase.json, .firebaserc, manifest.json, wrangler.jsonc, .specify/ + .agents/skills (speckit)

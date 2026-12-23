@@ -94,3 +94,8 @@
 2026-12-20 20:49 | CH-02 | TEST WEB PASS | Chrome fixture GV/HS 390/1440, hoàn tác, lưu, tải lại giữ ảnh và hồ sơ
 2026-12-20 20:54 | CH-02 | TEST WEB PASS 65f50fd948d463fae3a9170c | Giao diện và chữ, Chrome 390/1200, kéo 25px, reset 17/18px
 2026-12-20 20:58 | CH-02 | TEST WEB | fe67e09a57d3e8b2f44ce94a | Chrome 390/1200, mẫu chung giữ 25px khi chuyển mục
+2026-12-21 22:09 | LT9 | TẠM DỪNG | Code 45×84 + Worker PASS local, Test Code còn lỗi, Web ngắt theo chủ | specs/004-lo-trinh-9-cong/tiep-tuc.md
+2026-12-22 14:08 | LT9 | TIẾP TỤC | v5.10.15 web 390/1440 giả lập, lịch ICS, 57 câu luyện, Drive Đang giải. Đề kín đang biên soạn | specs/004-lo-trinh-9-cong/tiep-tuc.md
+2026-12-22 14:20 | LT9 | Test Code PASS 7daa16dc2a98930ed96d6e6b, 135/135 mô phỏng, 30 lượt r4. Test Web PASS Chrome 390/1440 offline ICS tự nộp. Chặn phát hành 18 đề chờ thẩm định. Chưa deploy. Thời gian tổng, lượt giao/sửa và token N/A do gián đoạn. Xem tiep-tuc.md.
+2026-12-22 15:32 | LT9-P2 | PASS dd8f18a15f65a91b6a6a83d3 | SW v5.10.17, tách trang <950KB (1000 buổi->204KB bit-exact), thẩm định 3 ma trận 2026, +38 câu LT9P02 (95 pilot), rà 18 đề kín r5 BLOCKED
+2026-12-22 16:49 | LT9-R5-APPROVE | XONG | Duyệt 18/18 đề kín r5 theo ủy quyền chủ dự án, đóng gói catalog.json ngoài repo (417KB), audit PASS 18/18 ready, sim PASS 30 lượt, đối chiếu LT9P01 Drive khớp 46/46

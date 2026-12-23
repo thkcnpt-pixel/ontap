@@ -810,12 +810,18 @@ export async function buildExamDraftFromBlueprint({
   const usedIds = new Set();
   const drafted = [];
   const warnings = [];
+  const trackOf = rows.some(row => row?.track)
+    ? (await import('../roadmap/core.js')).trackOf : null;
 
   // Giữ lại các câu giáo viên đã ghim cố định (nếu cùng môn)
   const pinnedCountByCell = new Map();
   (Array.isArray(pinnedItems) ? pinnedItems : []).forEach((it) => {
     if (!it?.question?.id || it.question.subjectId !== subjectId) return;
     if (usedIds.has(it.question.id)) return;
+    if (trackOf) {
+      const row = rows.find(r => r.rowId === it.slot?.rowId);
+      if (!row || row.part !== it.question.part || (row.track && trackOf(it.question) !== row.track)) return;
+    }
     usedIds.add(it.question.id);
     drafted.push({
       question: it.question,
@@ -856,13 +862,13 @@ export async function buildExamDraftFromBlueprint({
       let needed = Math.max(0, requested - alreadyPinned);
       if (needed === 0) continue;
 
-      const primaryPool = (await getCellPool(topicId, lvId, partNum)).filter((q) => !usedIds.has(q.id));
+      const primaryPool = (await getCellPool(topicId, lvId, partNum)).filter((q) => !usedIds.has(q.id) && (!row.track || trackOf(q) === row.track));
       const pickedPrimary = shufflePick(primaryPool, needed);
       pickedPrimary.forEach((q) => {
         usedIds.add(q.id);
         drafted.push({
           question: q,
-          slot: { rowId, topicId, part: partNum, levelId: lvId },
+          slot: { rowId, topicId, part: partNum, levelId: lvId, ...(row.track ? { track: row.track } : {}) },
           pinned: false,
           fallbackUsed: false,
         });
@@ -874,13 +880,13 @@ export async function buildExamDraftFromBlueprint({
         const order = LEVEL_FALLBACK_ORDER[lvId] || ['TH', 'NB', 'VD', 'VDC'];
         for (const altLv of order) {
           if (altLv === lvId || needed <= 0) continue;
-          const altPool = (await getCellPool(topicId, altLv, partNum)).filter((q) => !usedIds.has(q.id));
+          const altPool = (await getCellPool(topicId, altLv, partNum)).filter((q) => !usedIds.has(q.id) && (!row.track || trackOf(q) === row.track));
           const pickedAlt = shufflePick(altPool, needed);
           pickedAlt.forEach((q) => {
             usedIds.add(q.id);
             drafted.push({
               question: q,
-              slot: { rowId, topicId, part: partNum, levelId: lvId },
+              slot: { rowId, topicId, part: partNum, levelId: lvId, ...(row.track ? { track: row.track } : {}) },
               pinned: false,
               fallbackUsed: true,
             });
@@ -889,13 +895,13 @@ export async function buildExamDraftFromBlueprint({
         }
         // Cuối cùng nếu chuyên đề đó hết sạch câu ở Phần này -> bù từ chuyên đề khác cùng Phần & Mức
         if (needed > 0 && topicId) {
-          const widePool = (await getCellPool(null, lvId, partNum)).filter((q) => !usedIds.has(q.id));
+          const widePool = (await getCellPool(null, lvId, partNum)).filter((q) => !usedIds.has(q.id) && (!row.track || trackOf(q) === row.track));
           const pickedWide = shufflePick(widePool, needed);
           pickedWide.forEach((q) => {
             usedIds.add(q.id);
             drafted.push({
               question: q,
-              slot: { rowId, topicId, part: partNum, levelId: lvId },
+              slot: { rowId, topicId, part: partNum, levelId: lvId, ...(row.track ? { track: row.track } : {}) },
               pinned: false,
               fallbackUsed: true,
             });
@@ -937,6 +943,7 @@ export async function swapDraftQuestion({
   allowAdjacentFallback = true,
 }) {
   const excluded = new Set(excludeIds);
+  const trackOf = slot?.track ? (await import('../roadmap/core.js')).trackOf : null;
   const partNum = Number(slot?.part) || 1;
   const topicId = slot?.topicId || null;
   const levelId = slot?.levelId || 'TH';
@@ -945,7 +952,7 @@ export async function swapDraftQuestion({
     topicId,
     levelId,
     parts: [partNum],
-  })).filter((q) => !excluded.has(q.id));
+  })).filter((q) => !excluded.has(q.id) && (!trackOf || trackOf(q) === slot.track));
 
   if (exactPool.length > 0) {
     return { question: shufflePick(exactPool, 1)[0], fallbackUsed: false };
@@ -959,7 +966,7 @@ export async function swapDraftQuestion({
         topicId,
         levelId: altLv,
         parts: [partNum],
-      })).filter((q) => !excluded.has(q.id));
+      })).filter((q) => !excluded.has(q.id) && (!trackOf || trackOf(q) === slot.track));
       if (altPool.length > 0) {
         return { question: shufflePick(altPool, 1)[0], fallbackUsed: true };
       }

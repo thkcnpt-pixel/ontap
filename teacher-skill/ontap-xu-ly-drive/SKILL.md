@@ -86,10 +86,10 @@ Mỗi câu nguyên hàm, tích phân và ứng dụng tích phân cần tệp GG
 
 ## Lưu và tiếp tục khi gián đoạn
 
-- **Đủ và đã kiểm tra.** Lưu ZIP mang mã đề vào **Đã giải**, đặt questions.json ở gốc cùng cây assets. Xác minh tên, ID, thư mục và liên kết của ZIP trên Drive. Theo quy trình hiện tại, đề gốc ở **Đang giải**. Dùng biên nhận kèm ID đề và ID ZIP để phân biệt với đề đang làm dở.
+- **Đủ và đã kiểm tra.** Lưu ZIP mang mã đề vào **Đã giải**, đặt questions.json ở gốc cùng cây assets. Xác minh tên, ID, thư mục và liên kết của ZIP trên Drive. Sau đó di chuyển chính tệp đề gốc từ **Đang giải** sang **Đã giải**, giữ nguyên ID và nội dung. Đọc lại vị trí theo ID để xác nhận đề đã vào **Đã giải** và rời **Đang giải**. Chỉ báo hoàn tất sau khi xác minh cả ZIP và đề gốc. Ghi liên kết và ID của cả hai trong biên nhận. Không đưa đề gốc vào thùng rác.
 - **Đề lỗi hoặc gói chưa đạt.** Nếu thiếu dữ kiện, lời giải còn nghi vấn, JSON lỗi, thiếu GGB hoặc không thể tạo gói thật, chuyển cùng ID đề đã nhận sang **Cần kiểm tra**, xác minh lại và lưu kèm bản nháp nếu có. Tạo tài liệu riêng “<mã đề> – Báo cáo lỗi” trong thư mục đó. Ghi liên kết và ID đề, trang, phần, câu hoặc bước bị lỗi, dữ kiện còn thiếu và cách khắc phục. Phân biệt thiếu dữ kiện của đề với giới hạn tạo tệp của phiên.
 - **Lỗi khi ghi Drive.** Tra lại đích trước khi thử lại. Nếu chưa rõ tệp đã được lưu hay chưa, dừng để tránh tạo trùng. Nếu bị chặn quyền, trả nội dung còn giữ được trong chat và ghi bước cần tiếp tục. Chỉ ghi nhận thành công với tệp có thật.
-- **Chạy tiếp.** Đối chiếu ID gốc với biên nhận, vị trí hiện tại và kết quả đã có. Nếu đã có gói đạt cho đúng lần xử lý, trả liên kết cũ. Nếu đã có báo cáo, chỉ hoàn tất phần thiếu. Nếu đề còn ở Đang giải, chỉ tiếp tục khi xác nhận được đây là lượt dở của người dùng. Trường hợp trùng tên nhưng khác đề, dùng hậu tố ngày giờ cho tệp mới. Không ghi đè hay tạo lại bản đã có.
+- **Chạy tiếp.** Đối chiếu ID gốc với biên nhận, vị trí hiện tại và kết quả đã có. Nếu đã xác minh gói đạt thuộc đúng đề nhưng tệp gốc còn ở **Đang giải**, dùng lại ZIP và hoàn tất bước di chuyển, không giải hoặc tạo ZIP lần nữa. Nếu bước chuyển đề bị từ chối, báo “Đã lưu kết quả, còn phải chuyển đề gốc” cùng liên kết và vị trí đã xác minh. Nếu chưa xác định được gói cũ thuộc đề nào, dừng và báo để tránh chuyển nhầm. Nếu đã có báo cáo, chỉ hoàn tất phần thiếu. Trường hợp trùng tên nhưng khác đề, dùng hậu tố ngày giờ cho tệp mới. Không ghi đè hay tạo lại bản đã có.
 
 ## Trả lời người dùng
 

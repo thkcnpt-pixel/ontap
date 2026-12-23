@@ -1,0 +1,74 @@
+#lt9-open {
+  width: 100%; margin-bottom: var(--sp-3); min-height: 44px;
+  color: var(--c-primary-text); background: var(--c-primary-soft);
+}
+#lt9 {
+  box-sizing: border-box; margin: auto; padding: 0; width: min(960px, 96vw);
+  max-height: 92dvh; color: var(--c-text); background: var(--c-bg);
+  border: 1px solid var(--c-border-strong); border-radius: var(--radius-lg);
+  overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+}
+#lt9::backdrop { background: var(--c-overlay); }
+#lt9 header, #lt9 .lt-row { display:flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; }
+#lt9 header {
+  position:sticky; top:0; z-index:1; background:var(--c-bg-elevated);
+  padding:var(--sp-2) var(--sp-4); justify-content:space-between;
+}
+#lt9 main, #lt9 article { display:grid; gap:var(--sp-3); padding:var(--sp-4); min-width:0; align-content:start; }
+#lt9 article { background:var(--c-surface); border:1px solid var(--c-border); border-radius:var(--radius-md); }
+#lt9 .lt-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); gap:var(--sp-3); }
+#lt9 h2, #lt9 h3, #lt9 p { margin:0; font-size:var(--fs-base); }
+#lt9 h2 { font-size:var(--fs-lg); }
+#lt9 b { color:var(--c-primary-text); }
+#lt9 :is(input,select,summary,label,button), #lt9-result { min-height:44px; }
+#lt9 :is(input,select) { color:inherit; background:var(--c-bg-elevated); border:1px solid var(--c-border-strong); border-radius:var(--radius-sm); padding:var(--sp-2); min-width:0; font-size:var(--fs-base); }
+#lt9 label { display:flex; align-items:center; gap:var(--sp-2); flex-wrap:wrap; }
+#lt9 summary { cursor:pointer; padding:var(--sp-2) 0; }
+#lt9 :focus-visible { outline:2px solid var(--c-primary-text); outline-offset:2px; }
+#lt9 progress { width:100%; accent-color:var(--c-primary); }
+#lt9 details article { margin-top:var(--sp-2); }
+#lt9 button { white-space:normal; }
+#lt9 [role=alert]:empty { display:none; }
+#lt9 .lt-exam { display:grid; gap:var(--sp-4); }
+#lt9 .lt-exam img { max-width:100%; height:auto; }
+#lt9 .lt-exam fieldset { min-width:0; border:1px solid var(--c-border); }
+#lt9 .lt-exam label { cursor:pointer; min-height:48px; }
+#lt9 .lt-exam input[type=text] { width:100%; }
+#lt9 .lt-exam input[type=radio] { flex-shrink:0; accent-color:var(--c-primary); }
+#lt9 [role=timer] { font-variant-numeric:tabular-nums; font-weight:var(--fw-bold); }
+#lt9 .katex-display { overflow-x:auto; }
+#lt9 .lt-course { gap:var(--sp-2); padding:var(--sp-3); }
+#lt9 .lt-heading, #lt9 .lt-course-actions {
+  display:flex; align-items:center; justify-content:space-between;
+  flex-wrap:wrap; gap:var(--sp-2);
+}
+#lt9 .lt-heading small {
+  border-radius:var(--radius-full); color:var(--c-primary-text);
+  background:var(--c-primary-soft); padding:var(--sp-1) var(--sp-2);
+}
+#lt9 .lt-course-actions details[open] { flex-basis:100%; }
+#lt9 .lt-course-actions details p { padding-block:var(--sp-2); border-top:1px solid var(--c-border); }
+#lt9 .lt-course-actions button { min-width:100px; }
+#lt9 .lt-fire {
+  padding:var(--sp-3); border-radius:var(--radius-md);
+  background:var(--c-warning-soft); color:var(--c-warning);
+}
+#lt9 .lt-fire small { margin-left:auto; color:var(--c-text); }
+#lt9 main > small { color:var(--c-text-muted); }
+#lt9 main > small:empty { display:none; }
+#lt9 .lt-today article {
+  background:linear-gradient(115deg,var(--c-primary-soft),var(--c-surface));
+  border-color:var(--c-primary-ring);
+}
+#lt9 .lt-today h3 { font-size:var(--fs-lg); }
+#lt9 .lt-today .btn--primary { flex-grow:1; }
+#lt9 header [role=status] { flex-basis:100%; color:var(--c-warning); }
+#lt9 :is(main,article,.lt-exam) { grid-template-columns:minmax(0,1fr); }
+#lt9 :is(p,legend,label) .katex { max-width:100%; overflow-x:auto; overflow-y:hidden; }
+@media (max-width:480px) {
+  #lt9 main { padding:var(--sp-3); gap:var(--sp-2); }
+  #lt9 .lt-fire { padding:var(--sp-2); }
+  #lt9 .lt-heading small { font-size:var(--fs-xs); }
+  #lt9 .lt-course-actions summary { display:list-item; font-size:var(--fs-sm); }
+}
+#lt9 :is(.lt-exam,article) :is(p,legend,label), .question-card__body { white-space:pre-wrap; }
