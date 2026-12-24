@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.10.18';
+const CACHE_VERSION = 'thkc-quiz-v5.10.20';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -78,6 +78,7 @@ const CORE_SHELL_ASSETS = [
   './js/ui/settings-modal.js',
   './js/ui/geogebra-modal.js',
   './js/ui/ai-lms-dashboard.js',
+  './js/ui/streak.js',
   './js/ui/student-ai-view.js',
   './js/ui/theme.js',
   './js/ui/guide-modal.js',

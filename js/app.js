@@ -80,6 +80,7 @@ import { initSettingsModal, syncStep3InlineSettingsUI } from './ui/settings-moda
 import { initGeoGebraModal } from './ui/geogebra-modal.js';
 import { initThemeToggle } from './ui/theme.js';
 import { initGuideModal } from './ui/guide-modal.js';
+import { initStreakUI, hydrateStreak, resetStreakUI } from './ui/streak.js';
 import {
   initAiLmsDashboard,
   syncRoleModeUI,
@@ -238,6 +239,17 @@ function bootstrap() {
   captureDeepLinkParams();
   initInAppBrowserBanner();
   initStudentHomeTabs();
+  initStreakUI({
+    showToast,
+    onPractice: () => {
+      goToWizardStep(1, { pushHistory: false });
+      setStudentHomeTab('practice');
+    },
+    onOpenLT9: () => {
+      const lt9Btn = document.getElementById('lt9-open');
+      if (lt9Btn && !lt9Btn.hidden) lt9Btn.click();
+    },
+  });
   registerServiceWorker();
 
   // 1) Khởi tạo Router & quyền truy cập màn hình
@@ -455,6 +467,7 @@ async function handleAuthStateChange(fbUser) {
 
   if (!fbUser) {
     explicitLoginPending = false;
+    resetStreakUI();
     clearSessionCachesOnLogout();
     resetSession();
     const joinNameInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-student-fullname'));
@@ -511,6 +524,7 @@ async function handleAuthStateChange(fbUser) {
   if (shouldTouch) touchLastLogin(user);
 
   hydrateAiModel(profileData?.aiModel || null);
+  hydrateStreak(user.uid, { progressSummary: profileData?.progressSummary || null });
   syncUserIdentityUI();
   syncRoleModeUI();
   syncStep3InlineSettingsUI();

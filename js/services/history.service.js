@@ -31,6 +31,13 @@ import {
   withTimeout,
   isOnline,
 } from './offline.service.js';
+import {
+  formatLocalDay,
+  getStreakCloudPayload,
+  ingestProgressSummaryForStreak,
+  ingestStreakDays,
+  markStreakCloudSynced,
+} from '../ui/streak.js';
 
 const RETENTION_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -179,26 +186,43 @@ async function writeRemote(record, uid) {
     syncedAt: serverTimestamp(),
   });
 
-  // Gộp cập nhật tóm tắt tiến độ vào cùng 1 writeBatch (tiết kiệm 1 round-trip & atomic)
+  // Gộp cập nhật tóm tắt tiến độ + chuỗi lửa _streak vào cùng 1 writeBatch (tiết kiệm 1 round-trip & atomic)
+  const totalNum = Number(record.total) || 0;
+  const unansweredNum = Number(record.unanswered ?? 0);
+  if (totalNum > 0 && unansweredNum < totalNum && Number(createdAt) > 0) {
+    const dayStr = formatLocalDay(Number(createdAt));
+    if (dayStr) ingestStreakDays(uid, [dayStr], 0);
+  }
   const pKey = inferProgressKeyFromRecord(record);
-  if (pKey) {
+  const streakPayload = getStreakCloudPayload(uid);
+  if (pKey || streakPayload) {
+    const summaryPatch = {};
+    if (pKey) {
+      summaryPatch[pKey] = {
+        score: Number(record.score) || 0,
+        correct: Number(record.correct) || 0,
+        total: totalNum,
+        answered: Math.max(0, totalNum - unansweredNum),
+        createdAt: Number(createdAt) || Date.now(),
+      };
+    }
+    if (streakPayload) {
+      summaryPatch._streak = streakPayload;
+    }
     batch.set(
       doc(db, COLLECTIONS.USERS, uid),
       {
-        progressSummary: {
-          [pKey]: {
-            score: Number(record.score) || 0,
-            correct: Number(record.correct) || 0,
-            total: Number(record.total) || 0,
-            createdAt: Number(createdAt) || Date.now(),
-          },
-        },
+        progressSummary: summaryPatch,
         progressUpdatedAt: serverTimestamp(),
       },
       { merge: true }
     );
   }
   await batch.commit();
+  const todayStr = formatLocalDay();
+  if (streakPayload && Array.isArray(streakPayload.days) && todayStr && streakPayload.days.includes(todayStr)) {
+    markStreakCloudSynced(uid, streakPayload.days);
+  }
 }
 
 registerFlusher('history', writeRemote);
@@ -301,12 +325,18 @@ function applyRecordToProgress(rec) {
   if (!key) return;
   const prev = progressMap.get(key);
   const createdAt = Number(rec.createdAt) || 0;
+  const total = Number(rec.total) || 0;
+  const unanswered = Number(rec.unanswered ?? 0);
+  const answered = typeof rec.answered === 'number'
+    ? Math.max(0, Number(rec.answered) || 0)
+    : Math.max(0, total - unanswered);
   // Lưu kết quả của lần làm bài mới nhất (hoặc nếu chưa có)
   if (!prev || createdAt >= (prev.createdAt || 0)) {
     progressMap.set(key, {
       score: Number(rec.score) || 0,
       correct: Number(rec.correct) || 0,
-      total: Number(rec.total) || 0,
+      total,
+      answered,
       createdAt,
     });
   }
@@ -326,16 +356,25 @@ export function hydrateProgressFromSummary(summaryObj) {
       if (v && typeof v.score === 'number') {
         const prev = progressMap.get(k);
         if (!prev || (Number(v.createdAt) || 0) >= (prev.createdAt || 0)) {
-          progressMap.set(k, {
+          const entry = {
             score: Number(v.score) || 0,
             correct: Number(v.correct) || 0,
             total: Number(v.total) || 0,
             createdAt: Number(v.createdAt) || 0,
-          });
+          };
+          if (typeof v.answered === 'number') {
+            entry.answered = Math.max(0, Number(v.answered) || 0);
+          } else if (typeof v.unanswered === 'number') {
+            entry.answered = Math.max(0, entry.total - (Number(v.unanswered) || 0));
+          } else if (prev && Number(v.createdAt) === Number(prev.createdAt) && typeof prev.answered === 'number') {
+            entry.answered = prev.answered;
+          }
+          progressMap.set(k, entry);
         }
       }
     }
     saveProgressToLocal(uid);
+    ingestProgressSummaryForStreak(uid, summaryObj);
   }
 }
 
@@ -390,7 +429,7 @@ export async function syncUserProgress(remoteSummary = null) {
   hydrateProgressFromSummary(remoteSummary);
 
   // Nếu tài khoản đã có dữ liệu trong progressSummary (hoặc local cache), không cần quét 150 docs nữa!
-  if (remoteSummary && Object.keys(remoteSummary).length > 0) {
+  if (remoteSummary && Object.keys(remoteSummary).some((k) => k !== '_streak')) {
     return;
   }
   if (progressMap.size > 0) {
@@ -403,6 +442,8 @@ export async function syncUserProgress(remoteSummary = null) {
   if (progressMap.size > 0 && isOnline()) {
     try {
       const summaryObj = Object.fromEntries(progressMap.entries());
+      const streakPayload = getStreakCloudPayload(uid);
+      if (streakPayload) summaryObj._streak = streakPayload;
       await setDoc(doc(db, COLLECTIONS.USERS, uid), { progressSummary: summaryObj }, { merge: true });
     } catch { /* ignore */ }
   }
@@ -478,6 +519,20 @@ export async function fetchRecentHistory(count = 5) {
     } catch (err) {
       console.warn('[history] Không tải được lịch sử từ mây:', err);
     }
+  }
+
+  const streakDays = [];
+  for (const rec of merged.values()) {
+    const total = Number(rec.total) || 0;
+    const unanswered = Number(rec.unanswered ?? 0);
+    const createdAt = Number(rec.createdAt) || 0;
+    if (total > 0 && unanswered < total && createdAt > 0) {
+      const d = formatLocalDay(createdAt);
+      if (d) streakDays.push(d);
+    }
+  }
+  if (streakDays.length) {
+    ingestStreakDays(uid, streakDays, 0);
   }
 
   return [...merged.values()]

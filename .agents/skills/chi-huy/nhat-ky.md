@@ -106,3 +106,9 @@
 2026-12-23 20:05 | CF-MIGRATE-01 | TEST-WEB | PASS | Chrome 390/1440 cache v5.10.18: T1-T4 đạt (offline 1/24, fallback đề công khai êm, E2E thi kín D1+KV đạt 10/10 lên Mốc 1/3, 0 lộ khóa)
 2026-12-23 20:54 | CF-DEPLOY-01 | XONG | Tạo KV LT9_BANK + D1 ontap-lt9-db (SIN APAC), nạp 18 đề kín r5, deploy ontap-web (1142 tệp) + ontap-lt9 + thkc-gemini-proxy lên *.thkc-ontap.workers.dev PASS
 2026-12-23 21:20 | CF-DNS-LIVE | PASS | Đổi NS iNET->Cloudflare & gắn Custom Domain onluyendevbythkc.click + www vào ontap-web thành công (0 downtime, 0đ Free)
+2026-12-24 20:45 | STREAK-DUO-LT9BAR | XONG | Đưa LT9 ngang 3 tab HS, thêm chuỗi lửa Duolingo đồng bộ _streak | js/ui/streak.js | CẦN THỢ TEST WEB SOI: thanh 4 nút, dialog lửa
+2026-12-24 21:10 | STREAK-DUO-LT9BAR-FIX1 | XONG | Vá 3 ca biên lọc ngày tương lai, khóa syncedDay và answered=0 | js/ui/streak.js, history.service.js | Giữ nguyên HTML/CSS
+
+2026-12-24 21:05 | STREAK-DUO-LT9BAR | TEST-WEB | PASS | 127.0.0.1:8765 v5.10.19: T1-T5 đạt ở 1440x900 & 390x844 (Sáng/Tối), 4 nút ngang hàng, thắp lửa 0->1, dialog 7 ngày, Console sạch
+2026-12-24 21:09 | STREAK-DUO-LT9BAR | TẠM DỪNG | Đã xong Code+Test Web PASS+vá FIX1 3 ca biên (v5.10.20, pass ad85edc7cdf54ef211d4b5e5); tạm dừng giữ hạn mức | Tiếp: Test Code v2 / deploy
+2026-12-24 21:23 | STREAK-DUO-LT9BAR-FIX1 | TEST-CODE | PASS e495c4f097a8ba0ee395bbd0 | SW v5.10.20, lọc ngày >today & khử phình best, khóa syncedDay chuẩn, chặn bài trắng answered=0, khớp rules

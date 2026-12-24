@@ -12,6 +12,7 @@ import { getState, setState, patchState } from '../core/state.js';
 import { navigate, setLeaveGuard } from '../core/router.js';
 import { escapeHtml, renderMathNow, renderSafeRichText, resetMathObserver } from '../core/dom.js';
 import { saveResult } from '../services/history.service.js';
+import { recordStudyActivity } from '../ui/streak.js';
 import { saveSettings } from '../services/profile.service.js';
 import {
   updateAiModelAfterQuiz,
@@ -1273,6 +1274,18 @@ export async function submitQuiz(opts = {}) {
   };
   window.addEventListener('beforeunload', preventEarlyClose);
 
+  const streakUid = getState('user')?.uid || '';
+  const answeredForStreak = Math.max(0, (Number(fullResult.total) || 0) - (Number(fullResult.unanswered) || 0));
+  if (!deferredGrading && streakUid && answeredForStreak > 0) {
+    recordStudyActivity(streakUid, {
+      answeredCount: answeredForStreak,
+      total: fullResult.total,
+      timestamp: fullResult.createdAt,
+      syncCloud: false,
+      toast: true,
+    });
+  }
+
   try {
     // Chạy song song lưu lịch sử cá nhân (chỉ khi đã chấm điểm) & nộp bài vào bảng điểm lớp
     const [historyOutcome, submissionOutcome] = await Promise.allSettled([
@@ -1285,6 +1298,16 @@ export async function submitQuiz(opts = {}) {
 
     const historyOk = historyOutcome.status === 'fulfilled';
     const submissionOk = submissionOutcome.status === 'fulfilled';
+
+    if (deferredGrading && submissionOk && streakUid && answeredForStreak > 0) {
+      recordStudyActivity(streakUid, {
+        answeredCount: answeredForStreak,
+        total: fullResult.total,
+        timestamp: fullResult.createdAt,
+        syncCloud: true,
+        toast: true,
+      });
+    }
 
     if (!historyOk) {
       console.error('[controller] Lỗi lưu lịch sử cá nhân:', historyOutcome.reason);

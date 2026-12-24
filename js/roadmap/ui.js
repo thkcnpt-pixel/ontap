@@ -4,6 +4,7 @@ import { getState } from '../core/state.js';
 import { getSubjectAiProfile } from '../services/ai-diagnostic.service.js';
 import { pilot } from './pilot.js';
 import { syncLT9 } from './sync.js';
+import { recordStudyActivity, syncStreakFromLT9 } from '../ui/streak.js';
 
 const names = { TOAN: 'Toán', VATLY: 'Vật lí', TINHOC: 'Tin học ứng dụng' };
 const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
@@ -53,6 +54,7 @@ export function mount(user, loadQuestions, startQuiz) {
     if (signal.aborted) return;
     if (response.state) state = response.state;
     status = response.status;
+    syncStreakFromLT9(user.uid, state);
     return response;
   }
   function session(s) {
@@ -146,7 +148,7 @@ export function mount(user, loadQuestions, startQuiz) {
       ${status==='conflict'?`<article>Hai thiết bị có lịch khác nhau. Chọn bản muốn giữ.
         ${btn('Giữ bản máy này','local')}${btn('Dùng bản máy chủ','remote')}</article>`:''}
       <div class="lt-row lt-fire"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M12 22a8 8 0 0 0 8-8c0-5-3-8-8-12 0 5-2 7-4 8 0-1-.5-3-1-4-2 3-3 5-3 8a8 8 0 0 0 8 8Z"/><path d="M12 22a3 3 0 0 0 3-3c0-2-1-3-3-5-1 2-3 3-3 5a3 3 0 0 0 3 3Z"/></svg>
-      <strong>Chuỗi lửa ${fire.current} ngày</strong><small>Kỷ lục ${fire.best} ngày</small>
+      <strong>Chuỗi đúng lịch ${fire.current} buổi</strong><small>Kỷ lục ${fire.best} buổi</small>
       ${fire.canRestore?btn('Khôi phục '+fire.previous+' ngày · còn '+fire.remaining+' lượt · đến hết '+dateLabel(engine.addDays(fire.missed,2)),'restore',fire.missed):''}</div>
       ${first ? `${first.date>now()?'<p>Buổi tiếp theo</p>':''}<div class="lt-today">${list(currentSlots,session)}</div>
         ${overdue.length?`<details><summary>Học bù · ${overdue.length} buổi</summary>${list(overdue,session)}</details>`:''}
@@ -293,6 +295,9 @@ export function mount(user, loadQuestions, startQuiz) {
         return sitExam({user,session:s,dialog,signal,show,esc,complete:async (result,display=true)=>{
           const finished = structuredClone(state);
           engine.complete(finished,id,result);
+          if (Number(result?.answered) > 0) {
+            recordStudyActivity(user.uid,{answeredCount:result.answered,total:result.total,date:result.date,syncCloud:true,toast:true});
+          }
           await sync(finished);
           if(signal.aborted || !display || !dialog.open) return;
           if(status==='conflict') return home();
@@ -341,6 +346,9 @@ export function mount(user, loadQuestions, startQuiz) {
     async function finish(reviewed) {
       const next = structuredClone(state);
       engine.complete(next,s.id,{...submission,reviewed});
+      if ((exam && submission.answered > 0) || (reviewed && submission.answered === submission.total)) {
+        recordStudyActivity(user.uid,{answeredCount:submission.answered,total:submission.total,date:submission.date,syncCloud:true,toast:true});
+      }
       await sync(next);
       result.onclick = home;
       result.textContent = 'Lộ trình 9+';
@@ -349,7 +357,7 @@ export function mount(user, loadQuestions, startQuiz) {
         const upcoming = sorted(state).find(x=>x.subject===s.subject);
         const p = engine.profile(state,s.subject);
         show('Đã hoàn thành · '+names[s.subject],`<article>
-          <b>Chuỗi lửa ${engine.streak(state,now()).current} ngày</b>
+          <b>Chuỗi đúng lịch ${engine.streak(state,now()).current} buổi</b>
           <p>${esc(p.priority)}</p>
           ${upcoming?`<p>Buổi tiếp theo · ${dateLabel(upcoming.date)} lúc ${esc(upcoming.time)}</p>${btn('Chọn giờ ôn lại','move',upcoming.id)}`:''}
           ${btn('Xem tiến độ','home','',true)}</article>`);
@@ -394,8 +402,19 @@ export function mount(user, loadQuestions, startQuiz) {
   },{signal});
   window.addEventListener('lt9-submit',submitted,{signal});
   window.addEventListener('online',()=>guarded(async()=>{await sync(); if(dialog.open && !dialog.querySelector('form')) home();}),{signal});
+  function setEntryReminder(active) {
+    if (!entry) return;
+    const on = Boolean(active);
+    const dot = entry.querySelector('.lt9-tab-btn__dot');
+    if (dot) dot.hidden = !on;
+    entry.classList.toggle('has-reminder', on);
+    const label = on ? 'Lộ trình 9+ · Có nhắc học' : 'Lộ trình 9+ · 12 tuần';
+    entry.title = label;
+    entry.setAttribute('aria-label', label);
+  }
+  setEntryReminder(false);
   entry.hidden = false;
-  entry.onclick = ()=>guarded(async()=>{ entry.textContent='Lộ trình 9+ · 12 tuần'; await sync(); home(); });
+  entry.onclick = ()=>guarded(async()=>{ setEntryReminder(false); await sync(); home(); });
   // A fragment stays on the device and never reaches the hosting server.
   // Fall back to an in-page reminder without polling Firestore or waking hidden tabs.
   // With Web Push registered the service worker already routes to one visible tab.
@@ -421,7 +440,7 @@ export function mount(user, loadQuestions, startQuiz) {
       if (localStorage.getItem(key)===stamp) return;
       localStorage.setItem(key,stamp);
       if (dialog.open) {
-        entry.textContent='Lộ trình 9+ · Có nhắc học';
+        setEntryReminder(true);
         return;
       }
       notice(row.id);
@@ -434,7 +453,7 @@ export function mount(user, loadQuestions, startQuiz) {
   const route = new URLSearchParams(location.hash.slice(1));
   function notice(id) {
     if(document.body.dataset.screen==='quiz' || dialog.querySelector('.lt-exam')) {
-      entry.textContent = 'Lộ trình 9+ · Có nhắc học';
+      setEntryReminder(true);
       return;
     }
     guarded(async()=>{
@@ -457,6 +476,7 @@ export function mount(user, loadQuestions, startQuiz) {
       controller.abort();
       dialog.close();
       dialog.replaceChildren();
+      setEntryReminder(false);
       entry.hidden = result.hidden = true;
       entry.onclick = result.onclick = null;
     }

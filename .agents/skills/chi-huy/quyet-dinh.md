@@ -52,3 +52,5 @@
 2026-12-22 | Bẫy mới LT9 | Kiểm đường dẫn kho chữ thường. Chấm Đ/S theo bốn ý, kiểm khóa sau đảo lựa chọn. Dùng giờ máy chủ cho hạn thi và giữ xuống dòng mã nguồn.
 2026-12-22 | Bẫy mới LT9-P2 | Phân trang compact() chỉ tách tiền tố cũ hơn các buổi giữ lại và giữ attemptArchive để thu hồi mốc đề lộ; nhánh giờ yên lặng deliver() cũng phải kẹp sent.slice(-500).
 2026-12-23 | Bẫy mới CF-MIGRATE | Workers Static Assets phải tắt html_handling:"none" kèm _redirects "/ /index.html 200" để tránh redirect 307 phá precache SW; KV get() trả chuỗi khác R2 .json(); CAS D1 tách trang phải ràng WHERE EXISTS với nextStamp.
+
+2026-12-24 | Bẫy mới STREAK-DUO-LT9BAR | Chuỗi ngày học phải lọc ngày tương lai (>today) do lệch đồng hồ; chỉ đánh dấu syncedDay=today khi payload thực sự chứa hôm nay (tránh khóa sớm khi flush bài offline hôm qua).

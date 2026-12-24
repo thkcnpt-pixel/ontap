@@ -17,7 +17,7 @@
 - js/quiz/: controller, grader, renderer, shuffle
 - js/services/: auth, classroom, data, history, profile, offline, audit, ai-diagnostic,
   difficulty-rubric, exam-ingest, exam-print, knowledge-graph, question-harvester (all >25KB except auth/audit/offline/difficulty-rubric)
-- js/ui/: accordion, swipe, theme, smart-header, modals (settings/guide/geogebra), ai-lms-dashboard,
+- js/ui/: accordion, swipe, theme, smart-header, modals (settings/guide/geogebra), streak (chuỗi lửa học tập), ai-lms-dashboard,
   student-ai-view, teacher-analytics-azota, teacher-gradebook, teacher-lms-view, teacher-print-studio
 - css/: variables, base, layout, components (84KB), teacher
 - design-system/MASTER.md + pages/*.md (UI rules, small)
