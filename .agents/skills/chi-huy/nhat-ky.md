@@ -112,3 +112,4 @@
 2026-12-24 21:05 | STREAK-DUO-LT9BAR | TEST-WEB | PASS | 127.0.0.1:8765 v5.10.19: T1-T5 đạt ở 1440x900 & 390x844 (Sáng/Tối), 4 nút ngang hàng, thắp lửa 0->1, dialog 7 ngày, Console sạch
 2026-12-24 21:09 | STREAK-DUO-LT9BAR | TẠM DỪNG | Đã xong Code+Test Web PASS+vá FIX1 3 ca biên (v5.10.20, pass ad85edc7cdf54ef211d4b5e5); tạm dừng giữ hạn mức | Tiếp: Test Code v2 / deploy
 2026-12-24 21:23 | STREAK-DUO-LT9BAR-FIX1 | TEST-CODE | PASS e495c4f097a8ba0ee395bbd0 | SW v5.10.20, lọc ngày >today & khử phình best, khóa syncedDay chuẩn, chặn bài trắng answered=0, khớp rules
+2026-12-24 22:18 | CF-CI-FIX-01 | XONG | Lọc diff chỉ deploy Worker/D1 khi cloudflare-worker/ hoặc lt9-schema.sql đổi + thêm --yes cho d1 execute | .github/workflows/deploy-worker.yml | Push main sẽ xanh

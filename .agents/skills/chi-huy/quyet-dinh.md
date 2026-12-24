@@ -54,3 +54,4 @@
 2026-12-23 | Bẫy mới CF-MIGRATE | Workers Static Assets phải tắt html_handling:"none" kèm _redirects "/ /index.html 200" để tránh redirect 307 phá precache SW; KV get() trả chuỗi khác R2 .json(); CAS D1 tách trang phải ràng WHERE EXISTS với nextStamp.
 
 2026-12-24 | Bẫy mới STREAK-DUO-LT9BAR | Chuỗi ngày học phải lọc ngày tương lai (>today) do lệch đồng hồ; chỉ đánh dấu syncedDay=today khi payload thực sự chứa hôm nay (tránh khóa sớm khi flush bài offline hôm qua).
+2026-12-24 | Bẫy mới CF-CI-FIX | Mẫu token Cloudflare "Edit Cloudflare Workers" không có sẵn quyền D1: Edit và wrangler d1 execute cần --yes; chỉ chạy d1 execute khi lt9-schema.sql đổi.
