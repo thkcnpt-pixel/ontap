@@ -65,6 +65,8 @@ export function createEmptyQuiz() {
     submitted: false,
     isRetry: false,
     isRemedial: false,
+    cbtMode: false,
+    isSrsReview: false,
   };
 }
 

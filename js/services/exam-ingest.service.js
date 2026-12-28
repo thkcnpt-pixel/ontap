@@ -1645,7 +1645,7 @@ export function compressImageFileToDataUrl(file, { maxDim = 960, quality = 0.78 
 
 let jsZipLoaderPromise = null;
 
-function ensureJsZipLoaded() {
+export function ensureJsZipLoaded() {
   if (window.JSZip) return Promise.resolve(window.JSZip);
   if (jsZipLoaderPromise) return jsZipLoaderPromise;
   jsZipLoaderPromise = new Promise((resolve, reject) => {

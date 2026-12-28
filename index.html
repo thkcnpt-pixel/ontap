@@ -313,6 +313,13 @@
               <button type="button" id="btn-open-ai-screen" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg> Xem Hồ Sơ Năng Lực AI</button>
               <button type="button" id="btn-home-quick-remedial" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg> Luyện Đề AI Lấp Lỗ Hổng (12 câu)</button>
             </div>
+            <div id="home-srs-bar" class="srs-home-bar" hidden>
+              <div class="srs-home-bar__info">
+                <strong id="home-srs-due-text">📒 Sổ lỗi ngắt quãng: 0 câu cần ôn hôm nay</strong>
+                <div id="home-srs-stage-summary" class="srs-stage-pills"></div>
+              </div>
+              <button type="button" id="btn-home-srs-review" class="btn btn--primary btn--sm">Ôn Sổ lỗi ngay ›</button>
+            </div>
           </section>
 
           <!-- Khu vực Lớp học & Nhập Mã Đề Thi Online -->
@@ -354,6 +361,27 @@
           <!-- Lịch sử gần đây đặt ở màn 1 để dễ theo dõi -->
           <section id="panel-home-progress-history" class="panel" role="tabpanel" aria-labelledby="h-history" data-home-panel="progress">
             <h2 id="h-history" class="panel__title">Lịch sử gần đây</h2>
+            <details id="a00-panel">
+              <summary>Xuất hồ sơ học tập cho AI · Toán, Vật lí, Tin học</summary>
+              <div class="a00-controls">
+                <select aria-label="Môn học" name="subject">
+                  <option value="">Cả 3 môn</option><option value="toan">Toán</option>
+                  <option value="vatly">Vật lí</option><option value="tinhoc">Tin học</option>
+                </select>
+                <select aria-label="Thời gian" name="days">
+                  <option value="0">Toàn bộ trên máy</option><option value="7">7 ngày</option>
+                  <option value="30">30 ngày</option><option value="90">90 ngày</option>
+                </select>
+              </div>
+              <output aria-live="polite">Đang kiểm tra dữ liệu…</output>
+              <div class="a00-controls">
+                <button type="button" class="btn btn--primary" data-format="json">Tải JSON chi tiết</button>
+                <button type="button" class="btn btn--ghost" data-format="xlsx">Excel</button>
+                <button type="button" class="btn btn--ghost" data-format="zip">ZIP</button>
+                <button type="button" class="btn btn--ghost" data-format="prompt">Sao chép yêu cầu AI</button>
+              </div>
+              <small>Chỉ gồm bài được phép xem trên thiết bị này. Đề kín chỉ dùng điểm tổng để đối chiếu. Hình ảnh được đánh dấu để kiểm tra riêng.</small>
+            </details>
             <ul id="history-list" class="history-list">
               <li class="muted small">Chưa có lịch sử làm bài.</li>
             </ul>
@@ -454,6 +482,16 @@
                 <label class="segmented__item"><input type="radio" name="step3QuestionLimit" value="thpt2025" /><span>Đề chuẩn THPT 2025</span></label>
               </div>
               <p id="step3-limit-hint" class="form__hint">Chọn "Đề chuẩn THPT 2025" để tự động rút ngẫu nhiên đúng cấu trúc đề thi tốt nghiệp và thời gian chuẩn.</p>
+              <label class="setting-row cbt-step3-card" for="step3-cbt-mode">
+                <span>
+                  <strong>🖥️ Chế độ Phòng thi máy tính (THPT 2027)</strong>
+                  <small class="muted">Khóa xem đáp án tức thì, mở bảng câu hỏi bên phải, giám sát rời tab và rà soát đủ 3 phần trước khi nộp</small>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="step3-cbt-mode" role="switch" />
+                  <span class="switch__track"><span class="switch__thumb"></span></span>
+                </span>
+              </label>
             </div>
           </section>
 
@@ -657,6 +695,9 @@
         <!-- Hộp Chẩn Đoán Năng Lực AI Tức Thì (Hành vi làm bài & Nhóm lỗi thường gặp) -->
         <section id="result-ai-diagnosis" hidden></section>
 
+        <!-- Phòng chữa bài thông minh: phân tích điểm mất theo nhóm không đếm trùng & luyện lại có chọn lọc -->
+        <section id="result-repair-room" class="panel repair-room" aria-labelledby="h-repair-room" hidden></section>
+
         <div class="action-grid">
           <button type="button" id="btn-retry-wrong" class="btn btn--primary">Chỉ làm lại những câu sai</button>
           <button type="button" id="btn-result-remedial-ai" class="btn btn--ghost"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-9"/></svg> Sinh đề AI lấp lỗ hổng (12 câu)</button>
@@ -673,6 +714,7 @@
               <span>Chỉ hiện câu sai</span>
             </label>
           </div>
+          <div id="result-review-filter-bar" class="repair-review-bar" hidden></div>
           <div id="result-review" class="review-list">
             <!-- renderer.js chèn các .question-card (chế độ review) + nút Hỏi Gia sư AI -->
           </div>
@@ -725,6 +767,33 @@
               <strong id="ai-dash-total-q" class="ai-metric-card__val">0 câu</strong>
             </div>
           </div>
+        </section>
+
+        <!-- Sổ lỗi ôn ngắt quãng SM-2 & Phân bố nguyên nhân sai -->
+        <section id="ai-srs-panel" class="panel">
+          <div class="panel__head">
+            <h2 class="panel__title"><span>📒 Sổ Lỗi Ôn Ngắt Quãng (SM-2)</span></h2>
+            <button type="button" id="btn-ai-srs-review" class="btn btn--primary btn--sm">Ôn Sổ lỗi môn này</button>
+          </div>
+          <div class="ai-metrics-grid">
+            <div class="ai-metric-card">
+              <small class="muted">Cần ôn hôm nay</small>
+              <strong id="ai-srs-due" class="ai-metric-card__val">0 câu</strong>
+            </div>
+            <div class="ai-metric-card">
+              <small class="muted">Đang học</small>
+              <strong id="ai-srs-learning" class="ai-metric-card__val">0 câu</strong>
+            </div>
+            <div class="ai-metric-card">
+              <small class="muted">Đang nhớ</small>
+              <strong id="ai-srs-reviewing" class="ai-metric-card__val">0 câu</strong>
+            </div>
+            <div class="ai-metric-card">
+              <small class="muted">Đã thuộc</small>
+              <strong id="ai-srs-mastered" class="ai-metric-card__val">0 câu</strong>
+            </div>
+          </div>
+          <div id="ai-srs-causes" class="srs-cause-grid" style="margin-top:12px"></div>
         </section>
 
         <!-- Biểu đồ Radar 6 trục & Phễu nhận thức 4 mức độ -->

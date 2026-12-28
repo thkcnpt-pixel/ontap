@@ -27,6 +27,7 @@ import {
   formatPredictedScore,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
+import { getSrsSummary, buildDailySrsQuiz } from '../services/spaced-review.service.js';
 let classroomModPromise = null;
 function ensureClassroomService() {
   if (!classroomModPromise) {
@@ -325,6 +326,28 @@ export function initAiLmsDashboard({ toast, confirm } = {}) {
     triggerQuickRemedial(null);
   });
 
+  document.getElementById('btn-home-srs-review')?.addEventListener('click', async () => {
+    const uid = getState('user')?.uid || 'anon';
+    try {
+      const srs = await buildDailySrsQuiz(uid, { limit: 15, includeAhead: true });
+      if (!srs.questions?.length) {
+        toastFn('Sổ lỗi hiện chưa có câu nào cần ôn.', 'info');
+        return;
+      }
+      await startQuiz({
+        subjectId: srs.subjectId,
+        subjectName: `${srs.subjectName} · Ôn Sổ lỗi`,
+        questions: srs.questions,
+        isRemedial: true,
+        isSrsReview: true,
+      });
+    } catch (err) {
+      toastFn(err?.message || 'Không thể mở Sổ lỗi lúc này.', 'error');
+    }
+  });
+
+  window.addEventListener('srs-updated', () => refreshHomeSrsBar());
+
   // Học sinh: Nhập Mã Đề 6 số vào thi ngay
   document.getElementById('form-enter-exam-code')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -486,6 +509,44 @@ export function refreshHomeAiSummaryBar() {
       const arch = ERROR_ARCHETYPES[topId] || ERROR_ARCHETYPES.CONCEPT_GAP;
       gapEl.textContent = `${arch.icon} Hành vi cần lưu ý: ${arch.name} (${entries[0][1]} lần)`;
     }
+  }
+
+  refreshHomeSrsBar();
+}
+
+/** Cập nhật thanh Sổ lỗi ôn ngắt quãng (SM-2) trên Trang chủ. */
+export function refreshHomeSrsBar() {
+  const bar = document.getElementById('home-srs-bar');
+  if (!bar) return;
+  const uid = getState('user')?.uid || 'anon';
+  const summary = getSrsSummary(uid);
+  if (!summary || summary.totalTracked === 0) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const dueEl = document.getElementById('home-srs-due-text');
+  const pillsEl = document.getElementById('home-srs-stage-summary');
+  const btnEl = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-home-srs-review'));
+
+  if (dueEl) {
+    dueEl.textContent = summary.dueCount > 0
+      ? `📒 Sổ lỗi hôm nay: ${summary.dueCount} câu cần ôn lại`
+      : `📒 Sổ lỗi: Đã ôn xong hôm nay (${summary.totalTracked} câu đang theo dõi)`;
+  }
+  if (pillsEl) {
+    pillsEl.innerHTML = [
+      `<span class="srs-stage-pill ${summary.dueCount > 0 ? 'is-due' : ''}">Tới hạn: ${summary.dueCount}</span>`,
+      `<span class="srs-stage-pill">Đang học: ${summary.learningCount}</span>`,
+      `<span class="srs-stage-pill">Đang nhớ: ${summary.reviewingCount}</span>`,
+      `<span class="srs-stage-pill is-mastered">Đã thuộc: ${summary.masteredCount}</span>`,
+    ].join('');
+  }
+  if (btnEl) {
+    btnEl.disabled = summary.activeCount === 0 && summary.dueCount === 0;
+    btnEl.textContent = summary.dueCount > 0
+      ? `Ôn ${Math.min(15, summary.dueCount)} câu ngay ›`
+      : 'Ôn trước Sổ lỗi ›';
   }
 }
 

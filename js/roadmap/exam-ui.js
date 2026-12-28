@@ -26,6 +26,16 @@ export async function sitExam({user,session,dialog,signal,show,esc,complete}) {
   if (!attemptId || !questions?.length || !Number.isFinite(deadline)) throw new Error(reasons.unavailable);
   const key = 'lt9:exam:'+user.uid+':'+attemptId;
   const answers = JSON.parse(localStorage.getItem(key)||'{}');
+  const subject = session.subject.toLowerCase();
+  const predictionKey = key+':forecast';
+  try {
+    if (['toan','vatly','tinhoc'].includes(subject) && !localStorage.getItem(predictionKey)) {
+      const {getState} = await import('../core/state.js');
+      const branch = getState('aiModel')?.subjects?.[subject];
+      const estimate = branch?.evidence ? branch.predictedScore10 : null;
+      localStorage.setItem(predictionKey,JSON.stringify({estimate:Number.isFinite(estimate)?estimate:null, date:Date.now()}));
+    }
+  } catch { /* The exam must remain available if local storage is full. */ }
   let sending = false, closed = false;
   const choice = (q,num,index,option,label) => {
     const checked = index===null ? answers[q.key]===option : answers[q.key]?.[index]===option;

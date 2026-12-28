@@ -18,7 +18,27 @@ import {
   updateAiModelAfterQuiz,
   explainMistakeWithAi,
   generateAdaptiveRemedialQuiz,
+  recordUserMistakeCauseInAiModel,
 } from '../services/ai-diagnostic.service.js';
+import {
+  MISTAKE_CAUSES,
+  ingestQuizResultToSrs,
+  setMistakeCause,
+  getMistakeCause,
+} from '../services/spaced-review.service.js';
+import {
+  buildCbtPreSubmitReport,
+  formatCbtConfirmMessage,
+  syncCbtHeaderBadge,
+  renderCbtResultBanner,
+} from './cbt-exam-mode.js';
+import {
+  REPAIR_GROUPS,
+  analyzeRepairResult,
+  selectRepairQuestions,
+  renderRepairRoomPanel,
+  matchesReviewFilter,
+} from './repair-room.js';
 
 const ERRATA_ISSUE_TYPES = Object.freeze([
   { id: 'wrong_topic', label: 'Sai chuyên đề (topic)' },
@@ -287,7 +307,8 @@ export function initQuizController({ confirm, toast } = {}) {
       tabHiddenAtMs = 0;
       if (awayMs >= 4000) {
         quiz.tabSwitches = (Number(quiz.tabSwitches) || 0) + 1;
-        if (quiz.assignmentId) {
+        if (quiz.assignmentId || quiz.cbtMode) {
+          syncCbtHeaderBadge(quiz);
           toastFn?.(`⚠️ Cảnh báo giám sát thi: Bạn đã rời màn hình làm bài ${Math.round(awayMs / 1000)}s (${quiz.tabSwitches} lần).`, 'warning');
         }
       }
@@ -311,7 +332,8 @@ export function initQuizController({ confirm, toast } = {}) {
     if (!quiz || quiz.submitted) return;
     if (blurMs >= 5000) {
       quiz.focusLossCount = (Number(quiz.focusLossCount) || 0) + 1;
-      if (quiz.assignmentId) {
+      if (quiz.assignmentId || quiz.cbtMode) {
+        syncCbtHeaderBadge(quiz);
         toastFn?.(`⚠️ Cảnh báo giám sát thi: Cửa sổ bài thi mất tiêu điểm ${Math.round(blurMs / 1000)}s (${quiz.focusLossCount} lần).`, 'warning');
       }
     }
@@ -365,7 +387,10 @@ export function initQuizController({ confirm, toast } = {}) {
 
   const onlyWrongChk = /** @type {HTMLInputElement} */ (document.getElementById('review-only-wrong'));
   onlyWrongChk?.addEventListener('change', () => {
-    filterReviewCards(onlyWrongChk.checked);
+    const nextMode = onlyWrongChk.checked ? REPAIR_GROUPS.ALL_UNMET : 'all';
+    filterReviewCards(nextMode);
+    const repairEl = document.getElementById('result-repair-room');
+    repairEl?._syncRepairReviewFilter?.(nextMode);
   });
 }
 
@@ -411,11 +436,15 @@ export async function startQuiz({
   questions,
   isRetry = false,
   isRemedial = false,
+  cbtMode = false,
+  isSrsReview = false,
+  repairLabel = '',
+  preserveQuestionOrder = false,
 }) {
   const settings = getState('settings');
   const effectiveShuffleSettings = {
     ...settings,
-    shuffleQuestions: forceShuffleQuestions ? true : settings.shuffleQuestions,
+    shuffleQuestions: preserveQuestionOrder ? false : (forceShuffleQuestions ? true : settings.shuffleQuestions),
     shuffleOptions: forceShuffleOptions ? true : settings.shuffleOptions,
   };
 
@@ -462,9 +491,12 @@ export async function startQuiz({
   let restoredAnswers = {};
   let restoredChecked = {};
   let restoredFlagged = {};
+  const certainty = {}, changes = {};
   let restoredTimeMap = {};
   let restoredTabSwitches = 0;
   let restoredFocusLossCount = 0;
+  let restoredCbtMode = Boolean(cbtMode);
+  let restoredIsSrsReview = Boolean(isSrsReview);
   let restoredStartedAt = Date.now();
   let restoredCount = 0;
   let forceAutoSubmit = false;
@@ -490,6 +522,10 @@ export async function startQuiz({
           }
         });
       }
+      for (const key of validKeys) {
+        if (['sure','unsure','guess'].includes(draft.certainty?.[key])) certainty[key] = draft.certainty[key];
+        if (Number.isSafeInteger(draft.changes?.[key])) changes[key] = draft.changes[key];
+      }
       if (draft.flagged && typeof draft.flagged === 'object') {
         Object.entries(draft.flagged).forEach(([k, v]) => {
           if (validKeys.has(k) && v) restoredFlagged[k] = true;
@@ -499,6 +535,8 @@ export async function startQuiz({
         restoredTimeMap = draft.timePerQuestion && typeof draft.timePerQuestion === 'object' ? { ...draft.timePerQuestion } : {};
         restoredTabSwitches = Number(draft.tabSwitches) || 0;
         restoredFocusLossCount = Number(draft.focusLossCount) || 0;
+        if (typeof draft.cbtMode === 'boolean') restoredCbtMode = draft.cbtMode;
+        if (typeof draft.isSrsReview === 'boolean') restoredIsSrsReview = draft.isSrsReview;
         if (draft.checked && typeof draft.checked === 'object' && (!assignmentId || answerVisibility === 'instant')) {
           Object.entries(draft.checked).forEach(([k, v]) => {
             if (validKeys.has(k) && v) restoredChecked[k] = true;
@@ -543,7 +581,7 @@ export async function startQuiz({
     questions: prepared,
     answers: restoredAnswers,
     checked: restoredChecked,
-    flagged: restoredFlagged,
+    flagged: restoredFlagged, certainty, changes,
     timePerQuestion: restoredTimeMap,
     tabSwitches: restoredTabSwitches,
     focusLossCount: restoredFocusLossCount,
@@ -553,6 +591,9 @@ export async function startQuiz({
     submitted: false,
     isRetry,
     isRemedial,
+    cbtMode: restoredCbtMode,
+    isSrsReview: restoredIsSrsReview,
+    repairLabel: String(repairLabel || '').trim(),
   });
 
   paletteFilter = 'all';
@@ -615,12 +656,15 @@ function renderQuizScreen() {
   // Tiêu đề môn học trên Header
   const subjectEl = document.getElementById('quiz-subject');
   if (subjectEl) {
-    subjectEl.textContent = quiz.isRetry
-      ? `${quiz.subjectName} (Làm lại câu sai)`
-      : quiz.subjectName;
+    subjectEl.textContent = quiz.repairLabel
+      ? `${quiz.subjectName} (${quiz.repairLabel})`
+      : quiz.isRetry
+        ? `${quiz.subjectName} (Làm lại câu sai)`
+        : quiz.subjectName;
   }
   const pauseBtn = document.getElementById('btn-quiz-pause');
-  if (pauseBtn) pauseBtn.hidden = Boolean(quiz.assignmentId);
+  if (pauseBtn) pauseBtn.hidden = Boolean(quiz.assignmentId || quiz.cbtMode);
+  syncCbtHeaderBadge(quiz);
 
   // Dựng danh sách thẻ câu hỏi
   const container = document.getElementById('quiz-container');
@@ -649,17 +693,34 @@ function renderQuizScreen() {
       },
       onAnswer: handleUserAnswer,
     });
+    if (['toan','vatly','tinhoc'].includes(quiz.subjectId) && !quiz.assignmentId) {
+      const select = document.createElement('select');
+      select.className = 'a00-certainty';
+      select.setAttribute('aria-label','Mức tự tin câu '+(idx+1));
+      for (const [value,label] of Object.entries({'':'Mức tự tin (tùy chọn)',sure:'Chắc chắn',unsure:'Phân vân',guess:'Đoán'})) {
+        select.add(new Option(label,value));
+      }
+      select.value = quiz.certainty[q.key] || '';
+      select.disabled = isChecked;
+      select.onchange = () => {
+        if (quiz.checked[q.key]) return;
+        quiz.certainty[q.key] = select.value;
+        saveQuizDraft(quiz);
+      };
+      card.appendChild(select);
+    }
     cardMap.set(q.key, card);
     frag.appendChild(card);
   });
   container.appendChild(frag);
 
-  // Dựng bảng câu hỏi (Palette) — chỉ tự mở sẵn trên desktop khi đang ở chế độ Bên phải (side)
-  applyPaletteMode(loadPaletteMode(), { persist: false });
+  // Dựng bảng câu hỏi (Palette) — tự mở sẵn bên phải trên desktop khi dùng side mode hoặc Phòng thi CBT
+  const effectivePaletteMode = quiz.cbtMode && window.innerWidth >= 1024 ? 'side' : loadPaletteMode();
+  applyPaletteMode(effectivePaletteMode, { persist: false });
   const paletteEl = document.getElementById('quiz-palette');
   renderPalette(paletteEl, quiz.questions, (idx) => goToQuestion(idx, { fromPalette: true }));
   const paletteDetails = document.querySelector('#screen-quiz .palette');
-  if (paletteDetails && window.innerWidth >= 1024 && paletteMode === 'side') {
+  if (paletteDetails && window.innerWidth >= 1024 && (paletteMode === 'side' || quiz.cbtMode)) {
     paletteDetails.setAttribute('open', '');
   }
 
@@ -702,6 +763,10 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
     quiz.timePerQuestion[questionKey] = Math.round(Math.min(1, deltaSec) * 10) / 10;
   }
 
+  const previousAnswer = quiz.answers[questionKey];
+  if (question.type === 'mcq' && previousAnswer != null && previousAnswer !== value) {
+    quiz.changes[questionKey] = (quiz.changes[questionKey] || 0) + 1;
+  }
   quiz.answers[questionKey] = value;
   if (question.type === 'short' && !meta.commit) {
     clearTimeout(draftSaveTimer);
@@ -710,8 +775,8 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
     saveQuizDraft(quiz);
   }
 
-  // Bài giao lớp học (assignmentId) mặc định chế độ thi nghiêm ngặt ('after'), trừ khi GV bật chế độ luyện tập ('instant')
-  const explainMode = quiz.roadmapId ? 'after' : quiz.assignmentId
+  // Bài giao lớp học (assignmentId) hoặc Phòng thi CBT mặc định chế độ thi nghiêm ngặt ('after')
+  const explainMode = (quiz.roadmapId || quiz.cbtMode) ? 'after' : quiz.assignmentId
     ? (quiz.answerVisibility === 'instant' ? 'instant' : 'after')
     : getState('settings').explainMode;
   const shouldInstantCheck =
@@ -721,6 +786,8 @@ function handleUserAnswer(questionKey, value, card, meta = {}) {
 
   if (shouldInstantCheck) {
     quiz.checked[questionKey] = true;
+    const select = cardMap.get(questionKey)?.querySelector('.a00-certainty');
+    if (select) select.disabled = true;
     saveQuizDraft(quiz);
     const grade = gradeQuestion(question, value, { subjectId: quiz.subjectId });
     document.dispatchEvent(new CustomEvent('study-tone', { detail: grade.isCorrect }));
@@ -1119,6 +1186,28 @@ async function requestSubmitQuiz() {
     return submitQuiz({auto:false});
   }
 
+  if (quiz.cbtMode) {
+    const elapsedSec = monotonicAnchorMs ? Math.max(0, Math.floor((performance.now() - monotonicAnchorMs) / 1000)) : 0;
+    const remainingSec = quiz.durationSec > 0 ? Math.max(0, quiz.durationSec - elapsedSec) : 0;
+    const report = buildCbtPreSubmitReport(quiz.questions, quiz.answers, quiz.flagged, {
+      tabSwitches: quiz.tabSwitches,
+      focusLossCount: quiz.focusLossCount,
+      remainingSec,
+    });
+    const ok = await confirmFn({
+      title: '🖥️ Kiểm tra bài trước khi nộp',
+      message: formatCbtConfirmMessage(report),
+      okText: 'Xác nhận nộp bài',
+      cancelText: report.firstIncompleteIndex >= 0 ? 'Quay lại câu thiếu' : 'Tiếp tục làm',
+    });
+    if (ok) {
+      await submitQuiz({ auto: false });
+    } else if (report.firstIncompleteIndex >= 0) {
+      goToQuestion(report.firstIncompleteIndex);
+    }
+    return;
+  }
+
   const message = remaining > 0
     ? `Bạn còn ${remaining}/${total} câu chưa trả lời. Bạn có chắc chắn muốn nộp bài ngay?`
     : `Bạn đã hoàn thành ${total}/${total} câu. Xác nhận nộp bài?`;
@@ -1140,6 +1229,7 @@ export async function submitQuiz(opts = {}) {
   const quiz = getState('quiz');
   if (quiz.submitted) return;
 
+  const archiveOwner = getState('user')?.uid;
   quiz.submitted = true;
   clearQuizDraft(quiz.draftKey);
   stopTimer();
@@ -1204,6 +1294,7 @@ export async function submitQuiz(opts = {}) {
   const fullResult = {
     roadmapId: quiz.roadmapId || null,
     ...graded,
+    certainty:quiz.certainty, changes:quiz.changes, flagged:quiz.flagged,
     deferredGrading,
     subjectId: quiz.subjectId,
     subjectName: quiz.subjectName,
@@ -1224,6 +1315,8 @@ export async function submitQuiz(opts = {}) {
     focusLossCount: Number(quiz.focusLossCount) || 0,
     isRetry: quiz.isRetry,
     isRemedial: Boolean(quiz.isRemedial),
+    cbtMode: Boolean(quiz.cbtMode),
+    isSrsReview: Boolean(quiz.isSrsReview),
     createdAt: Date.now(),
     drawnQuestionKeys: quiz.questions.map((q) => String(q?.key || q?.id || '')).filter(Boolean),
     questions: quiz.questions,
@@ -1244,6 +1337,19 @@ export async function submitQuiz(opts = {}) {
   }
 
   setState('lastResult', fullResult);
+  if (!deferredGrading && !quiz.roadmapId) {
+    try {
+      ingestQuizResultToSrs(getState('user')?.uid || 'anon', fullResult);
+      window.dispatchEvent(new CustomEvent('srs-updated'));
+    } catch (err) {
+      console.warn('[controller] Cập nhật Sổ lỗi SRS lỗi:', err);
+    }
+  }
+  if (!deferredGrading && ['toan','vatly','tinhoc'].includes(quiz.subjectId)) {
+    fullResult.archiveId = globalThis.crypto?.randomUUID?.() || quiz.subjectId+'-'+quiz.startedAt;
+    fullResult.archiveOwner = archiveOwner;
+    saveDetailedAttempt(fullResult);
+  }
   renderResultScreen(fullResult);
   if (quiz.roadmapId) {
     const syncEl = document.getElementById('result-sync-status');
@@ -1355,6 +1461,15 @@ export function updateResultSyncBadge(status) {
   }
 }
 
+async function saveDetailedAttempt(result) {
+  try {
+    const { saveAttempt } = await import('../services/a00-archive.js');
+    await saveAttempt(result.archiveOwner,result);
+  } catch {
+    toastFn?.('Không lưu được hồ sơ học tập trên thiết bị. Kiểm tra dung lượng trình duyệt.', 'warning');
+  }
+}
+
 function renderResultScreen(result) {
   document.getElementById('lt9-result').hidden = true;
   const isDeferred = Boolean(result.deferredGrading);
@@ -1411,30 +1526,33 @@ function renderResultScreen(result) {
   if (retryAllBtn) retryAllBtn.hidden = Boolean(result.roadmapId) || !canShowAnswers || (Boolean(result.assignmentId) && result.allowRetake === false);
   if (printBtn) printBtn.hidden = !canShowAnswers;
 
-  // Hiển thị hộp Chẩn Đoán Năng Lực AI Tức Thì ngay trên màn Kết quả
+  // Hiển thị hộp Chẩn Đoán Năng Lực AI Tức Thì ngay trên màn Kết quả (+ Banner Phòng thi CBT nếu có)
   const aiBox = document.getElementById('result-ai-diagnosis');
-  if (aiBox && result.aiDiagnosis && canShowScore) {
-    const diag = result.aiDiagnosis;
-    const archHtml = Array.isArray(diag.topArchetypes) && diag.topArchetypes.length > 0
-      ? `<div class="ai-tag-list">${diag.topArchetypes
-          .map((a) => {
-            const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(a.color || '')) ? a.color : '#7aa2f7';
-            return `<span class="ai-archetype-chip" style="--arch-color:${safeColor}">${escapeHtml(a.icon)} ${escapeHtml(a.name)} (${Number(a.count) || 0} câu)</span>`;
-          })
-          .join('')}</div>`
-      : '';
-    const weakHtml = diag.weakestAxis
-      ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${escapeHtml(diag.weakestAxis.label)}</strong> (Mức độ vững kiến thức: <strong>${Number(diag.weakestAxis.masteryPercent) || 0}%</strong>)</p>`
-      : '';
+  const cbtBannerHtml = result.cbtMode ? renderCbtResultBanner(result) : '';
+  if (aiBox && ((result.aiDiagnosis && canShowScore) || cbtBannerHtml)) {
+    let diagHtml = '';
+    if (result.aiDiagnosis && canShowScore) {
+      const diag = result.aiDiagnosis;
+      const archHtml = Array.isArray(diag.topArchetypes) && diag.topArchetypes.length > 0
+        ? `<div class="ai-tag-list">${diag.topArchetypes
+            .map((a) => {
+              const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(a.color || '')) ? a.color : '#7aa2f7';
+              return `<span class="ai-archetype-chip" style="--arch-color:${safeColor}">${escapeHtml(a.icon)} ${escapeHtml(a.name)} (${Number(a.count) || 0} câu)</span>`;
+            })
+            .join('')}</div>`
+        : '';
+      const weakHtml = diag.weakestAxis
+        ? `<p class="small muted" style="margin-top:6px">📉 Chuyên đề cần bù đắp: <strong>${escapeHtml(diag.weakestAxis.label)}</strong> (Mức độ vững kiến thức: <strong>${Number(diag.weakestAxis.masteryPercent) || 0}%</strong>)</p>`
+        : '';
 
-    const hasFinitePred = diag.predictedScore10 !== null
-      && diag.predictedScore10 !== undefined
-      && diag.predictedScore10 !== ''
-      && typeof diag.predictedScore10 !== 'boolean'
-      && Number.isFinite(Number(diag.predictedScore10));
-    const predDisplay = diag.predictedDisplay || (hasFinitePred ? `${diag.predictedScore10}đ` : 'Chưa có dữ liệu');
+      const hasFinitePred = diag.predictedScore10 !== null
+        && diag.predictedScore10 !== undefined
+        && diag.predictedScore10 !== ''
+        && typeof diag.predictedScore10 !== 'boolean'
+        && Number.isFinite(Number(diag.predictedScore10));
+      const predDisplay = diag.predictedDisplay || (hasFinitePred ? `${diag.predictedScore10}đ` : 'Chưa có dữ liệu');
 
-    aiBox.innerHTML = `
+      diagHtml = `
       <div class="ai-result-card">
         <div class="ai-result-card__head">
           <span class="badge badge--info">🧠 Nhận xét hành vi làm bài</span>
@@ -1446,14 +1564,29 @@ function renderResultScreen(result) {
         ${weakHtml}
       </div>
     `;
+    }
+    aiBox.innerHTML = `${cbtBannerHtml}${diagHtml}`;
     aiBox.hidden = false;
   } else if (aiBox) {
     aiBox.hidden = true;
   }
 
-  // Reset checkbox lọc câu sai
+  // Reset checkbox lọc câu sai & dựng Phòng chữa bài thông minh (tôn trọng quyền xem điểm/đáp án)
   const onlyWrongChk = /** @type {HTMLInputElement} */ (document.getElementById('review-only-wrong'));
   if (onlyWrongChk) onlyWrongChk.checked = false;
+
+  const repairRoomEl = document.getElementById('result-repair-room');
+  const repairAnalysis = renderRepairRoomPanel(repairRoomEl, result, {
+    onStartRepair: (_selection, opts) => startRepairPractice(opts.mode, opts),
+    onFilterReview: (filterMode, meta) => {
+      filterReviewCards(filterMode, meta);
+      if (onlyWrongChk) onlyWrongChk.checked = filterMode !== 'all';
+      if (filterMode !== 'all') {
+        document.getElementById('h-review')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    },
+  });
+  updateReviewFilterBar('all');
 
   // Danh sách xem lại bài làm kèm Accordion lời giải + Nút "🤖 Hỏi Gia sư AI tại sao em sai?"
   const reviewWrap = document.getElementById('result-review');
@@ -1466,8 +1599,13 @@ function renderResultScreen(result) {
   }
 
   const frag = document.createDocumentFragment();
+  const seenReviewKeys = new Set();
   result.questions.forEach((q, idx) => {
-    const detail = result.details[q.key];
+    const qKey = String(q.key ?? q.id ?? `q_${idx}`);
+    const detailKey = seenReviewKeys.has(qKey) ? `${qKey}#${idx}` : qKey;
+    seenReviewKeys.add(qKey);
+    const detail = result.details?.[detailKey] ?? result.details?.[q.key];
+    const repairItem = repairAnalysis?.itemByDetailKey?.[detailKey] || null;
     const card = createQuestionCard(q, idx, {
       userAnswer: detail?.userAnswer,
       revealed: true,
@@ -1475,9 +1613,96 @@ function renderResultScreen(result) {
       openExplanation: !detail?.isCorrect, // Tự mở sẵn lời giải cho các câu làm sai
       locked: true,
     });
+    card.dataset.repairGroup = repairItem
+      ? repairItem.group
+      : (detail?.isCorrect ? 'correct' : (!detail?.answered ? REPAIR_GROUPS.UNANSWERED : (q.type === 'truefalse' && detail?.points > 0 ? REPAIR_GROUPS.PARTIAL_TF : REPAIR_GROUPS.WRONG)));
+    card.dataset.confidentWrong = repairItem?.isConfidentWrong ? '1' : '0';
+    if (repairItem?.isConfidentWrong) {
+      const headEl = card.querySelector('.question-card__head');
+      if (headEl) {
+        const confBadge = document.createElement('span');
+        confBadge.className = 'repair-confident-badge';
+        confBadge.textContent = 'Tự tin nhưng sai';
+        headEl.appendChild(confBadge);
+      }
+    }
 
-    // Gắn thêm nút Gia Sư AI Socratic cho các câu làm sai hoặc chưa đạt điểm tối đa
+    if (['toan','vatly','tinhoc'].includes(result.subjectId) && canShowScore) {
+      const details = document.createElement('details');
+      const title = document.createElement('summary');
+      title.textContent = 'Hệ số câu hỏi và mức độ tin cậy';
+      details.appendChild(title);
+      details.addEventListener('toggle',async () => {
+        if (!details.open || details.childElementCount > 1) return;
+        const {itemParameters} = await import('../services/knowledge-graph.service.js');
+        if (details.childElementCount > 1) return;
+        const rows = q.type === 'truefalse' ? q.statements : [null];
+        for (const statement of rows) {
+          const p = itemParameters(q,statement);
+          const line = document.createElement('p');
+          line.className = 'small';
+          const prefix = statement ? 'Ý '+statement.id+' · ' : '';
+          line.textContent = prefix+'Độ khó b = '+p.b.toFixed(2)+' · a = '+p.a+' · c = '+p.c+
+            ' · '+p.expectedSec+' giây tham khảo · '+
+            (p.sampleSize ? 'b tạm tính từ '+p.sampleSize+' bài, a và c theo mức độ.' :
+            'Ước lượng ban đầu, chưa hiệu chỉnh thực nghiệm.');
+          details.appendChild(line);
+        }
+      });
+      card.appendChild(details);
+    }
+
+    // Gắn nhãn nguyên nhân sai + nút Gia sư AI Socratic cho các câu làm sai hoặc chưa đạt điểm tối đa
     if (!detail?.isCorrect) {
+      const srsUid = getState('user')?.uid || 'anon';
+      const causeBar = document.createElement('div');
+      causeBar.className = 'mistake-cause-bar';
+      const causeLabel = document.createElement('span');
+      causeLabel.className = 'mistake-cause-bar__label';
+      causeLabel.textContent = 'Vì sao bạn sai câu này? (tùy chọn)';
+      const chipsWrap = document.createElement('div');
+      chipsWrap.className = 'mistake-cause-chips';
+      let currentCause = getMistakeCause(srsUid, q.key);
+
+      const syncCauseChips = () => {
+        chipsWrap.querySelectorAll('.mistake-cause-chip').forEach((chipEl) => {
+          const cid = /** @type {HTMLElement} */ (chipEl).dataset.causeId || '';
+          const active = cid === currentCause;
+          chipEl.classList.toggle('is-active', active);
+          chipEl.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+      };
+
+      MISTAKE_CAUSES.forEach((c) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'mistake-cause-chip';
+        chip.dataset.causeId = c.id;
+        chip.setAttribute('aria-pressed', currentCause === c.id ? 'true' : 'false');
+        chip.textContent = `${c.icon} ${c.shortLabel}`;
+        chip.addEventListener('click', () => {
+          const nextCause = currentCause === c.id ? null : c.id;
+          currentCause = nextCause;
+          setMistakeCause(srsUid, q.key, nextCause, {
+            question: q,
+            subjectId: result.subjectId,
+            subjectName: result.subjectName,
+          });
+          recordUserMistakeCauseInAiModel(result.subjectId, q.key, nextCause);
+          if (result.archiveId) {
+            result.causes ||= {};
+            result.causes[q.key] = nextCause;
+            saveDetailedAttempt(result);
+          }
+          syncCauseChips();
+          window.dispatchEvent(new CustomEvent('srs-updated'));
+        });
+        chipsWrap.appendChild(chip);
+      });
+      syncCauseChips();
+      causeBar.append(causeLabel, chipsWrap);
+      card.appendChild(causeBar);
+
       const tutorWrap = document.createElement('div');
       tutorWrap.className = 'ai-tutor-box';
       const tutorBtn = document.createElement('button');
@@ -1501,7 +1726,8 @@ function renderResultScreen(result) {
         const origText = tutorBtn.textContent;
         tutorBtn.textContent = '⏳ Gia sư AI đang phân tích lỗi tư duy...';
         try {
-          const explanation = await explainMistakeWithAi(q, detail?.userAnswer, detail);
+          const userCause = getMistakeCause(srsUid, q.key);
+          const explanation = await explainMistakeWithAi(q, detail?.userAnswer, detail, { userCause });
           renderSafeRichText(tutorOutput, explanation);
           tutorOutput.hidden = false;
           renderMathNow(tutorOutput, { force: true });
@@ -1583,18 +1809,91 @@ function renderResultScreen(result) {
   reviewWrap.appendChild(frag);
 }
 
-function filterReviewCards(onlyWrong) {
-  const reviewWrap = document.getElementById('result-review');
-  if (!reviewWrap) return;
-  reviewWrap.querySelectorAll('.question-card').forEach((card) => {
-    const isCorrect = card.dataset.state === 'correct';
-    card.hidden = Boolean(onlyWrong && isCorrect);
+function updateReviewFilterBar(filterMode = 'all', meta = null) {
+  const bar = document.getElementById('result-review-filter-bar');
+  if (!bar) return;
+  if (!filterMode || filterMode === 'all') {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+  const labels = {
+    [REPAIR_GROUPS.ALL_UNMET]: 'Tất cả câu chưa đạt',
+    [REPAIR_GROUPS.WRONG]: 'Riêng câu sai (0 điểm)',
+    [REPAIR_GROUPS.UNANSWERED]: 'Riêng câu bỏ trống',
+    [REPAIR_GROUPS.PARTIAL_TF]: 'Đúng/Sai chưa trọn điểm',
+    [REPAIR_GROUPS.CONFIDENT_WRONG]: 'Tự tin nhưng sai',
+  };
+  const label = meta?.label || labels[filterMode] || 'Nhóm đã lọc';
+  const countPart = Number.isFinite(Number(meta?.count)) ? ` (${Number(meta.count)} câu)` : '';
+  bar.hidden = false;
+  bar.innerHTML = `
+    <span class="small">Đang lọc xem lại: <strong>${escapeHtml(label)}${escapeHtml(countPart)}</strong></span>
+    <button type="button" class="btn btn--ghost btn--sm" data-action="clear-repair-filter">Hiện tất cả</button>
+  `;
+  bar.querySelector('[data-action="clear-repair-filter"]')?.addEventListener('click', () => {
+    filterReviewCards('all');
+    const onlyWrongChk = /** @type {HTMLInputElement|null} */ (document.getElementById('review-only-wrong'));
+    if (onlyWrongChk) onlyWrongChk.checked = false;
+    const repairEl = document.getElementById('result-repair-room');
+    repairEl?._syncRepairReviewFilter?.('all');
   });
 }
 
+function filterReviewCards(filterOrBool, meta = null) {
+  const reviewWrap = document.getElementById('result-review');
+  if (!reviewWrap) return;
+  const filterMode = typeof filterOrBool === 'boolean'
+    ? (filterOrBool ? REPAIR_GROUPS.ALL_UNMET : 'all')
+    : (filterOrBool || 'all');
+
+  let visibleCount = 0;
+  reviewWrap.querySelectorAll('.question-card').forEach((card) => {
+    const group = card.dataset.repairGroup || (card.dataset.state === 'correct' ? 'correct' : REPAIR_GROUPS.WRONG);
+    const isConfidentWrong = card.dataset.confidentWrong === '1';
+    const show = matchesReviewFilter({ group, isConfidentWrong }, filterMode);
+    card.hidden = !show;
+    if (show) visibleCount += 1;
+  });
+
+  updateReviewFilterBar(filterMode, meta ? { ...meta, count: visibleCount } : { count: visibleCount });
+}
+
 /* --------------------------------------------------------------------------
-   Làm lại câu sai / Làm lại toàn bộ
+   Làm lại câu sai / Làm lại toàn bộ / Phòng chữa bài thông minh
    -------------------------------------------------------------------------- */
+
+function startRepairPractice(mode = REPAIR_GROUPS.ALL_UNMET, { prioritizeConfidentWrong = true } = {}) {
+  const last = getState('lastResult');
+  const analysis = analyzeRepairResult(last);
+  if (!analysis.accessible || !analysis.permissions.canRetake) {
+    toastFn?.(analysis.permissions.reason || 'Không thể mở phiên chữa bài lúc này.', 'warning');
+    return;
+  }
+
+  const selection = selectRepairQuestions(analysis, mode, { prioritizeConfidentWrong });
+  if (selection.blocked || !selection.questions.length) {
+    toastFn?.(selection.reason || 'Nhóm đã chọn không có câu nào để luyện lại.', 'warning');
+    return;
+  }
+
+  if (selection.hasCertaintyPriority) {
+    toastFn?.(`Ưu tiên ${selection.prioritizedCount} câu "Chắc chắn" nhưng sai lên đầu phiên chữa bài.`, 'info');
+  }
+
+  startQuiz({
+    subjectId: last.subjectId,
+    subjectName: last.subjectName,
+    topicId: last.topicId || null,
+    levelId: last.levelId || null,
+    allowSelectiveHarvest: last.allowSelectiveHarvest !== false,
+    analyticsTier: last.allowSelectiveHarvest === false ? 'basic' : 'deep',
+    questions: selection.questions,
+    isRetry: true,
+    repairLabel: selection.label,
+    preserveQuestionOrder: selection.hasCertaintyPriority,
+  });
+}
 
 function retryWrongQuestions() {
   const last = getState('lastResult');
@@ -1661,6 +1960,14 @@ export async function viewSavedResultSnapshot(snapshot) {
     answers: snapshot.answers || {},
   };
   setState('lastResult', fullResult);
+  if (!deferredGrading && !quiz.roadmapId) {
+    try {
+      ingestQuizResultToSrs(getState('user')?.uid || 'anon', fullResult);
+      window.dispatchEvent(new CustomEvent('srs-updated'));
+    } catch (err) {
+      console.warn('[controller] Cập nhật Sổ lỗi SRS lỗi:', err);
+    }
+  }
   renderResultScreen(fullResult);
   updateResultSyncBadge('synced');
   await navigate('result', { force: true });
@@ -1702,12 +2009,14 @@ function saveQuizDraft(quiz) {
       JSON.stringify({
         answers,
         checked: quiz.checked || {},
-        flagged,
+        flagged, certainty:quiz.certainty, changes:quiz.changes,
         timePerQuestion: quiz.timePerQuestion || {},
         tabSwitches: Number(quiz.tabSwitches) || 0,
         focusLossCount: Number(quiz.focusLossCount) || 0,
         startedAt: quiz.startedAt || Date.now(),
         durationSec: quiz.durationSec || 0,
+        cbtMode: Boolean(quiz.cbtMode),
+        isSrsReview: Boolean(quiz.isSrsReview),
         ...(quiz.assignmentId && Array.isArray(quiz.questions)
           ? { drawnQuestionKeys: quiz.questions.map((q) => String(q?.key || q?.id || '')).filter(Boolean) }
           : {}),

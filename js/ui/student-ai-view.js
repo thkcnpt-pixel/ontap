@@ -25,6 +25,11 @@ import {
   formatPredictedScore,
   generateAdaptiveRemedialQuiz,
 } from '../services/ai-diagnostic.service.js';
+import {
+  MISTAKE_CAUSES,
+  getSrsSummary,
+  buildDailySrsQuiz,
+} from '../services/spaced-review.service.js';
 import { startQuiz } from '../quiz/controller.js';
 
 let toastFn = () => {};
@@ -130,6 +135,35 @@ export function initStudentAiOnce({ toast } = {}) {
 
   document.getElementById('btn-start-ai-remedial')?.addEventListener('click', async () => {
     await triggerAdaptiveRemedialQuiz(selectedRadarSubject);
+  });
+
+  document.getElementById('btn-ai-srs-review')?.addEventListener('click', async () => {
+    const uid = getState('user')?.uid || 'anon';
+    try {
+      let srs = await buildDailySrsQuiz(uid, { subjectId: selectedRadarSubject, limit: 15, includeAhead: true });
+      if (!srs.questions?.length) {
+        srs = await buildDailySrsQuiz(uid, { limit: 15, includeAhead: true });
+      }
+      if (!srs.questions?.length) {
+        toastFn('Sổ lỗi hiện chưa có câu nào cần ôn.', 'info');
+        return;
+      }
+      await startQuiz({
+        subjectId: srs.subjectId,
+        subjectName: `${srs.subjectName} · Ôn Sổ lỗi`,
+        questions: srs.questions,
+        isRemedial: true,
+        isSrsReview: true,
+      });
+    } catch (err) {
+      toastFn(err?.message || 'Không thể mở Sổ lỗi lúc này.', 'error');
+    }
+  });
+
+  window.addEventListener('srs-updated', () => {
+    if (document.body.dataset.screen === 'ai') {
+      renderStudentAiDashboard();
+    }
   });
 
   document.getElementById('btn-run-deep-ai')?.addEventListener('click', async () => {
@@ -250,11 +284,34 @@ export function renderStudentAiDashboard() {
     const el = document.getElementById(id);
     if (el) el.textContent = String(val);
   };
-  setTxt('ai-dash-predicted', predDetail ? formatPredictedScore(predDetail.score10, predDetail.margin, '/ 10') : 'Chưa có dữ liệu');
+  setTxt('ai-dash-predicted', predDetail ? formatPredictedScore(predDetail.score10, predDetail.margin, '/ 10') :
+    evidence ? 'Chưa đủ dữ liệu dự báo' : 'Chưa có dữ liệu');
   setTxt('ai-dash-confidence', predDetail ? `${Math.round(((subjProfile.confidence && subjProfile.confidence !== 0.25 ? subjProfile.confidence : predDetail.confidence) || 0.25) * 100)}%` : 'Chưa có dữ liệu');
   const masteryPctOverall = Math.round((1 / (1 + Math.exp(-0.95 * (Number(subjProfile.theta) || 0)))) * 100);
   setTxt('ai-dash-theta', hasSubjectData ? `${masteryPctOverall}%` : 'Chưa có dữ liệu');
   setTxt('ai-dash-total-q', `${subjProfile.totalQuestionsAnswered || 0} câu (${subjProfile.totalQuizzes || 0} đề)`);
+
+  // Cập nhật khối Sổ lỗi SM-2 & 4 nguyên nhân sai
+  const srsUid = user?.uid || 'anon';
+  let srsSummary = getSrsSummary(srsUid, { subjectId: selectedRadarSubject });
+  if (srsSummary.totalTracked === 0) {
+    srsSummary = getSrsSummary(srsUid);
+  }
+  setTxt('ai-srs-due', `${srsSummary.dueCount} câu`);
+  setTxt('ai-srs-learning', `${srsSummary.learningCount} câu`);
+  setTxt('ai-srs-reviewing', `${srsSummary.reviewingCount} câu`);
+  setTxt('ai-srs-mastered', `${srsSummary.masteredCount} câu`);
+  const srsCausesWrap = document.getElementById('ai-srs-causes');
+  if (srsCausesWrap) {
+    srsCausesWrap.innerHTML = MISTAKE_CAUSES.map((c) => {
+      const cnt = Number(srsSummary.causeCounts?.[c.id]) || 0;
+      return `<div class="srs-cause-stat"><small class="muted">${escapeHtml(c.icon)} ${escapeHtml(c.shortLabel)}</small><strong>${cnt} câu</strong></div>`;
+    }).join('');
+  }
+  const srsBtn = /** @type {HTMLButtonElement|null} */ (document.getElementById('btn-ai-srs-review'));
+  if (srsBtn) {
+    srsBtn.disabled = srsSummary.totalTracked === 0;
+  }
 
   const proxyInput = /** @type {HTMLInputElement} */ (document.getElementById('input-ai-proxy-url'));
   if (proxyInput) proxyInput.value = getSavedAiProxyUrl();

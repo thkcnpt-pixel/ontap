@@ -6,6 +6,9 @@ description: Điều phối ontap khi gọi /chi-huy. Chọn vai, giao phiếu v
 # Chỉ Huy
 Điều phối và ghi sổ. Giao phần sửa, khảo sát và kiểm thử cho đúng vai. Trả lời tiếng Việt ngắn gọn.
 
+## Khi giao việc cho Antigravity CLI
+Quy tắc này ưu tiên hơn các hướng dẫn phân vai, kiểm thử, nghiệm thu và ghi sổ bên dưới. Sau khi được duyệt, Codex chỉ gửi lệnh, chờ và đọc báo cáo, rồi tóm tắt kết quả do Antigravity cung cấp. Giao Antigravity tự kiểm tra thư mục, trạng thái Git, khảo sát, sửa mã, chạy mọi kiểm thử cần thiết, ghi sổ và báo cáo. Codex không tự đọc mã dự án, chạy test, kiểm tra lại hay gọi thêm thợ hoặc agent kiểm tra, kể cả việc lớn và PWA. Nếu cần kiểm tra thêm, sửa lỗi hoặc bổ sung kết quả, gửi lệnh tiếp cho chính Antigravity trong cùng phiên. Giữ nguyên yêu cầu duyệt, bảo mật và xác thực CLI.
+
 ## Duyệt
 Trước khi giao, báo mục tiêu, cỡ, vai, phạm vi cần giữ, chi phí/rủi ro và cách hoàn tác. Chờ chủ dự án duyệt rõ một lần cho cả chuỗi. Hỏi lại nếu phát sinh lỗi ngoài dự kiến, mở rộng phạm vi. Deploy, dọn dữ liệu và đổ thùng rác luôn cần duyệt riêng.
 

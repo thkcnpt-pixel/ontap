@@ -113,3 +113,6 @@
 2026-12-24 21:09 | STREAK-DUO-LT9BAR | TẠM DỪNG | Đã xong Code+Test Web PASS+vá FIX1 3 ca biên (v5.10.20, pass ad85edc7cdf54ef211d4b5e5); tạm dừng giữ hạn mức | Tiếp: Test Code v2 / deploy
 2026-12-24 21:23 | STREAK-DUO-LT9BAR-FIX1 | TEST-CODE | PASS e495c4f097a8ba0ee395bbd0 | SW v5.10.20, lọc ngày >today & khử phình best, khóa syncedDay chuẩn, chặn bài trắng answered=0, khớp rules
 2026-12-24 22:18 | CF-CI-FIX-01 | XONG | Lọc diff chỉ deploy Worker/D1 khi cloudflare-worker/ hoặc lt9-schema.sql đổi + thêm --yes cho d1 execute | .github/workflows/deploy-worker.yml | Push main sẽ xanh
+
+2026-12-28 19:20 | OT-CHUA | XONG | Thêm Phòng chữa bài thông minh (phân nhóm không đếm trùng, ưu tiên tự tin sai theo dữ liệu thực, khóa quyền/chưa công bố, SW v5.12.2) + test | repair-room.js,controller.js,quiz.css,index.html,sw | Chờ chạy test CLI/web
+2026-12-28 19:25 | OT-CHUA | TEST-CODE+WEB | PASS | test-repair-room 8/8, kiem-tra OK (v5.12.2, 60 JS/70 precache), test-repair-web Chrome 5/5 (1440/390 Sáng/Tối, 0 tràn, 0 lỗi Console, fixture giả)

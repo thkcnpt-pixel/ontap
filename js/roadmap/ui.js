@@ -295,6 +295,15 @@ export function mount(user, loadQuestions, startQuiz) {
         return sitExam({user,session:s,dialog,signal,show,esc,complete:async (result,display=true)=>{
           const finished = structuredClone(state);
           engine.complete(finished,id,result);
+          try {
+            const key = 'lt9:exam:'+user.uid+':'+result.attemptId+':forecast';
+            const prior = JSON.parse(localStorage.getItem(key)||'null');
+            if (prior && Number.isFinite(result.score)) {
+              const {examCheck} = await import('../services/a00-archive.js');
+              examCheck(user.uid,s.subject.toLowerCase(),{...prior,id:result.attemptId,score:result.score});
+              localStorage.removeItem(key);
+            }
+          } catch { /* Lỗi lưu đối chiếu cục bộ không được chặn nộp đề kín. */ }
           if (Number(result?.answered) > 0) {
             recordStudyActivity(user.uid,{answeredCount:result.answered,total:result.total,date:result.date,syncCloud:true,toast:true});
           }

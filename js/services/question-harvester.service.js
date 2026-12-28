@@ -36,6 +36,7 @@ import {
   limit,
   serverTimestamp,
 } from '../core/firebase.js';
+import { gradeQuestion } from '../quiz/grader.js';
 import { getState } from '../core/state.js';
 import {
   loadQuestions,
@@ -494,61 +495,66 @@ export function createSimilaritySearchIndex(initialItems = []) {
 
 /**
  * Tính các chỉ số đo lường thực nghiệm cho 1 câu hỏi từ danh sách bài nộp của lớp:
- * - `p`: Độ khó thực nghiệm (Facility Index = tỉ lệ làm đúng).
- * - `r_pb`: Độ phân biệt Point-Biserial: `((meanRight - meanWrong) / stdTotal) * sqrt(p * (1 - p))`.
+ * - `p`: Tỷ lệ điểm trung bình, gồm cả điểm từng phần.
+ * - `r_pb`: Tương quan điểm câu với phần còn lại của bài.
  * - `calibratedB`: Độ khó IRT quy đổi `clamp(ln((1 - p) / p), -2.5, 2.5)`.
  * @param {string} questionId
  * @param {Array<{score: number, wrongIds?: string[]}>} submissions
  */
 export function computeItemPsychometrics(questionId, submissions = []) {
-  const n = Array.isArray(submissions) ? submissions.length : 0;
-  if (n === 0) {
-    return { sampleSize: 0, p: 0, rPb: 0, calibratedB: 0 };
-  }
-
-  const totalScores = submissions.map((s) => Number(s.score) || 0);
-  const meanAll = totalScores.reduce((a, b) => a + b, 0) / n;
-  const variance = totalScores.reduce((acc, y) => acc + ((y - meanAll) ** 2), 0) / n;
-  const stdTotal = Math.sqrt(variance);
-
-  const rightScores = [];
-  const wrongScores = [];
+  const rows = [];
+  const seen = new Set();
   const itemTimes = [];
-
-  submissions.forEach((sub) => {
+  for (const sub of Array.isArray(submissions) ? submissions : []) {
+    if (!sub || sub.isRetry || sub.deferredGrading || sub.gradingStatus === 'pending' ||
+        sub.attemptHistory?.length > 1) continue;
+    const person = sub.studentUid || sub.uid || sub.studentCode;
+    if (person && seen.has(person)) continue;
     const detail = sub.details?.[questionId];
-    const tSec = Number(sub.timePerQuestion?.[questionId]);
-    if (Number.isFinite(tSec) && tSec > 0 && tSec <= 600) {
-      itemTimes.push(tSec);
-    }
-    let isRight = false;
-    if (detail && typeof detail.maxPoints === 'number' && detail.maxPoints > 0) {
-      isRight = (Number(detail.points) || 0) >= detail.maxPoints * 0.5;
-    } else {
-      const wrongSet = new Set(Array.isArray(sub.wrongIds) ? sub.wrongIds : []);
-      isRight = !wrongSet.has(questionId);
-    }
-    if (isRight) rightScores.push(Number(sub.score) || 0);
-    else wrongScores.push(Number(sub.score) || 0);
-  });
-
-  itemTimes.sort((a, b) => a - b);
-  const medianTimeSec = itemTimes.length > 0
-    ? Math.round(itemTimes[Math.floor(itemTimes.length / 2)])
-    : null;
-
-  const p = rightScores.length / n;
-  let rPb = 0;
-  if (stdTotal > 1e-6 && rightScores.length > 0 && wrongScores.length > 0) {
-    const m1 = rightScores.reduce((a, b) => a + b, 0) / rightScores.length;
-    const m0 = wrongScores.reduce((a, b) => a + b, 0) / wrongScores.length;
-    rPb = ((m1 - m0) / stdTotal) * Math.sqrt(p * (1 - p));
-  } else if (rightScores.length === n && meanAll >= 7.5) {
-    // Cả lớp giỏi đều làm đúng câu cơ bản -> trung tính dương nhẹ
-    rPb = 0.20;
+    const drawn = sub.drawnQuestionKeys || sub.questionKeys;
+    if (drawn?.length && !drawn.includes(questionId)) continue;
+    let fraction, rest;
+    if (Number.isFinite(detail?.points) && detail.maxPoints > 0) {
+      fraction = detail.points / detail.maxPoints;
+      const other = Object.entries(sub.details).filter(([key]) => key !== questionId);
+      if (other.length && other.every(([,d]) => Number.isFinite(d?.points) && d.maxPoints > 0)) {
+        rest = other.reduce((sum,[,d]) => sum+d.points,0) / other.reduce((sum,[,d]) => sum+Number(d.maxPoints),0);
+      }
+    } else if (typeof detail?.isCorrect === 'boolean') {
+      fraction = Number(detail.isCorrect);
+      const other = Object.entries(sub.details).filter(([key]) => key !== questionId);
+      if (other.length && other.every(([,d]) => typeof d?.isCorrect === 'boolean')) {
+        rest = other.reduce((sum,[,d]) => sum+Number(d.isCorrect),0) / other.length;
+      }
+    } else if (Array.isArray(sub.wrongIds) && (drawn?.includes(questionId) || sub.wrongIds.includes(questionId))) {
+      fraction = Number(!sub.wrongIds.includes(questionId));
+    } else continue;
+    if (!(fraction >= 0 && fraction <= 1)) continue;
+    if (person) seen.add(person);
+    rows.push({fraction,rest});
+    const seconds = Number(sub.timePerQuestion?.[questionId]);
+    if (seconds > 0 && seconds <= 600) itemTimes.push(seconds);
   }
-
-  const clampedP = Math.min(0.95, Math.max(0.05, p || 0.5));
+  const n = rows.length;
+  if (!n) return {sampleSize:0, p:null, rPb:null, calibratedB:null};
+  const p = rows.reduce((sum,row)=>sum+row.fraction,0)/n;
+  // Corrected item-rest correlation preserves partial credit without self-correlation.
+  const paired = rows.filter(row=>Number.isFinite(row.rest));
+  let xx=0, yy=0, xy=0;
+  if (paired.length >= 2) {
+    const mean = key => paired.reduce((sum,row)=>sum+row[key],0)/paired.length;
+    const x = mean('fraction'), y = mean('rest');
+    for (const row of paired) {
+      xx += (row.fraction-x)**2;
+      yy += (row.rest-y)**2;
+      xy += (row.fraction-x)*(row.rest-y);
+    }
+  }
+  const rPb = xx && yy ? xy/Math.sqrt(xx*yy) : 0;
+  itemTimes.sort((a,b)=>a-b);
+  const mid = Math.floor(itemTimes.length/2);
+  const medianTimeSec = itemTimes.length ? (itemTimes[mid]+itemTimes[itemTimes.length-1-mid])/2 : null;
+  const clampedP = Math.min(0.95, Math.max(0.05,p));
   const calibratedB = Math.round(
     Math.min(2.5, Math.max(-2.5, Math.log((1 - clampedP) / clampedP))) * 100
   ) / 100;
@@ -556,6 +562,8 @@ export function computeItemPsychometrics(questionId, submissions = []) {
   return {
     sampleSize: n,
     p: Math.round(p * 1000) / 1000,
+    pairedCount: paired.length,
+    hasCorrelation: Boolean(xx && yy),
     rPb: Math.round(rPb * 1000) / 1000,
     calibratedB,
     ...(medianTimeSec !== null ? { medianTimeSec } : {}),
@@ -1118,6 +1126,20 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
     await loadTopics(activeCandidates[0].subjectId, { includeEmpty: true }).catch(() => {});
   }
 
+  // Classroom submissions generally carry rawAnswers instead of graded details.
+  // Reconstruct observable scores once, before computing each item-rest correlation.
+  const samples = submissions.map(sub => {
+    if (sub.details || !sub.rawAnswers) return sub;
+    const drawn = new Set(sub.drawnQuestionKeys || sub.questionKeys || []);
+    const details = {};
+    for (const {id,questionData:q,subjectId} of candidates) {
+      if (!q || (drawn.size ? !drawn.has(id) : !Object.hasOwn(sub.rawAnswers,id))) continue;
+      if (q.type === 'truefalse' ? !q.statements?.every(s=>typeof s.answer==='boolean') :
+          q.answer == null || (q.type === 'mcq' && !Array.isArray(q.options))) continue;
+      details[id] = gradeQuestion(q,sub.rawAnswers[id],{subjectId});
+    }
+    return {...sub,details};
+  });
   const canPromoteOverlay = isCurrentUserVerifiedAdmin();
   const promotedByPack = new Map();
   const promoted = [];
@@ -1127,7 +1149,11 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
   let synthesizedExplanationsCount = 0;
 
   for (const cand of activeCandidates) {
-    const psych = computeItemPsychometrics(cand.id, submissions);
+    const psych = computeItemPsychometrics(cand.id, samples);
+    if (!psych.hasCorrelation || psych.pairedCount < minSample) {
+      reviewNeeded.push({id:cand.id, metrics:psych, reason:'Chưa đủ bài có điểm từng câu và độ phân tán để tính độ phân biệt.'});
+      continue;
+    }
     const prevMetrics = cand.metrics || {};
     const qualityFlag = prevMetrics.qualityFlag || cand.questionData?.qualityFlag || 'unverified';
     const aiLevel = prevMetrics.aiLevel || cand.levelId || 'TH';
@@ -1142,9 +1168,30 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
         rPb: psych.rPb,
         b: psych.calibratedB,
         sampleSize: psych.sampleSize,
+        medianTimeSec: psych.medianTimeSec ?? null,
       },
     };
 
+    if (qData.type === 'truefalse' && Array.isArray(qData.statements)) {
+      const byStatement = {};
+      for (const statement of qData.statements) {
+        const seen = new Set();
+        let right = 0, count = 0;
+        for (const sub of samples) {
+          const picked = sub.rawAnswers?.[cand.id]?.[statement.id] ?? sub.details?.[cand.id]?.userAnswer?.[statement.id];
+          const person = sub.studentUid || sub.uid || sub.studentCode;
+          if (typeof picked !== 'boolean' || typeof statement.answer !== 'boolean' ||
+              sub.isRetry || sub.deferredGrading || sub.attemptHistory?.length > 1 ||
+              sub.gradingStatus === 'pending' || (person && seen.has(person)) ||
+              (sub.drawnQuestionKeys?.length && !sub.drawnQuestionKeys.includes(cand.id))) continue;
+          if (person) seen.add(person);
+          right += Number(picked === statement.answer);
+          count++;
+        }
+        if (count >= minSample) byStatement[statement.id] = {sampleSize:count,p:right/count};
+      }
+      qData.empiricalIrt.statements = byStatement;
+    }
     let validFormat = hasValidExplanationAndLatex(qData);
     const passesGoldStandard = psych.rPb >= 0.25 && psych.p >= 0.08 && psych.p <= 0.92 && qualityFlag !== 'key_mismatch';
 
@@ -1164,11 +1211,12 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
     let nextStatus = 'review_needed';
     let reason = '';
 
-    if (psych.rPb < 0.15 || (qualityFlag === 'key_mismatch' && psych.rPb < 0.25)) {
+    if (psych.rPb < 0.15 && qualityFlag !== 'key_mismatch') {
+      reason = 'Độ phân biệt thấp. Cần kiểm tra nội dung và mẫu học sinh trước khi kết luận.';
+      reviewNeeded.push({id:cand.id,metrics:psych,reason});
+    } else if (qualityFlag === 'key_mismatch' && psych.rPb < 0.25) {
       nextStatus = 'rejected_low_rpb';
-      reason = qualityFlag === 'key_mismatch'
-        ? `Lệch đáp án gốc & độ phân biệt thấp (r_pb = ${psych.rPb}) — đã khóa khỏi Chẩn đoán năng lực & Kho chung.`
-        : `Độ phân biệt thấp (r_pb = ${psych.rPb} < 0.15) — tự động loại để bảo vệ Chẩn đoán năng lực.`;
+      reason = 'Lệch đáp án gốc và độ phân biệt thấp. Cần kiểm tra lại đáp án.';
       qData.qualityFlag = 'key_mismatch';
       rejected.push({ id: cand.id, metrics: psych, reason });
     } else if (passesGoldStandard && validFormat && canPromoteOverlay && pid) {
@@ -1229,6 +1277,7 @@ export async function evaluateAndHarvestExamCandidates(examId, submissions = [],
       const batch = writeBatch(db);
       const user = getState('user') || auth.currentUser;
       activeCandidates.forEach((cand) => {
+        if (!examQuestionUpdates.has(cand.id)) return;
         batch.set(doc(db, COLLECTIONS.CANDIDATE_QUESTIONS, cand.id), stripUndefinedDeep({
           id: String(cand.id || ''),
           examId: String(cand.examId || examId),

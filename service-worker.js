@@ -10,7 +10,7 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.10.20';
+const CACHE_VERSION = 'thkc-quiz-v5.12.2';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
@@ -63,12 +63,17 @@ const CORE_SHELL_ASSETS = [
   './js/services/offline.service.js',
   './js/services/data.service.js',
   './js/services/ai-diagnostic.service.js',
+  './js/services/spaced-review.service.js',
   './js/services/learning-evidence.js',
+  './js/services/a00-archive.js',
+  './js/ui/a00-panel.js',
 
   // JS Quiz
   './js/quiz/shuffle.js',
   './js/quiz/grader.js',
   './js/quiz/renderer.js',
+  './js/quiz/cbt-exam-mode.js',
+  './js/quiz/repair-room.js',
   './js/quiz/controller.js',
 
   // JS UI cốt lõi

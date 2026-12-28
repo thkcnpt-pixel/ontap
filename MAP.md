@@ -14,9 +14,9 @@
 - `js/ui/preferences.js`, `css/preferences.css` — cài đặt thiết bị, hồ sơ, giao diện, bộ đếm học. `js/ui/study-audio.js` — Web Audio và thư viện IndexedDB riêng. Cả hai khởi tạo từ `js/ui/settings-modal.js`.
 - `js/roadmap/` (`core`, `lessons`, `pilot`, `ui`, `exam-ui`, `calendar`, `sync`), `css/lt9.css` — Lộ trình 9+ THPT 2027 (lịch 12 tuần, Hồ sơ 3.0, chuỗi lửa, phân trang lưu dài hạn, thi đề kín).
 - js/core/: ai-config, dom, firebase, router, state, storage
-- js/quiz/: controller, grader, renderer, shuffle
+- js/quiz/: controller, grader, renderer, shuffle, cbt-exam-mode, repair-room
 - js/services/: auth, classroom, data, history, profile, offline, audit, ai-diagnostic,
-  difficulty-rubric, exam-ingest, exam-print, knowledge-graph, question-harvester (all >25KB except auth/audit/offline/difficulty-rubric)
+  difficulty-rubric, exam-ingest, exam-print, knowledge-graph, question-harvester, spaced-review (all >25KB except auth/audit/offline/difficulty-rubric/spaced-review)
 - js/ui/: accordion, swipe, theme, smart-header, modals (settings/guide/geogebra), streak (chuỗi lửa học tập), ai-lms-dashboard,
   student-ai-view, teacher-analytics-azota, teacher-gradebook, teacher-lms-view, teacher-print-studio
 - css/: variables, base, layout, components (84KB), teacher

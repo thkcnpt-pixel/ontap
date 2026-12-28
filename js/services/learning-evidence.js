@@ -62,6 +62,8 @@ export function prepareEvidence(result, subject, branch, now, inferLevel) {
         ...s, levelId: [s.levelId, s.level, q.stmtLevels?.[s.id], q.levelId].find(l => levels.includes(l)) || 'TH',
       })) : raw.statements;
     q.ratio = tf ? q.statements.filter(s => s.answer === d.userAnswer[s.id]).length / q.statements.length : Number(!!d.isCorrect);
+    // Count only the share of statements actually answered on a four-part item.
+    if (tf && raw.statements.length === 4) q.weight *= q.statements.length / 4;
     q.level = tf ? q.statements[0].levelId : inferLevel(q,index);
     const text = [q.question, q.topicId, ...((q.statements || []).map(s => s.text)), q.levelId].join(' ');
     const matched = axes[subject].flatMap(([,pattern],i) => pattern.test(text) ? [i] : []);
@@ -93,7 +95,7 @@ export function prepareEvidence(result, subject, branch, now, inferLevel) {
 // Calibration is separate from the per-statement learning score.
 export function recordReferenceExam(raw, prepared, state, packs) {
   const {questions} = prepared;
-  if (raw.filteredOut || raw.isRetry || raw.isRemedial || raw.deferredGrading
+  if (!targets[state.subject] || raw.isSrsReview || raw.filteredOut || raw.isRetry || raw.isRemedial || raw.deferredGrading
     || raw.maxPoints !== 10 || !Number.isFinite(raw.earnedPoints)
     || raw.earnedPoints < 0 || raw.earnedPoints > 10) return;
   if (questions.some(q=>q.weight !== 1 || (q.type === 'truefalse' && q.statements.length !== 4))) return;
@@ -134,6 +136,7 @@ export function tfExpected(ps,rho=.2) {
 // Equal topic weights, using available bank difficulty counts per format.
 export function forecast(branch, kg, packs, now) {
   const {subject} = branch.evidence;
+  if (!targets[subject]) return NaN;
   const nodes = Object.values(branch.longitudinal.knowledgeNodes);
   const params = kg.FIXED_IRT_3PL_PARAMS;
   const prior = targets[subject].reduce((total,[count,value],part)=>{
@@ -146,7 +149,7 @@ export function forecast(branch, kg, packs, now) {
       const row = rows.get(topic) || {sum:0,n:0};
       const group = nodes.filter(node=>node.bankTopic===topic);
       const theta = group.reduce((a,node)=>a+kg.applySafeTimeDecay(node.theta,node.lastPracticedAt,now,node.halfLife).decayedTheta,0)/(group.length||1);
-      const param = [params.mcq[level],Object.values(params.truefalse_statement)[levels.indexOf(level)],params.short[level]][part];
+      const param = [params.mcq[level],Object.values(params.truefalse_statement).find(row=>row.level===level),params.short[level]][part];
       const p = kg.computeIrt3plProbability(theta,param);
       row.sum += n*(part===1 ? tfExpected([p,p,p,p]) : p);
       row.n += n;

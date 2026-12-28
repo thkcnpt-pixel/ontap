@@ -890,7 +890,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
       q.statements.forEach((s) => {
         const sId = String(s.id || 'a').toLowerCase();
         const sParams = modern
-          ? Object.values(FIXED_IRT_3PL_PARAMS.truefalse_statement).find(p=>p.level === s.levelId)
+          ? itemParameters(q, s)
           : FIXED_IRT_3PL_PARAMS.truefalse_statement[sId] || FIXED_IRT_3PL_PARAMS.truefalse_statement.b;
         const picked = userAnsObj[s.id];
         if (typeof picked !== 'boolean') return; // Không phạt mệnh đề học sinh chưa làm
@@ -921,7 +921,7 @@ export async function updateKnowledgeGraphFromQuiz(fullResult, aiModel, inferLev
       }
     } else {
       const formatGroup = q.type === 'short' || q.part === 3 ? FIXED_IRT_3PL_PARAMS.short : FIXED_IRT_3PL_PARAMS.mcq;
-      const qParams = formatGroup[level] || formatGroup.TH;
+      const qParams = modern ? itemParameters(q, null, level) : formatGroup[level] || formatGroup.TH;
       const isCorrect = Boolean(det.isCorrect);
       const prevTheta = node.theta;
 
@@ -1556,3 +1556,22 @@ function activePrereqText(activePrereqs) {
 }
 
 export { LOCAL_EXPLAIN_CACHE_PREFIX };
+
+/** Shrink a group's observed log odds toward the level prior. This is a
+ * provisional difficulty estimate, not a fitted 3PL discrimination. */
+export function itemParameters(q, statement = null, level = q.levelId) {
+  const group = statement ? FIXED_IRT_3PL_PARAMS.truefalse_statement :
+    q.type === 'short' ? FIXED_IRT_3PL_PARAMS.short : FIXED_IRT_3PL_PARAMS.mcq;
+  const inferred = statement?.levelId || statement?.level || q.stmtLevels?.[statement?.id] || level;
+  const prior = statement ? Object.values(group).find(p => p.level === inferred) || group.b :
+    group[inferred] || group.TH;
+  const stats = statement ? q.empiricalIrt?.statements?.[statement.id] || statement.empiricalIrt : q.empiricalIrt;
+  const n = Number.isSafeInteger(stats?.sampleSize) && stats.sampleSize > 0 ? stats.sampleSize : 0;
+  const observed = n && Number.isFinite(stats.p) && stats.p >= 0 && stats.p <= 1;
+  if (!observed) return {...prior, source:'level_prior', sampleSize:0};
+  const logOdds = Math.log(((1-stats.p)*n+.5)/(stats.p*n+.5));
+  const weight = Math.min(.75,n/(n+40));
+  const b = prior.b + weight*(Math.max(-2.5,Math.min(2.5,logOdds))-prior.b);
+  return {...prior, b, source:'provisional_group', sampleSize:n, p:stats.p,
+    rPb:stats.rPb ?? null, medianTimeSec:stats.medianTimeSec ?? null};
+}

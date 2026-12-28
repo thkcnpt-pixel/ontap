@@ -1032,7 +1032,9 @@ export async function updateAiModelAfterQuiz(fullResult) {
         if (cog) {
           cog.attempts += 1;
           if (stmtCorrect) cog.correct += 1;
-          const next = updateBayesianMastery(cog.mastery, stmtCorrect, sLevel, crowdDiff);
+          const observed = q.empiricalIrt?.statements?.[s.id]?.p;
+          const statementDifficulty = Number.isFinite(observed) ? 1-observed : crowdDiff;
+          const next = updateBayesianMastery(cog.mastery, stmtCorrect, sLevel, statementDifficulty);
           cog.mastery += (next-cog.mastery)*(modern ? q.weight/q.statements.length : 1);
         }
 
@@ -1199,7 +1201,10 @@ export async function updateAiModelAfterQuiz(fullResult) {
   }
   if (modern) {
     const score = forecast(branch,kg,getReferencePacks(),now);
-    branch.predictedScore10 = Number.isFinite(score) && branch.evidence.recent.length >= 6
+    const evidence = branch.evidence;
+    const hasCoverage = evidence.exams?.length > 0 ||
+      (evidence.recent.length >= 60 && new Set(evidence.recent.map(row=>row.topic)).size >= 3);
+    branch.predictedScore10 = Number.isFinite(score) && hasCoverage
       ? Math.round(score*10)/10 : null;
   } else branch.predictedScore10 = computeSubjectPredictedScore(branch);
   if (!modern && branch.scoreHistory.length > 0) {
@@ -1581,6 +1586,79 @@ export async function generateAdaptiveRemedialQuiz(preferredSubjectId = null, ta
 
 export { getSavedGeminiKey, saveGeminiKey };
 
+const USER_CAUSE_TO_ARCHETYPE = Object.freeze({
+  concept_gap: 'CONCEPT_GAP',
+  careless: 'CALCULATION_TRAP',
+  misread: 'RUSH_GUESSING',
+  time_pressure: 'RUSH_GUESSING',
+});
+
+const USER_CAUSE_LABELS = Object.freeze({
+  concept_gap: 'Hổng kiến thức',
+  careless: 'Tính nhầm / Cẩu thả',
+  misread: 'Đọc sai đề',
+  time_pressure: 'Hết giờ / Áp lực',
+});
+
+const USER_CAUSE_OFFLINE_ADVICE = Object.freeze({
+  concept_gap: '• 📚 Lời khuyên theo nguyên nhân (Hổng kiến thức): Hãy mở lại phần tóm tắt định nghĩa/công thức nền tảng của chuyên đề này và làm 3–5 câu mức Nhận biết trước khi làm tiếp.',
+  careless: '• ⚡ Lời khuyên theo nguyên nhân (Tính nhầm / Cẩu thả): Sau mỗi bước biến đổi, hãy kiểm tra nhanh dấu âm/dương, điều kiện xác định và thử lại bằng giá trị đặc biệt.',
+  misread: '• 👀 Lời khuyên theo nguyên nhân (Đọc sai đề): Hãy gạch chân các từ khóa phủ định ("không", "sai", "trừ"), đơn vị đo và yêu cầu cuối cùng của đề trước khi tính.',
+  time_pressure: '• ⏱️ Lời khuyên theo nguyên nhân (Hết giờ / Áp lực): Nên chốt nhanh các câu Nhận biết trong dưới 45 giây và đánh dấu bỏ qua tạm thời câu tính dài để tránh mất điểm oan.',
+});
+
+/**
+ * Ghi nhận nguyên nhân sai do học sinh tự gắn nhãn vào mô hình AI cục bộ.
+ * Tránh cộng trùng khi học sinh đổi nhãn cho cùng 1 câu hỏi.
+ * @param {string} subjectId
+ * @param {string} questionKey
+ * @param {string|null} causeId
+ * @returns {boolean}
+ */
+export function recordUserMistakeCauseInAiModel(subjectId, questionKey, causeId) {
+  const key = String(questionKey || '').trim();
+  if (!key) return false;
+
+  const model = getState('aiModel') || hydrateAiModel();
+  const subj = String(subjectId || 'toan').toLowerCase();
+  const branch = getSubjectAiProfile(model, subj, { createIfMissing: true });
+  branch.userMistakeCauses = branch.userMistakeCauses && typeof branch.userMistakeCauses === 'object'
+    ? branch.userMistakeCauses
+    : {};
+
+  const wrongEntry = branch.wrongQuestionBank?.[key] || null;
+  const prevCause = wrongEntry?.userCause ?? branch.userMistakeCauses[key] ?? null;
+  const nextCause = causeId && USER_CAUSE_TO_ARCHETYPE[causeId] ? causeId : null;
+
+  if (prevCause === nextCause) return true;
+
+  if (prevCause && USER_CAUSE_TO_ARCHETYPE[prevCause]) {
+    const prevArch = USER_CAUSE_TO_ARCHETYPE[prevCause];
+    branch.archetypeCounts[prevArch] = Math.max(0, (branch.archetypeCounts[prevArch] || 0) - 1);
+  }
+  if (nextCause && USER_CAUSE_TO_ARCHETYPE[nextCause]) {
+    const nextArch = USER_CAUSE_TO_ARCHETYPE[nextCause];
+    branch.archetypeCounts[nextArch] = (branch.archetypeCounts[nextArch] || 0) + 1;
+  }
+
+  if (wrongEntry) {
+    wrongEntry.userCause = nextCause;
+  }
+  if (nextCause) {
+    branch.userMistakeCauses[key] = nextCause;
+  } else {
+    delete branch.userMistakeCauses[key];
+  }
+
+  branch.updatedAt = Date.now();
+  model.updatedAt = branch.updatedAt;
+  setState('aiModel', model);
+
+  const uid = auth.currentUser?.uid || getState('user')?.uid;
+  if (uid) saveAiModelLocal(uid, model);
+  return true;
+}
+
 /**
  * Phân tích sâu 1 câu hỏi học sinh làm sai (Lazy-loaded Socratic Tutor):
  * - BẢN VÁ KỸ THUẬT #2: Tạo khóa cache chuẩn `explain:${q.key}:${normalizedWrongOption}`.
@@ -1589,9 +1667,10 @@ export { getSavedGeminiKey, saveGeminiKey };
  * @param {Object} question
  * @param {any} userAnswer
  * @param {Object} gradeDetail
+ * @param {{ userCause?: string|null }} [opts={}]
  * @returns {Promise<string>}
  */
-export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
+export async function explainMistakeWithAi(question, userAnswer, gradeDetail, opts = {}) {
   const level = inferCognitiveLevel(question);
   const levelInfo = BKT_PRIORS[level] || BKT_PRIORS.TH;
 
@@ -1613,7 +1692,9 @@ export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
     wrongOptToken = String(userAnswer).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '_').slice(0, 32);
   }
 
-  const sharedKvCacheKey = `explain:${question.key}:${wrongOptToken}`;
+  const userCause = opts?.userCause && USER_CAUSE_LABELS[opts.userCause] ? opts.userCause : null;
+  const userCauseLabel = userCause ? USER_CAUSE_LABELS[userCause] : null;
+  const sharedKvCacheKey = `explain:${question.key}:${wrongOptToken}${userCause ? `:${userCause}` : ''}`;
 
   // 1) Kiểm tra cache cục bộ trên máy trước
   try {
@@ -1626,6 +1707,7 @@ export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
     'Bạn là Gia sư AI Sư phạm THPT chuyên sâu chương trình GDPT 2018.',
     `Câu hỏi (${levelInfo.label}): ${question.question}`,
     `Học sinh đã chọn/trả lời: ${userPickedText}`,
+    ...(userCauseLabel ? [`Học sinh tự nhận diện nguyên nhân sai: ${userCauseLabel}`] : []),
     `Đáp án đúng chuẩn: ${gradeDetail?.correctDisplay || ''}`,
     `Lời giải gốc: ${question.explanation || 'Không có'}`,
     ...(question.microTrace ? [`Các bước giải chuẩn (bám sát): ${question.microTrace}`] : []),
@@ -1677,6 +1759,9 @@ export async function explainMistakeWithAi(question, userAnswer, gradeDetail) {
     lines.push(`• Đáp án đúng là: ${cleanCorrect}.`);
   }
 
+  if (userCause && USER_CAUSE_OFFLINE_ADVICE[userCause]) {
+    lines.push(USER_CAUSE_OFFLINE_ADVICE[userCause]);
+  }
   if (question.geogebra) {
     lines.push('• 🧊 Gợi ý trực quan 3D: Câu hỏi này có mô hình GeoGebra 3D bên dưới lời giải — hãy bấm "Xem & tương tác trên GeoGebra" để xoay hình khối và quan sát trực tiếp.');
   }

@@ -99,6 +99,7 @@ const SESSION_CACHE_PREFIXES = Object.freeze([
   'thkc_gemini_api_key',
   'thkc_settings_',
   'thkc_progress_',
+  'thkc_srs_notebook_v1_',
 ]);
 
 /**

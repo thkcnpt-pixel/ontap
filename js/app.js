@@ -311,6 +311,16 @@ function bootstrap() {
   initFullscreenToggle();
   initGuideModal();
   initOfflineSync();
+  document.getElementById('a00-panel')?.addEventListener('toggle',async event=>{
+    const panel = event.currentTarget;
+    if (!panel.open) return;
+    try {
+      const { mountArchive } = await import('./ui/a00-panel.js');
+      mountArchive(panel);
+    } catch {
+      panel.querySelector('output').textContent = 'Không mở được hồ sơ. Hãy tải lại trang.';
+    }
+  });
   initSmartHeader();
   initAccordion();
   initGeoGebraModal();
@@ -461,6 +471,13 @@ async function handleAuthStateChange(fbUser) {
   // Do not leave lock-screen notifications linked to a different signed-in user.
   if (navigator.serviceWorker?.controller) {
     navigator.serviceWorker.controller.postMessage({ type:'LT9_ACCOUNT', uid:fbUser?.uid || null });
+  }
+  const archivePanel = document.getElementById('a00-panel');
+  if (archivePanel) {
+    archivePanel.open = false;
+    archivePanel.onchange = null;
+    archivePanel.querySelector('output').textContent = '';
+    archivePanel.querySelectorAll('button').forEach(button => { button.onclick = null; });
   }
   roadmap?.dispose();
   roadmap = null;
@@ -1026,10 +1043,35 @@ function bindHomeWizardEvents() {
     }, 150);
   });
 
-  // Đồng bộ trạng thái khóa thanh trượt thời gian khi chọn "Đề chuẩn THPT 2025"
+  // Đồng bộ trạng thái khóa thanh trượt thời gian khi chọn "Đề chuẩn THPT 2025" & Chế độ Phòng thi CBT
+  let cbtUserTouched = false;
+  const cbtSwitch = /** @type {HTMLInputElement|null} */ (document.getElementById('step3-cbt-mode'));
+  const syncCbtExplainLock = () => {
+    const isCbt = Boolean(cbtSwitch?.checked);
+    document.querySelectorAll('input[name="step3ExplainMode"]').forEach((r) => {
+      const inp = /** @type {HTMLInputElement} */ (r);
+      if (inp.value === 'instant') {
+        inp.disabled = isCbt;
+        if (isCbt && inp.checked) {
+          const afterInp = /** @type {HTMLInputElement|null} */ (document.querySelector('input[name="step3ExplainMode"][value="after"]'));
+          if (afterInp) afterInp.checked = true;
+        }
+      }
+    });
+  };
+  cbtSwitch?.addEventListener('change', () => {
+    cbtUserTouched = true;
+    syncCbtExplainLock();
+  });
+
   document.querySelectorAll('input[name="step3QuestionLimit"]').forEach((r) => {
     r.addEventListener('change', () => {
+      const checkedVal = /** @type {HTMLInputElement} */ (r).value;
+      if (cbtSwitch && !cbtUserTouched) {
+        cbtSwitch.checked = checkedVal === 'thpt2025';
+      }
       syncStep3LimitHintAndTimeLock();
+      syncCbtExplainLock();
     });
   });
 
@@ -1046,6 +1088,7 @@ function bindHomeWizardEvents() {
 
     const limitRadio = /** @type {HTMLInputElement|null} */ (document.querySelector('input[name="step3QuestionLimit"]:checked'));
     const limitMode = limitRadio?.value || 'all';
+    const cbtMode = Boolean(cbtSwitch?.checked);
 
     if (limitMode !== 'thpt2025' && (!parts || parts.length === 0)) {
       showToast('Vui lòng chọn ít nhất 1 phần ôn tập.', 'warning');
@@ -1061,6 +1104,9 @@ function bindHomeWizardEvents() {
       }
 
       const displaySubjectName = [subject.name, topicName, levelName].filter(Boolean).join(' · ') + picked.labelSuffix;
+      if (cbtMode && document.fullscreenEnabled && !document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      }
 
       await startQuiz({
         subjectId: subject.id,
@@ -1071,6 +1117,7 @@ function bindHomeWizardEvents() {
         customDurationMin: picked.customDurationMin,
         questions: picked.questions,
         isRetry: false,
+        cbtMode,
       });
     } catch (err) {
       console.error('[app] Lỗi tải đề:', err);

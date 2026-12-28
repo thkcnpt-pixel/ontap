@@ -566,6 +566,20 @@ await check('Phần II [Regression]: Lazy KG, Rubric 1-chạm, Worker /health ze
 
   // 4. GĐ 3: Admin cleanup exports
   const harvesterMod = await imp('js/services/question-harvester.service.js');
+  const stats = harvesterMod.computeItemPsychometrics;
+  assert.equal(stats('a',[{}, {wrongIds:[]}, {drawnQuestionKeys:['b'],wrongIds:[]}]).sampleSize,0);
+  const allWrong = stats('a',[{wrongIds:['a']},{wrongIds:['a']}]);
+  assert.equal(allWrong.p,0);
+  assert.equal(allWrong.calibratedB,2.5);
+  const partial = stats('a',[.25,.5,1].map(points=>({
+    details:{a:{points,maxPoints:1},b:{points:1-points,maxPoints:1}}
+  })));
+  assert.equal(partial.p,.583);
+  assert.equal(partial.rPb,-1);
+  const legacyRows = [true,false].map(isCorrect=>({details:{a:{isCorrect},b:{isCorrect}}}));
+  assert.equal(stats('a',legacyRows).rPb,1);
+  assert.equal(stats('a',legacyRows.slice(0,1)).hasCorrelation,false);
+  assert.equal(stats('a',[{uid:'same',wrongIds:['a']},{uid:'same',wrongIds:['a']}]).sampleSize,1);
   assert.equal(typeof harvesterMod.deleteCandidateQuestion, 'function');
   assert.equal(typeof harvesterMod.purgeCandidateQuestions, 'function');
   assert.equal(typeof harvesterMod.deleteQuestionErrataReport, 'function');
@@ -651,6 +665,134 @@ await check('KHKT Audit [Regression]: Quiz Core, AI Compact, Bảo mật Rules/C
   assert.ok(ggbHtml.includes('Content-Security-Policy'), 'geogebra.html thiếu thẻ Content-Security-Policy');
   const swSrc = fs.readFileSync(path.join(ROOT, 'service-worker.js'), 'utf8');
   assert.ok(swSrc.includes("'www.geogebra.org'"), 'service-worker.js chưa thêm www.geogebra.org vào CACHEABLE_CDN_HOSTS');
+});
+
+const srsMod = await imp('js/services/spaced-review.service.js');
+const cbtMod = await imp('js/quiz/cbt-exam-mode.js');
+
+await check('spaced-review.service.js: Sổ lỗi SM-2 (due ngay, tiến độ 3 lần -> mastered, chống lặp vô tận trong ngày, nhãn concept_gap)', async () => {
+  const uid = 'qa_srs_user';
+  const t0 = new Date(2026, 11, 25, 10, 0, 0).getTime();
+  const q1 = {
+    key: 'CUSTOM-SRS-1',
+    id: 'CUSTOM-SRS-1',
+    part: 1,
+    type: 'mcq',
+    subjectId: 'toan',
+    topicId: 'HAMSO',
+    levelId: 'TH',
+    question: 'Hàm số $y = x^2$ đồng biến khi nào?',
+    options: [{ index: 0, text: 'x > 0' }, { index: 1, text: 'x < 0' }],
+    answer: 0,
+  };
+  const s1 = srsMod.ingestQuizResultToSrs(uid, {
+    subjectId: 'toan',
+    subjectName: 'Toán',
+    questions: [q1],
+    details: { [q1.key]: { isCorrect: false } },
+  }, t0);
+  assert.equal(s1.dueCount, 1, 'Câu mới sai phải tới hạn ôn ngay');
+  assert.equal(s1.learningCount, 1);
+
+  // Gắn nhãn hổng kiến thức
+  srsMod.setMistakeCause(uid, q1.key, 'concept_gap', { question: q1, subjectId: 'toan' }, t0);
+  assert.equal(srsMod.getMistakeCause(uid, q1.key), 'concept_gap');
+
+  // Làm sai lại trong phiên isSrsReview -> đẩy sang ngày hôm sau (không lặp vô tận trong ngày)
+  const sRetryFail = srsMod.ingestQuizResultToSrs(uid, {
+    subjectId: 'toan',
+    subjectName: 'Toán',
+    isSrsReview: true,
+    questions: [q1],
+    details: { [q1.key]: { isCorrect: false } },
+  }, t0 + 1000);
+  assert.equal(sRetryFail.dueCount, 0, 'Làm sai trong phiên Sổ lỗi phải hẹn sang ngày hôm sau');
+
+  // Ôn đúng 3 lần liên tiếp -> learning -> reviewing -> mastered
+  let curTime = t0 + 2 * 24 * 3600 * 1000;
+  const r1 = srsMod.ingestQuizResultToSrs(uid, {
+    subjectId: 'toan',
+    isSrsReview: true,
+    questions: [q1],
+    details: { [q1.key]: { isCorrect: true } },
+  }, curTime);
+  assert.equal(r1.reviewingCount, 1);
+
+  curTime += 2 * 24 * 3600 * 1000;
+  srsMod.ingestQuizResultToSrs(uid, {
+    subjectId: 'toan',
+    isSrsReview: true,
+    questions: [q1],
+    details: { [q1.key]: { isCorrect: true } },
+  }, curTime);
+
+  curTime += 5 * 24 * 3600 * 1000;
+  const r3 = srsMod.ingestQuizResultToSrs(uid, {
+    subjectId: 'toan',
+    isSrsReview: true,
+    questions: [q1],
+    details: { [q1.key]: { isCorrect: true } },
+  }, curTime);
+  assert.equal(r3.masteredCount, 1, 'Ôn đúng 3 lần liên tiếp phải chuyển sang mastered');
+  assert.equal(r3.causeCounts.concept_gap, 1);
+
+  const built = await srsMod.buildDailySrsQuiz(uid, { includeAhead: true, nowMs: curTime });
+  assert.ok(Array.isArray(built.questions));
+});
+
+await check('ai-diagnostic.service.js: Ghi nhận nhãn nguyên nhân sai không cộng trùng & fallback Socratic theo nhãn', async () => {
+  const { setState } = await imp('js/core/state.js');
+  setState('user', { uid: 'qa_cause_user', email: 'qa@test.local' });
+  const mod = await imp('js/services/ai-diagnostic.service.js');
+  const before = mod.hydrateAiModel();
+  const prevTrap = Number(before?.subjects?.toan?.archetypeCounts?.CALCULATION_TRAP) || 0;
+  mod.recordUserMistakeCauseInAiModel('toan', 'Q_CAUSE_1', 'careless');
+  mod.recordUserMistakeCauseInAiModel('toan', 'Q_CAUSE_1', 'careless');
+  const after = mod.hydrateAiModel();
+  const nextTrap = Number(after?.subjects?.toan?.archetypeCounts?.CALCULATION_TRAP) || 0;
+  assert.equal(nextTrap, prevTrap + 1, 'Gắn cùng 1 nhãn 2 lần không được cộng trùng archetypeCounts');
+  setState('user', null);
+
+  const offlineExplain = await mod.explainMistakeWithAi(
+    { key: 'Q_CAUSE_1', type: 'mcq', levelId: 'TH', question: 'Test?', options: [{ index: 0, text: 'A' }, { index: 1, text: 'B' }], answer: 0 },
+    1,
+    { correctDisplay: 'A' },
+    { userCause: 'misread' }
+  );
+  assert.ok(offlineExplain.includes('Đọc sai đề'), 'Fallback Socratic Engine phải phản ánh nhãn nguyên nhân sai');
+});
+
+await check('cbt-exam-mode.js: Rà soát đủ 3 phần & phát hiện câu Đúng/Sai chọn thiếu mệnh đề', () => {
+  const qs = [
+    { key: 'P1', part: 1, type: 'mcq' },
+    {
+      key: 'P2',
+      part: 2,
+      type: 'truefalse',
+      statements: [
+        { id: 'a', text: 'a' },
+        { id: 'b', text: 'b' },
+        { id: 'c', text: 'c' },
+        { id: 'd', text: 'd' },
+      ],
+    },
+    { key: 'P3', part: 3, type: 'short' },
+  ];
+  const report = cbtMod.buildCbtPreSubmitReport(
+    qs,
+    { P1: 0, P2: { a: true, b: false } }, // P2 mới chọn 2/4 ý, P3 bỏ trống
+    { P2: true },
+    { tabSwitches: 2, focusLossCount: 1, remainingSec: 600 }
+  );
+  assert.equal(report.totalQuestions, 3);
+  assert.equal(report.completedCount, 1);
+  assert.equal(report.partialTfCount, 1);
+  assert.equal(report.unansweredCount, 2);
+  assert.equal(report.flaggedCount, 1);
+  assert.equal(report.firstIncompleteIndex, 1);
+  assert.equal(report.tabSwitches, 2);
+  const msg = cbtMod.formatCbtConfirmMessage(report);
+  assert.ok(msg.includes('Phần II') && msg.includes('rời màn hình'), 'Thông điệp xác nhận CBT thiếu cảnh báo');
 });
 
 console.log(`\n==================================================`);

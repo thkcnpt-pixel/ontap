@@ -29,6 +29,24 @@ registerHooks({load(url,ctx,next){
   const source = stubs[url.split('/').pop()];
   return source ? {source,format:'module',shortCircuit:true} : next(url,ctx);
 }});
+const archive = await import('../js/services/a00-archive.js');
+const result = {subjectId:'tinhoc',createdAt:1000,score:10,
+  questions:[{key:'id',question:'Test',type:'mcq',answer:0,levelId:'NB',
+    options:[{index:1,text:'B'},{index:0,text:'A'}],empiricalIrt:{p:0,sampleSize:40}}],
+  details:{id:{points:.25,maxPoints:.25,answered:true,isCorrect:true,userAnswer:0}}};
+assert.equal(archive.capture('x',{...result,assignmentId:'locked',answerVisibility:'never'}),null);
+assert.equal(archive.capture('x',{...result,deferredGrading:true}),null);
+assert.equal(archive.capture('x',{...result,hidden:true}),null);
+assert.equal(archive.capture('x',{...result,details:{}}),null);
+assert.ok(archive.capture('x',{...result,assignmentId:'released',answerVisibility:'after_release',resultsReleased:true}));
+localStorage.setItem('a00:check:fixture:tinhoc',JSON.stringify([
+  {id:'same',date:1,score:8},{id:'same',date:1,score:8},{date:2,score:null},null
+]));
+assert.equal(archive.examCheck('fixture','tinhoc').length,1);
+const saved = archive.capture('x',result);
+assert.equal(saved.items[0].chosen,0);
+assert.ok(saved.items[0].irt.b > -1.2);
+assert.equal(archive.analyze([saved,structuredClone(saved)])[1].items[0].exposure,'repeat');
 const legacy = await import('../js/services/ai-diagnostic.service.js?legacy');
 const data = await import('../js/services/data.service.js');
 const ai = await import('../js/services/ai-diagnostic.service.js');
