@@ -36,6 +36,7 @@ import { normalizeRandomDrawConfig } from '../quiz/shuffle.js';
 import {
   detectStimulusCueLine,
   detectAndGroupSharedStimuli,
+  hasValidStimulus,
   hydrateQuestionStimuli,
   prepareQuestionsAndStimuliForStorage,
   normalizeQuestionGroupFields,
@@ -52,6 +53,8 @@ import { getTaxonomySync, loadTopics, inferTopicFromQuestion, getSubjectTopicsMe
 import { invokeGeminiSingleKeyWithRetry } from '../core/ai-config.js';
 
 export {
+  detectAndGroupSharedStimuli,
+  hasValidStimulus,
   buildExamJsonExportPayload,
   importExamJsonPayload,
   mergeQuestionsIntoGroup,
@@ -1145,6 +1148,7 @@ export async function saveTeacherCustomExam({
     id: examId,
     code,
     isCustomTeacherExam: true,
+    stimulusSchemaVersion: 2,
     title: cleanTitle,
     subjectId,
     durationMin: Number(durationMin) === 0 ? 0 : Math.max(5, Math.min(300, Number(durationMin) || 45)),
@@ -1403,6 +1407,7 @@ export async function updatePublishedTeacherExam(examId, {
     code,
     isCustomTeacherExam: true,
     hasSeparateKeys: true,
+    stimulusSchemaVersion: 2,
     title: cleanTitle,
     subjectId,
     durationMin: safeDuration,
@@ -1434,6 +1439,7 @@ export async function updatePublishedTeacherExam(examId, {
     code,
     isCustomTeacherExam: true,
     hasSeparateKeys: true,
+    stimulusSchemaVersion: 2,
     title: cleanTitle,
     subjectId,
     durationMin: safeDuration,
@@ -1581,6 +1587,26 @@ export async function updatePublishedTeacherExam(examId, {
 }
 
 /**
+ * Phục hồi dữ kiện chung hoặc tự động gom nhóm cho đề cũ (chưa có `stimulusSchemaVersion >= 2`)
+ * mà vẫn tôn trọng quyết định tách hết nhóm của GV trên các đề đã lưu ở schema v2.
+ * @param {Array<Object>} rawQuestions
+ * @param {Record<string, Object>|null} [stimuliMap]
+ * @param {Object|null} [docMeta]
+ * @returns {Array<Object>}
+ */
+export function hydrateOrAutoGroupTeacherExam(rawQuestions, stimuliMap = null, docMeta = null) {
+  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) return [];
+  const hydrated = hydrateQuestionStimuli(structuredClone(rawQuestions), stimuliMap || null);
+  const hasExistingGroups = hydrated.some((q) => Boolean(q?.groupId && hasValidStimulus(q)));
+  if (!hasExistingGroups && !(Number(docMeta?.stimulusSchemaVersion) >= 2)) {
+    return detectAndGroupSharedStimuli(hydrated, {
+      subjectId: String(docMeta?.subjectId || ''),
+    });
+  }
+  return hydrated;
+}
+
+/**
  * Tải trọn bộ câu hỏi của 1 Đề Riêng Giáo Viên chỉ với ĐÚNG 1 lượt đọc Firestore (`teacher_exams/{examId}`).
  * @param {string} examId
  * @returns {Promise<Array<Object>>}
@@ -1592,7 +1618,7 @@ export async function loadCustomTeacherExamQuestions(examId) {
       const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, examId)), 6000, 'Tải câu hỏi đề riêng');
       if (snap.exists() && Array.isArray(snap.data()?.questions)) {
         const data = snap.data();
-        return hydrateQuestionStimuli(structuredClone(data.questions), data.stimuli || null);
+        return hydrateOrAutoGroupTeacherExam(data.questions, data.stimuli || null, data);
       }
     } catch (err) {
       console.warn('[exam-ingest] Không đọc được teacher_exams từ Firestore, dùng cache cục bộ:', err);
@@ -1600,7 +1626,7 @@ export async function loadCustomTeacherExamQuestions(examId) {
   }
   const localHit = readLocalTeacherExams().find((e) => e.id === examId);
   if (localHit && Array.isArray(localHit.questions) && localHit.questions.length) {
-    return hydrateQuestionStimuli(structuredClone(localHit.questions), localHit.stimuli || null);
+    return hydrateOrAutoGroupTeacherExam(localHit.questions, localHit.stimuli || null, localHit);
   }
   return [];
 }

@@ -317,6 +317,12 @@ summary:focus-visible,
 .text-bad    { color: var(--c-danger); }
 .text-warn   { color: var(--c-warning); }
 .text-accent { color: var(--c-primary); }
+.text-underline {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+  text-decoration-skip-ink: auto;
+}
 
 .sr-only {
   position: absolute !important;

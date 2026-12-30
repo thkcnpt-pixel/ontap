@@ -410,8 +410,29 @@ function registerServiceWorker() {
   const isBusyScreen = () => {
     const loader = document.getElementById('app-loader');
     if (loader && !loader.classList.contains('is-done')) return false;
+    if (document.querySelector('dialog[open], .modal:not(dialog):not([hidden]), .ggb-modal:not([hidden])')) {
+      return true;
+    }
     const scr = currentScreen();
-    return scr === 'quiz' || scr === 'teacher' || Boolean(document.querySelector('dialog[open]'));
+    if (scr === 'quiz') return true;
+    if (scr === 'teacher') {
+      const rawText = /** @type {HTMLTextAreaElement|null} */ (document.getElementById('custom-exam-raw-text'));
+      if (rawText && rawText.value.trim().length > 0) return true;
+      const parsedPreview = document.getElementById('custom-exam-parsed-preview');
+      if (parsedPreview && !parsedPreview.hidden) return true;
+      const editingBanner = document.getElementById('custom-exam-editing-banner');
+      if (editingBanner && !editingBanner.hidden) return true;
+      const presOverlay = document.getElementById('teach-presenter-overlay');
+      if (presOverlay && !presOverlay.hidden) return true;
+      const ggbStudio = document.getElementById('teach-ggb-studio-overlay');
+      if (ggbStudio && !ggbStudio.hidden) return true;
+      const teachPane = document.querySelector('[data-teacher-pane="teaching"]');
+      if (teachPane && !/** @type {HTMLElement} */ (teachPane).hidden && teachPane.querySelector('.teach-slide-thumb')) {
+        return true;
+      }
+      return false;
+    }
+    return false;
   };
 
   let refreshing = false;

@@ -29,6 +29,65 @@ export function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+const PLAIN_TEXT_UNDERLINE_RE = /(?:\$\s*\\underline\s*\{\s*\\(?:text|textrm)\s*\{([^\\${}\n]+)\}\s*\}\s*\$|\\\(\s*\\underline\s*\{\s*\\(?:text|textrm)\s*\{([^\\${}\n]+)\}\s*\}\s*\\\))/g;
+const UNDERLINE_SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'CODE', 'PRE']);
+
+/**
+ * Chuyển các cụm gạch chân văn bản thuần `$\underline{\text{...}}$` hoặc `\(\underline{\text{...}}\)`
+ * (không chứa ký hiệu công thức Toán `\`, `$`, `{`, `}`) thành `<span class="text-underline">`
+ * an toàn XSS 100% (`createElement` + `textContent`) để câu dài tự xuống dòng bình thường,
+ * không bị KaTeX khóa `white-space: nowrap`.
+ * @param {HTMLElement|null} el
+ */
+export function upgradePlainTextUnderlines(el) {
+  if (!el) return;
+  const doc = el.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  if (!doc) return;
+
+  const textNodes = [];
+  const collect = (node) => {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      const val = node.nodeValue;
+      if (val && val.includes('\\underline')) textNodes.push(node);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const elem = /** @type {HTMLElement} */ (node);
+    if (UNDERLINE_SKIP_TAGS.has(String(elem.tagName || '').toUpperCase())) return;
+    if (elem.classList?.contains('katex') || elem.classList?.contains('text-underline')) return;
+    for (let c = elem.firstChild; c; c = c.nextSibling) collect(c);
+  };
+  collect(el);
+
+  for (const tn of textNodes) {
+    const src = tn.nodeValue || '';
+    PLAIN_TEXT_UNDERLINE_RE.lastIndex = 0;
+    if (!PLAIN_TEXT_UNDERLINE_RE.test(src)) continue;
+
+    const frag = doc.createDocumentFragment();
+    let cursor = 0;
+    PLAIN_TEXT_UNDERLINE_RE.lastIndex = 0;
+    let m;
+    while ((m = PLAIN_TEXT_UNDERLINE_RE.exec(src)) !== null) {
+      if (m.index > cursor) {
+        frag.appendChild(doc.createTextNode(src.slice(cursor, m.index)));
+      }
+      const span = doc.createElement('span');
+      span.className = 'text-underline';
+      span.textContent = m[1] ?? m[2] ?? '';
+      frag.appendChild(span);
+      cursor = m.index + m[0].length;
+    }
+    if (cursor < src.length) {
+      frag.appendChild(doc.createTextNode(src.slice(cursor)));
+    }
+    if (tn.parentNode) {
+      tn.parentNode.replaceChild(frag, tn);
+    }
+  }
+}
+
 /**
  * Render công thức toán KaTeX ngay lập tức cho 1 phần tử DOM (idempotent trừ khi `force: true`).
  * @param {HTMLElement|null} el
@@ -38,6 +97,7 @@ export function renderMathNow(el, { force = false, _retry = 0 } = {}) {
   if (!el) return;
   if (force && el.dataset) delete el.dataset.mathRendered;
   if (el.dataset?.mathRendered === '1') return;
+  upgradePlainTextUnderlines(el);
   if (typeof window.renderMathInElement !== 'function') {
     if (typeof document !== 'undefined' && document.readyState === 'complete') {
       if (_retry < 8) {

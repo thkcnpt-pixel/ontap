@@ -537,6 +537,7 @@ service cloud.firestore {
           'requireApproval', 'allowSelectiveHarvest',
           'analyticsTier', 'teacherId', 'teacherName',
           'questionCount', 'questionKeys', 'questions',
+          'stimuli', 'stimulusSchemaVersion',
           'status', 'createdAt', 'updatedAt'
         ])
         && hasRequiredFields(['title', 'subjectId', 'teacherId', 'questions'])
@@ -558,6 +559,8 @@ service cloud.firestore {
         && (!('questionCount' in data) || (data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 300))
         && (!('questionKeys' in data) || isValidList(data.questionKeys, 300))
         && data.questions is list && data.questions.size() > 0 && data.questions.size() <= 300
+        && (!('stimuli' in data) || (data.stimuli is map && data.stimuli.size() <= 100))
+        && (!('stimulusSchemaVersion' in data) || (data.stimulusSchemaVersion is number && data.stimulusSchemaVersion >= 1 && data.stimulusSchemaVersion <= 10))
         && (!('status' in data) || data.status in ['open', 'closed'])
         && (!('createdAt' in data) || data.createdAt is number || data.createdAt is timestamp)
         && (!('allowFreeAccess' in data) || data.allowFreeAccess is bool)

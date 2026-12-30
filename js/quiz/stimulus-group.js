@@ -464,16 +464,29 @@ export function splitStimulusInstructionAndBody(rawBlock) {
   const firstLine = bodyLines[0].trim();
   const cueFirst = detectStimulusCueLine(firstLine);
   if (cueFirst.isCue) {
-    instruction = firstLine;
-    bodyLines = bodyLines.slice(1);
-    // Nếu dòng dẫn nhập chưa kết thúc bằng dấu chấm / hai chấm và dòng tiếp theo là phần nối của nó
+    // Trường hợp toàn bộ câu dẫn nhập + thân đoạn văn dính trên 1 dòng duy nhất (không có \n)
+    const singleLineCueSplit = bodyLines.length === 1
+      ? /^([^.!?:]+[.!?:])\s+([\s\S]{20,})$/.exec(firstLine)
+      : null;
     if (
-      bodyLines.length > 0 &&
-      !/[.!?:]$/.test(instruction) &&
-      /^(?:on\s+your\s+answer\s+sheet|to\s+indicate|and\s+(?:mark|answer|choose)|để\s+trả\s+lời|trả\s+lời\s+các\s+câu|từ\s+câu)/i.test(bodyLines[0].trim())
+      singleLineCueSplit &&
+      detectStimulusCueLine(singleLineCueSplit[1].trim()).isCue &&
+      !/^(?:on\s+your\s+answer\s+sheet|to\s+indicate|and\s+(?:mark|answer|choose)|để\s+trả\s+lời|trả\s+lời\s+các\s+câu|từ\s+câu)/i.test(singleLineCueSplit[2].trim())
     ) {
-      instruction = `${instruction} ${bodyLines[0].trim()}`;
+      instruction = singleLineCueSplit[1].trim();
+      bodyLines = [singleLineCueSplit[2].trim()];
+    } else {
+      instruction = firstLine;
       bodyLines = bodyLines.slice(1);
+      // Nếu dòng dẫn nhập chưa kết thúc bằng dấu chấm / hai chấm và dòng tiếp theo là phần nối của nó
+      if (
+        bodyLines.length > 0 &&
+        !/[.!?:]$/.test(instruction) &&
+        /^(?:on\s+your\s+answer\s+sheet|to\s+indicate|and\s+(?:mark|answer|choose)|để\s+trả\s+lời|trả\s+lời\s+các\s+câu|từ\s+câu)/i.test(bodyLines[0].trim())
+      ) {
+        instruction = `${instruction} ${bodyLines[0].trim()}`;
+        bodyLines = bodyLines.slice(1);
+      }
     }
   }
 
@@ -502,18 +515,326 @@ export function splitStimulusInstructionAndBody(rawBlock) {
   };
 }
 
+const SPECIAL_WHITESPACE_RE = /[\u00A0\u2000-\u200B\u202F\u205F\u3000]/g;
+const INLINE_MATH_EMPH_RE = /\$\s*(?=[^$\n]*\\(?:underline|textbf|textit|emph)\b)(?:\\(?:underline|textbf|textit|textrm|text|emph)\s*\{\s*)+([^{}$\n]*?)(?:\s*\})+\s*\$/g;
+const INLINE_MD_BOLD_RE = /\*\*([^*\n]+?)\*\*/g;
+const INLINE_HTML_EMPH_RE = /<(u|b)\b[^>]*>((?:(?!<\/\1>)[^\n])*?)<\/\1>/gi;
+const COMBINED_EMPH_TOKEN_RE = /(\$\s*(?=[^$\n]*\\(?:underline|textbf|textit|emph)\b)(?:\\(?:underline|textbf|textit|textrm|text|emph)\s*\{\s*)+[^{}$\n]*?(?:\s*\})+\s*\$|\*\*[^*\n]+?\*\*|<(u|b)\b[^>]*>(?:(?!<\/\2>)[^\n])*?<\/\2>)/gi;
+
+const QUESTION_TAIL_START_RE = /^(?:mark\s+the\s+letter\b|questions?\s*\d+\b|câu\s*(?:hỏi\s*)?\d+\b|which\s+of\s+the\s+following\b|what\s+(?:is|are|does|do|did|can|could|would|should|might)\b|the\s+(?:word|phrase|sentence|author|writer|passage|paragraph)\b|in\s+which\s+paragraph\b|according\s+to\b|where\s+(?:in|could|does|would)\b|why\s+(?:is|are|does|do|did)\b|how\s+(?:many|much|does|do|did|can)\b|who\s+(?:is|was|are|were|can|does)\b|chọn\s+(?:phương\s+án|đáp\s+án|câu|ý)\b|phát\s+biểu\s+nào\b|nhận\s+định\s+nào\b|theo\s+(?:đoạn|bài|tư\s+liệu|ngữ\s+liệu|bảng|biểu\s+đồ)\b)/i;
+
+const QUESTION_STEM_ONLY_PREFIX_RE = /^(?:mark\s+the\s+letter\b|questions?\s*\d+\s*[:.)]|câu\s*(?:hỏi\s*)?\d+\s*[:.)]|choose\s+the\s+(?:best|correct)\b|chọn\s+(?:một\s+)?(?:phương\s+án|đáp\s+án)\b)/i;
+
+function stripInlineEmphasis(text) {
+  let cur = String(text || '');
+  for (let pass = 0; pass < 3; pass += 1) {
+    const next = cur
+      .replace(INLINE_MATH_EMPH_RE, '$1')
+      .replace(INLINE_MD_BOLD_RE, '$1')
+      .replace(INLINE_HTML_EMPH_RE, '$2');
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+function normMatchChar(ch) {
+  if (ch === '“' || ch === '”') return '"';
+  if (ch === '‘' || ch === '’') return "'";
+  if (ch === '–' || ch === '—') return '-';
+  return ch;
+}
+
 /**
- * Chuẩn hóa dòng để so khớp tiền tố lặp giữa các câu liên tiếp (bỏ qua khác biệt dấu nháy/khoảng trắng thừa).
+ * Chuẩn hóa dòng để so khớp tiền tố lặp giữa các câu liên tiếp
+ * (bỏ qua khoảng trắng đặc biệt, dấu nháy và vỏ nhấn mạnh/gạch chân cục bộ).
  * @param {string} line
  */
 function normalizeLineForPrefixMatch(line) {
-  return String(line || '')
-    .normalize('NFC')
+  return stripInlineEmphasis(
+    String(line || '')
+      .normalize('NFC')
+      .replace(SPECIAL_WHITESPACE_RE, ' ')
+  )
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/[–—]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * Phân tích 1 dòng thành văn bản chuẩn hóa kèm ánh xạ vị trí ký tự về chuỗi gốc và các span nhấn mạnh.
+ * @param {string} rawLine
+ */
+function buildCanonicalStyledMap(rawLine) {
+  const src = String(rawLine || '').normalize('NFC');
+  const segments = [];
+  let lastIdx = 0;
+  COMBINED_EMPH_TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = COMBINED_EMPH_TOKEN_RE.exec(src)) !== null) {
+    if (m.index > lastIdx) {
+      const plainChunk = src.slice(lastIdx, m.index);
+      segments.push({ raw: plainChunk, plain: plainChunk, isStyled: false, rawStart: lastIdx, rawEnd: m.index });
+    }
+    const rawTok = m[0];
+    const plainTok = stripInlineEmphasis(rawTok);
+    segments.push({ raw: rawTok, plain: plainTok, isStyled: true, rawStart: m.index, rawEnd: m.index + rawTok.length });
+    lastIdx = m.index + rawTok.length;
+  }
+  if (lastIdx < src.length) {
+    const rest = src.slice(lastIdx);
+    segments.push({ raw: rest, plain: rest, isStyled: false, rawStart: lastIdx, rawEnd: src.length });
+  }
+
+  const displayChars = [];
+  const matchChars = [];
+  const charToRawEnd = [];
+  const spans = [];
+  let pendingSpace = false;
+  let pendingSpaceRawEnd = 0;
+
+  for (const seg of segments) {
+    const normPlain = seg.plain.replace(SPECIAL_WHITESPACE_RE, ' ');
+    let spanStart = null;
+    let spanEnd = null;
+    for (let ci = 0; ci < normPlain.length; ci += 1) {
+      const ch = normPlain[ci];
+      const curRawEnd = seg.isStyled ? seg.rawEnd : (seg.rawStart + ci + 1);
+      if (/\s/.test(ch)) {
+        if (displayChars.length > 0) {
+          pendingSpace = true;
+          pendingSpaceRawEnd = curRawEnd;
+        }
+      } else {
+        if (pendingSpace) {
+          displayChars.push(' ');
+          matchChars.push(' ');
+          charToRawEnd.push(pendingSpaceRawEnd);
+          pendingSpace = false;
+        }
+        if (seg.isStyled && spanStart === null) spanStart = displayChars.length;
+        displayChars.push(ch);
+        matchChars.push(normMatchChar(ch));
+        charToRawEnd.push(curRawEnd);
+        if (seg.isStyled) spanEnd = displayChars.length;
+      }
+    }
+    if (seg.isStyled && spanStart !== null && spanEnd !== null && spanEnd > spanStart) {
+      let cleanRaw = seg.raw.replace(SPECIAL_WHITESPACE_RE, ' ').trim();
+      const plainTrim = normPlain.trim();
+      if (/^<u\b/i.test(cleanRaw) && plainTrim && !/[${}\\]/.test(plainTrim)) {
+        cleanRaw = `$\\underline{\\text{${plainTrim}}}$`;
+      } else if (/^<b\b/i.test(cleanRaw) && plainTrim && !/[*]/.test(plainTrim)) {
+        cleanRaw = `**${plainTrim}**`;
+      }
+      spans.push({
+        start: spanStart,
+        end: spanEnd,
+        raw: cleanRaw,
+        hasUnderline: /\\underline|<u\b/i.test(seg.raw),
+      });
+    }
+  }
+
+  return {
+    src,
+    displayStr: displayChars.join(''),
+    matchStr: matchChars.join(''),
+    charToRawEnd,
+    spans,
+  };
+}
+
+/**
+ * Hợp nhất các đoạn gạch chân/nhấn mạnh cục bộ không chồng lấn từ nhiều phiên bản của cùng 1 dòng đoạn văn.
+ * @param {string[]} lineVariants
+ * @returns {string}
+ */
+function mergeStyledLineVariants(lineVariants = []) {
+  if (!Array.isArray(lineVariants) || lineVariants.length === 0) return '';
+  const cleanFirst = String(lineVariants[0] || '').normalize('NFC').replace(SPECIAL_WHITESPACE_RE, ' ');
+  if (lineVariants.length === 1) return cleanFirst;
+
+  const maps = lineVariants.map(buildCanonicalStyledMap);
+  const baseMap = maps[0];
+  if (!baseMap.matchStr) return cleanFirst;
+
+  const alignedMaps = maps.filter((mp) => mp.matchStr === baseMap.matchStr);
+  const mapsWithSpans = alignedMaps.filter((mp) => mp.spans.length > 0);
+  if (mapsWithSpans.length === 0) return cleanFirst;
+  if (mapsWithSpans.length === 1) {
+    const idx = maps.indexOf(mapsWithSpans[0]);
+    return String(lineVariants[idx >= 0 ? idx : 0] || '').normalize('NFC').replace(SPECIAL_WHITESPACE_RE, ' ');
+  }
+
+  // Gộp các span trùng vị trí [start, end)
+  const byRange = new Map();
+  for (const mp of mapsWithSpans) {
+    for (const sp of mp.spans) {
+      const key = `${sp.start}:${sp.end}`;
+      const prev = byRange.get(key);
+      if (!prev || (sp.hasUnderline && !prev.hasUnderline) || (sp.hasUnderline === prev.hasUnderline && sp.raw.length > prev.raw.length)) {
+        byRange.set(key, sp);
+      }
+    }
+  }
+
+  const sortedSpans = [...byRange.values()].sort((a, b) => (a.start - b.start) || ((b.end - b.start) - (a.end - a.start)));
+  const accepted = [];
+  let hadOverlapConflict = false;
+  for (const sp of sortedSpans) {
+    const last = accepted[accepted.length - 1];
+    if (!last || last.end <= sp.start) {
+      accepted.push(sp);
+    } else {
+      hadOverlapConflict = true;
+      if (sp.hasUnderline && !last.hasUnderline) {
+        accepted[accepted.length - 1] = sp;
+      }
+    }
+  }
+
+  if (hadOverlapConflict) {
+    // Kiểm tra dòng đơn giữ nhiều ký hiệu \underline nhất nếu xung đột chồng lấn làm giảm số gạch chân
+    let bestSingleIdx = -1;
+    let bestUnderlineCount = -1;
+    maps.forEach((mp, idx) => {
+      if (mp.matchStr !== baseMap.matchStr) return;
+      const uCount = mp.spans.filter((s) => s.hasUnderline).length;
+      if (uCount > bestUnderlineCount) {
+        bestUnderlineCount = uCount;
+        bestSingleIdx = idx;
+      }
+    });
+    const mergedUnderlineCount = accepted.filter((s) => s.hasUnderline).length;
+    if (bestSingleIdx >= 0 && bestUnderlineCount > mergedUnderlineCount) {
+      return String(lineVariants[bestSingleIdx] || '').normalize('NFC').replace(SPECIAL_WHITESPACE_RE, ' ');
+    }
+  }
+
+  let out = '';
+  let cursor = 0;
+  for (const sp of accepted) {
+    out += baseMap.displayStr.slice(cursor, sp.start) + sp.raw;
+    cursor = sp.end;
+  }
+  out += baseMap.displayStr.slice(cursor);
+  return out;
+}
+
+/**
+ * Phát hiện tiền tố câu chung thuộc đoạn văn bị dính liền trên cùng dòng phân nhánh `commonLen` với câu hỏi riêng.
+ * @param {string[][]} linesList
+ * @param {number} commonLen
+ * @returns {{ sharedPrefix: string, rawPrefixes: string[], rawTails: string[] } | null}
+ */
+function detectInlineSharedPrefixAtBranch(linesList, commonLen) {
+  if (!Array.isArray(linesList) || linesList.length < 2) return null;
+  for (const lines of linesList) {
+    if (!Array.isArray(lines) || lines.length <= commonLen || !String(lines[commonLen] || '').trim()) {
+      return null;
+    }
+  }
+
+  const hasLeadingCue = commonLen >= 1 && detectStimulusCueLine(linesList[0][0] || '').isCue;
+  const minPrefixLen = hasLeadingCue ? 20 : 45;
+
+  const maps = linesList.map((lines) => buildCanonicalStyledMap(lines[commonLen]));
+  let lcp = maps[0].matchStr.length;
+  for (let idx = 1; idx < maps.length; idx += 1) {
+    const a = maps[0].matchStr;
+    const b = maps[idx].matchStr;
+    const limit = Math.min(lcp, b.length);
+    let k = 0;
+    while (k < limit && a[k] === b[k]) k += 1;
+    lcp = k;
+    if (lcp < minPrefixLen) return null;
+  }
+
+  const baseMatch = maps[0].matchStr;
+  const candidates = [];
+  const boundaryRe = /[.!?]["”')\]]*\s+/g;
+  let bm;
+  while ((bm = boundaryRe.exec(baseMatch)) !== null) {
+    const punctChunk = bm[0].trimEnd();
+    const prefixEnd = bm.index + punctChunk.length;
+    const tailStart = bm.index + bm[0].length;
+    if (prefixEnd < minPrefixLen) continue;
+    if (tailStart <= lcp) {
+      candidates.push({ prefixEnd });
+    }
+  }
+
+  // Trường hợp hỗn hợp: một số câu xuống dòng ngay sau dấu kết câu ở `lcp`, các câu khác nối khoảng trắng + câu hỏi riêng trên cùng dòng
+  if (
+    lcp >= minPrefixLen &&
+    /[.!?]["”')\]]*$/.test(baseMatch.slice(0, lcp)) &&
+    maps.some((mp) => mp.matchStr.length > lcp && mp.matchStr[lcp] === ' ') &&
+    maps.every((mp, idx) => (mp.matchStr.length === lcp && linesList[idx].length > commonLen + 1) || (mp.matchStr.length > lcp && mp.matchStr[lcp] === ' '))
+  ) {
+    if (!candidates.some((c) => c.prefixEnd === lcp)) {
+      candidates.push({ prefixEnd: lcp });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  const validCandidates = [];
+  for (const cand of candidates) {
+    const prefixNorm = baseMatch.slice(0, cand.prefixEnd).trim();
+    if (QUESTION_STEM_ONLY_PREFIX_RE.test(prefixNorm)) continue;
+    if (STANDALONE_ONLY_INSTRUCTION_RE.test(prefixNorm) && !detectStimulusCueLine(prefixNorm).isCue) continue;
+
+    const effectiveTails = [];
+    let allHaveTail = true;
+    let anyMatchesQuestionPattern = false;
+
+    for (let idx = 0; idx < maps.length; idx += 1) {
+      const mp = maps[idx];
+      const inlineTail = mp.matchStr.slice(cand.prefixEnd).trim();
+      const nextLineTail = linesList[idx].slice(commonLen + 1).join(' ').trim();
+      const fullTail = inlineTail || nextLineTail;
+      if (!fullTail) {
+        allHaveTail = false;
+        break;
+      }
+      effectiveTails.push(fullTail);
+      if (QUESTION_TAIL_START_RE.test(inlineTail || fullTail)) {
+        anyMatchesQuestionPattern = true;
+      }
+    }
+
+    if (!allHaveTail) continue;
+    const tailsDiffer = new Set(effectiveTails).size > 1;
+    if (!tailsDiffer && !anyMatchesQuestionPattern) continue;
+
+    validCandidates.push({
+      prefixEnd: cand.prefixEnd,
+      anyMatchesQuestionPattern,
+      tailsDiffer,
+    });
+  }
+
+  if (validCandidates.length === 0) return null;
+
+  // Ưu tiên ranh giới câu đầu tiên mà phần đuôi bắt đầu ngay bằng mẫu câu hỏi riêng (Mark the letter / Question N / ...),
+  // nếu không có thì lấy ranh giới câu dài nhất mà phần đuôi khác nhau giữa các câu.
+  const chosen = validCandidates.find((c) => c.anyMatchesQuestionPattern)
+    || validCandidates[validCandidates.length - 1];
+
+  const rawPrefixes = [];
+  const rawTails = [];
+  for (let idx = 0; idx < maps.length; idx += 1) {
+    const mp = maps[idx];
+    const cutRawPos = mp.charToRawEnd[chosen.prefixEnd - 1] ?? mp.src.length;
+    rawPrefixes.push(mp.src.slice(0, cutRawPos).trim());
+    rawTails.push(mp.src.slice(cutRawPos).trim());
+  }
+
+  const sharedPrefix = mergeStyledLineVariants(rawPrefixes);
+  return { sharedPrefix, rawPrefixes, rawTails };
 }
 
 /**
@@ -619,10 +940,15 @@ export function detectAndGroupSharedStimuli(rawQuestions = [], { preBlocks = [] 
   if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) return [];
 
   const questions = rawQuestions.map((q) => ({ ...q }));
+  const usedGroupIds = new Set(questions.map((q) => q?.groupId).filter(Boolean));
   let groupSeq = 0;
   const makeGroupId = () => {
-    groupSeq += 1;
-    return `grp_${groupSeq}`;
+    do {
+      groupSeq += 1;
+    } while (usedGroupIds.has(`grp_${groupSeq}`));
+    const gid = `grp_${groupSeq}`;
+    usedGroupIds.add(gid);
+    return gid;
   };
 
   /* ---- PHA 1: Gắn các khối dữ kiện đứng TRƯỚC cụm câu (Header Passage Blocks) ---- */
@@ -732,19 +1058,25 @@ export function detectAndGroupSharedStimuli(rawQuestions = [], { preBlocks = [] 
 
     const lines1 = String(questions[i + 1].question || '').split('\n');
     const common01 = countCommonLeadingLines(lines0, lines1);
-    if (common01 === 0) {
+    const inline01 = detectInlineSharedPrefixAtBranch([lines0, lines1], common01);
+    if (common01 === 0 && !inline01) {
       i += 1;
       continue;
     }
 
-    const eval01 = evaluateRepeatedPrefixAsStimulus(lines0.slice(0, common01));
+    const candidatePrefix01 = inline01
+      ? [...lines0.slice(0, common01), inline01.sharedPrefix]
+      : lines0.slice(0, common01);
+    const eval01 = evaluateRepeatedPrefixAsStimulus(candidatePrefix01);
     if (!eval01.valid) {
       i += 1;
       continue;
     }
 
-    // Mở rộng chuỗi các câu liên tiếp có cùng tiền tố dòng `commonLen`
+    // Mở rộng chuỗi các câu liên tiếp có cùng tiền tố dòng `commonLen` (kèm tiền tố câu trên dòng phân nhánh nếu có)
     let commonLen = common01;
+    let activeLinesList = [lines0, lines1];
+    let activeInline = inline01;
     let endIdx = i + 1;
     while (endIdx + 1 < questions.length) {
       const nextQ = questions[endIdx + 1];
@@ -752,25 +1084,56 @@ export function detectAndGroupSharedStimuli(rawQuestions = [], { preBlocks = [] 
       const nextLines = String(nextQ.question || '').split('\n');
       const k = countCommonLeadingLines(lines0.slice(0, commonLen), nextLines);
       if (k < commonLen) {
-        // Kiểm tra xem tiền tố ngắn hơn có còn hợp lệ cùng ngữ liệu không (tránh bị thu hẹp về mỗi câu dẫn nhập)
-        const shorterEval = evaluateRepeatedPrefixAsStimulus(lines0.slice(0, k));
-        if (!shorterEval.valid || k < Math.max(2, commonLen - 1)) break;
+        const nextInlineAtK = detectInlineSharedPrefixAtBranch([...activeLinesList, nextLines], k);
+        const shorterCand = nextInlineAtK
+          ? [...lines0.slice(0, k), nextInlineAtK.sharedPrefix]
+          : lines0.slice(0, k);
+        const shorterEval = evaluateRepeatedPrefixAsStimulus(shorterCand);
+        if (!shorterEval.valid || (!nextInlineAtK && k < Math.max(2, commonLen - 1))) break;
         commonLen = k;
+        activeInline = nextInlineAtK;
+        activeLinesList.push(nextLines);
+        endIdx += 1;
+        continue;
       }
+
+      // k === commonLen
+      const nextInline = detectInlineSharedPrefixAtBranch([...activeLinesList, nextLines], commonLen);
+      if (activeInline && !nextInline) {
+        // Câu tiếp theo không còn chia sẻ phần cuối đoạn văn dính liền trên dòng `commonLen`
+        const withoutInlineEval = commonLen >= 2
+          ? evaluateRepeatedPrefixAsStimulus(lines0.slice(0, commonLen))
+          : { valid: false };
+        if (!withoutInlineEval.valid) break;
+        activeInline = null;
+      } else {
+        activeInline = nextInline;
+      }
+      activeLinesList.push(nextLines);
       endIdx += 1;
     }
 
-    const prefixLines = lines0.slice(0, commonLen);
-    const finalEval = evaluateRepeatedPrefixAsStimulus(prefixLines);
+    const memberIndices = [];
+    for (let k = i; k <= endIdx; k += 1) memberIndices.push(k);
+
+    const mergedPrefixLines = [];
+    for (let lineIdx = 0; lineIdx < commonLen; lineIdx += 1) {
+      mergedPrefixLines.push(
+        mergeStyledLineVariants(activeLinesList.map((qLines) => qLines[lineIdx] || ''))
+      );
+    }
+    if (activeInline) {
+      mergedPrefixLines.push(activeInline.sharedPrefix);
+    }
+
+    const finalEval = evaluateRepeatedPrefixAsStimulus(mergedPrefixLines);
     if (!finalEval.valid) {
       i += 1;
       continue;
     }
 
-    const rawPrefix = prefixLines.join('\n').trim();
+    const rawPrefix = mergedPrefixLines.join('\n').trim();
     const parsedStim = splitStimulusInstructionAndBody(rawPrefix);
-    const memberIndices = [];
-    for (let k = i; k <= endIdx; k += 1) memberIndices.push(k);
 
     const range = finalEval.range || extractQuestionRangeFromText(parsedStim.instruction || rawPrefix);
     let needsConfirm = finalEval.ambiguous;
@@ -790,8 +1153,10 @@ export function detectAndGroupSharedStimuli(rawQuestions = [], { preBlocks = [] 
 
     memberIndices.forEach((qi, pos) => {
       const q = questions[qi];
-      const qLines = String(q.question || '').split('\n');
-      const remainingStem = qLines.slice(commonLen).join('\n').trim();
+      const qLines = activeLinesList[pos];
+      const remainingStem = activeInline
+        ? [activeInline.rawTails[pos], ...qLines.slice(commonLen + 1)].filter((s) => s && s.trim()).join('\n').trim()
+        : qLines.slice(commonLen).join('\n').trim();
       const refNum = extractQuestionRefNum(
         { ...q, question: remainingStem || q.question },
         refStart ? refStart + pos : pos + 1

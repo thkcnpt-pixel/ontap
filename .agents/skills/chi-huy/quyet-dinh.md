@@ -55,3 +55,5 @@
 
 2026-12-24 | Bẫy mới STREAK-DUO-LT9BAR | Chuỗi ngày học phải lọc ngày tương lai (>today) do lệch đồng hồ; chỉ đánh dấu syncedDay=today khi payload thực sự chứa hôm nay (tránh khóa sớm khi flush bài offline hôm qua).
 2026-12-24 | Bẫy mới CF-CI-FIX | Mẫu token Cloudflare "Edit Cloudflare Workers" không có sẵn quyền D1: Edit và wrangler d1 execute cần --yes; chỉ chạy d1 execute khi lt9-schema.sql đổi.
+
+2026-12-30 | Bẫy mới CH-04-FIX | teacher_exams bị khóa hasOnlyAllowedFields ở firestore.rules (thêm trường mới phải cập nhật rules); KaTeX \underline{\text{...}} không tự xuống dòng cho câu tiếng Anh dài nên đổi sang .text-underline trước khi render KaTeX.

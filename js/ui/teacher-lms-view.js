@@ -2368,6 +2368,7 @@ async function renderCustomIngestPreview() {
   const topics = await loadTopics(subjEl?.value || 'toan', { includeEmpty: true });
   const levels = getLevels();
   const {
+    detectAndGroupSharedStimuli,
     getQuestionGroupsSummary,
     confirmQuestionGroup,
     splitGroupToStandalone,
@@ -2393,6 +2394,29 @@ async function renderCustomIngestPreview() {
   `;
   const bulkActions = document.createElement('div');
   bulkActions.className = 'stimulus-draft-summary__actions';
+
+  const autoGroupBtn = document.createElement('button');
+  autoGroupBtn.type = 'button';
+  autoGroupBtn.className = 'btn btn--ghost btn--sm';
+  autoGroupBtn.textContent = '🪄 Tự gom nhóm';
+  autoGroupBtn.title = 'Tự động nhận diện và gom nhóm dữ kiện chung trên các câu chưa thuộc nhóm';
+  autoGroupBtn.addEventListener('click', () => {
+    const beforeCount = getQuestionGroupsSummary(customIngestQuestions).groupCount;
+    const nextQuestions = detectAndGroupSharedStimuli(structuredClone(customIngestQuestions), {
+      subjectId: subjEl?.value || 'toan',
+    });
+    const afterSummary = getQuestionGroupsSummary(nextQuestions);
+    const addedGroups = afterSummary.groupCount - beforeCount;
+    if (addedGroups > 0) {
+      customIngestQuestions = nextQuestions;
+      customIngestSelectedIndices.clear();
+      renderCustomIngestPreview();
+      toastFn(`🪄 Đã tự gom thêm ${addedGroups} nhóm dữ kiện chung (tổng ${afterSummary.groupCount} nhóm).`, 'success');
+    } else {
+      toastFn('Không phát hiện thêm nhóm dữ kiện chung mới trong các câu chưa thuộc nhóm.', 'info');
+    }
+  });
+  bulkActions.appendChild(autoGroupBtn);
 
   const mergeBtn = document.createElement('button');
   mergeBtn.type = 'button';
@@ -2841,7 +2865,17 @@ async function startEditingPublishedExam(ex) {
     }
 
     editingPublishedExam = ex;
-    customIngestQuestions = structuredClone(qs);
+    const isCustomTeacherExam = Boolean(ex.isCustomTeacherExam || String(ex.id || '').startsWith('texam_'));
+    let autoGroupedCount = 0;
+    if (!isCustomTeacherExam && !qs.some((q) => q?.groupId && q?.stimulus)) {
+      const { detectAndGroupSharedStimuli, getQuestionGroupsSummary } = await loadExamIngest();
+      customIngestQuestions = detectAndGroupSharedStimuli(structuredClone(qs), {
+        subjectId: ex.subjectId || 'toan',
+      });
+      autoGroupedCount = getQuestionGroupsSummary(customIngestQuestions).groupCount;
+    } else {
+      customIngestQuestions = structuredClone(qs);
+    }
     activateTeacherTab('ingest');
 
     const titleEl = /** @type {HTMLInputElement|null} */ (document.getElementById('custom-exam-title'));
@@ -2895,7 +2929,8 @@ async function startEditingPublishedExam(ex) {
     await renderCustomIngestPreview();
     syncCustomExamRandomDrawUI({ initFromConfig: ex.randomDrawConfig || { enabled: false } });
     document.querySelector('[data-teacher-pane="ingest"]')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    toastFn(`✏️ Đã mở đề "${ex.title || ex.code}" (${qs.length} câu) để chỉnh sửa.`, 'success');
+    const autoGroupNote = autoGroupedCount > 0 ? `, tự gom ${autoGroupedCount} nhóm dữ kiện chung` : '';
+    toastFn(`✏️ Đã mở đề "${ex.title || ex.code}" (${qs.length} câu${autoGroupNote}) để chỉnh sửa.`, 'success');
   } catch (err) {
     toastFn(err?.message || 'Không mở được đề để chỉnh sửa.', 'error');
   }
