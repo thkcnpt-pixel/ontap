@@ -10,10 +10,12 @@
    Dev by Thkc
    ========================================================================== */
 
-const CACHE_VERSION = 'thkc-quiz-v5.12.2';
+const CACHE_VERSION = 'thkc-quiz-v5.15.0';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 const BANK_CACHE = 'thkc-bank-v1';
+const TEACH_OFFLINE_CACHE = 'thkc-teach-offline-v1';
+const GGB_RUNTIME_CACHE = 'thkc-ggb-runtime-v1';
 
 /**
  * Tài nguyên App Shell cốt lõi bắt buộc precache thành công nguyên tử (Promise.all).
@@ -69,6 +71,7 @@ const CORE_SHELL_ASSETS = [
   './js/ui/a00-panel.js',
 
   // JS Quiz
+  './js/quiz/stimulus-group.js',
   './js/quiz/shuffle.js',
   './js/quiz/grader.js',
   './js/quiz/renderer.js',
@@ -140,6 +143,21 @@ const BYPASS_HOSTS = [
    Lifecycle: Install (Precache)
    -------------------------------------------------------------------------- */
 const TEACHER_ASSETS = [
+  './teach-screen.html',
+  './teach-remote.html',
+  './css/teaching.css',
+  './js/teaching/teaching-model.js',
+  './js/teaching/teaching-store.js',
+  './js/teaching/teaching-sync.js',
+  './js/teaching/teaching-board.js',
+  './js/teaching/teaching-stage.js',
+  './js/teaching/teaching-offline.js',
+  './js/teaching/teaching-ggb-library.js',
+  './js/teaching/teaching-pdf.js',
+  './js/teaching/teaching-remote.js',
+  './js/teaching/teaching-ui.js',
+  './js/teaching/teach-screen-entry.js',
+  './js/teaching/teach-remote-entry.js',
   './js/services/exam-print.service.js',
   './js/ui/teacher-gradebook.js',
   './js/ui/teacher-assignments.js',
@@ -222,7 +240,14 @@ self.addEventListener('activate', (event) => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE && key !== BANK_CACHE && key !== 'lt9-device')
+          .filter((key) =>
+            key !== STATIC_CACHE
+            && key !== RUNTIME_CACHE
+            && key !== BANK_CACHE
+            && key !== TEACH_OFFLINE_CACHE
+            && key !== GGB_RUNTIME_CACHE
+            && key !== 'lt9-device'
+          )
           .map((key) => caches.delete(key))
       );
       await self.clients.claim();
@@ -248,9 +273,22 @@ self.addEventListener('fetch', (event) => {
   }
 
   const isSameOrigin = url.origin === self.location.origin;
-  const isCacheableCdn = CACHEABLE_CDN_HOSTS.has(url.hostname);
+  const isGeoGebraCdn =
+    url.hostname === 'www.geogebra.org'
+    || url.hostname === 'cdn.geogebra.org'
+    || (url.hostname.endsWith('.geogebra.org') && /^\/(?:apps|css|web3d)\//i.test(url.pathname));
+  const isCacheableCdn = CACHEABLE_CDN_HOSTS.has(url.hostname) || isGeoGebraCdn;
 
   if (!isSameOrigin && !isCacheableCdn) return;
+
+  // Không cache API điều khiển từ xa cục bộ/worker
+  if (isSameOrigin && url.pathname.startsWith('/api/')) return;
+
+  // Tài nguyên runtime GeoGebra (deployggb.js, web3d/*.cache.js, deferredjs, CSS) -> Cache bền riêng
+  if (isGeoGebraCdn) {
+    event.respondWith(geoGebraCacheFirst(request));
+    return;
+  }
 
   // Điều hướng trang (HTML navigation): Cache-First, fallback về ./index.html
   if (request.mode === 'navigate') {
@@ -307,10 +345,35 @@ async function networkFirstData(request) {
 }
 
 /**
+ * Runtime GeoGebra tương tác: lưu bền vào `GGB_RUNTIME_CACHE` để không bị xóa khi nâng phiên bản app.
+ * @param {Request} request
+ * @returns {Promise<Response>}
+ */
+async function geoGebraCacheFirst(request) {
+  const ggbCache = await caches.open(GGB_RUNTIME_CACHE);
+  const cached = (await ggbCache.match(request, { ignoreSearch: false }))
+    || (await caches.match(request, { ignoreSearch: false }));
+  if (cached) return cached;
+
+  try {
+    const response = await fetch(request);
+    if (response && (response.ok || response.type === 'opaque')) {
+      ggbCache.put(request, response.clone());
+    }
+    return response;
+  } catch (err) {
+    const fallback = (await ggbCache.match(request, { ignoreSearch: true }))
+      || (await caches.match(request, { ignoreSearch: true }));
+    if (fallback) return fallback;
+    throw err;
+  }
+}
+
+/**
  * Chiến lược Cache-First chuẩn:
  * 1) Tìm trong bộ nhớ Cache (bỏ qua query string nếu là file nội bộ).
  * 2) Nếu có -> trả về ngay lập tức (kể cả khi Offline).
- * 3) Nếu chưa có -> tải từ mạng, lưu vào RUNTIME_CACHE rồi trả về.
+ * 3) Nếu chưa có -> tải từ mạng, lưu vào RUNTIME_CACHE (hoặc TEACH_OFFLINE_CACHE với .ggb) rồi trả về.
  * @param {Request} request
  * @returns {Promise<Response>}
  */
@@ -323,7 +386,8 @@ async function cacheFirst(request) {
   try {
     const response = await fetch(request);
     if (response && (response.ok || response.type === 'opaque')) {
-      const cache = await caches.open(RUNTIME_CACHE);
+      const targetName = (isSameOrigin && url.pathname.endsWith('.ggb')) ? TEACH_OFFLINE_CACHE : RUNTIME_CACHE;
+      const cache = await caches.open(targetName);
       cache.put(request, response.clone());
     }
     return response;
@@ -343,11 +407,21 @@ async function handleNavigationRequest(request) {
   const url = new URL(request.url);
   const isSubPage =
     url.pathname.endsWith('/geogebra.html') ||
+    url.pathname.endsWith('/teach-screen.html') ||
+    url.pathname.endsWith('/teach-remote.html') ||
     url.pathname.endsWith('/teacher_studio.html');
+
+  const subPageFallbackUrl = url.pathname.endsWith('/geogebra.html')
+    ? './geogebra.html'
+    : (url.pathname.endsWith('/teach-screen.html')
+      ? './teach-screen.html'
+      : (url.pathname.endsWith('/teach-remote.html') ? './teach-remote.html' : url.pathname));
 
   const cachedPage =
     (await caches.match(request, { ignoreSearch: isSubPage })) ||
-    (isSubPage ? await caches.match(url.pathname) : (await caches.match('./index.html')) || (await caches.match('./')));
+    (isSubPage
+      ? ((await caches.match(subPageFallbackUrl, { ignoreSearch: true })) || (await caches.match(url.pathname, { ignoreSearch: true })))
+      : ((await caches.match('./index.html')) || (await caches.match('./'))));
 
   if (cachedPage) return cachedPage;
 

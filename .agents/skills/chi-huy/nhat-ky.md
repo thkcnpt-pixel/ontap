@@ -116,3 +116,15 @@
 
 2026-12-28 19:20 | OT-CHUA | XONG | Thêm Phòng chữa bài thông minh (phân nhóm không đếm trùng, ưu tiên tự tin sai theo dữ liệu thực, khóa quyền/chưa công bố, SW v5.12.2) + test | repair-room.js,controller.js,quiz.css,index.html,sw | Chờ chạy test CLI/web
 2026-12-28 19:25 | OT-CHUA | TEST-CODE+WEB | PASS | test-repair-room 8/8, kiem-tra OK (v5.12.2, 60 JS/70 precache), test-repair-web Chrome 5/5 (1440/390 Sáng/Tối, 0 tràn, 0 lỗi Console, fixture giả)
+
+2026-12-29 04:40 | CH-03 | XONG | Không gian giảng dạy GV cục bộ, ghép nhiều đề, trang lý thuyết, 1 màn hình an toàn & 2 cửa sổ chống lộ đáp án, bảng vẽ chuẩn hóa, SW v5.13.0 | js/teaching/*,teach-screen.html,teaching.css,index.html,teacher-lms-view.js,sw | PASS kiem-tra 9145aaabbc5454b817b4f96c, logic 7/7, Chrome 2 cửa sổ 7/7; xem bao-cao/ch-03-bang-chung-hoan-tac.md
+
+2026-12-29 22:05 | CH-03-OFFLINE | XONG | Dạy học ngoại tuyến: nút tải bài, quota, kiểm định thật, cảnh báo link ngoài, .ggb + runtime GeoGebra tương tác offline (SW v5.13.2) | teaching-offline.js,service-worker.js,geogebra.html,teaching-ui.js,teaching-store.js | PASS kiem-tra dd6e6934a983b089a487b779, logic 7/7, Chrome offline 100% 7/7 (slider b->S thật trước/sau reload & 2 cửa sổ)
+
+2026-12-29 22:28 | CH-03-GGB-STUDIO | XONG | Nhúng công cụ dựng hình GeoGebra 2D/3D không cần .ggb ngay thanh giảng bài & soạn slide, lưu theo trang/GV, tải bộ công cụ chung offline (SW v5.13.3) | geogebra.html,teaching-ui/offline/stage/sync/model,sw | PASS kiem-tra 9a680f00e9812422dc719c86, logic 7/7, Chrome offline 100% 7/7 (dựng mới 2D+3D, 2 cửa sổ, reload sửa)
+
+2026-12-29 22:55 | CH-03-LIVE-SYNC | XONG | Sửa lớp GeoGebra (z-index/fullscreen/viewport), đổi nhãn Mở màn hình trình chiếu, tự đồng bộ 2 cửa sổ GeoGebra & nét bút live/highlight/tẩy/undo (SW v5.13.4) | css/teaching+components,geogebra.html,js/teaching/*,teach-screen.html,sw | PASS kiem-tra, unit 4/4, Chrome 2 cửa sổ+offline 6/6 (0 lỗi, trễ 0-16ms); xem bao-cao/ch-03-live-sync-bang-chung-hoan-tac.md
+
+2026-12-30 13:44 | CH-03-PRO | XONG | Hoàn thành cả 4 GĐ CH-03 PRO: bảng vô hạn+chia đôi+thanh tự ẩn+laser/thước/compa/đo góc/4 nền; GeoGebra cạnh đề phóng/thu 0 reload+chú thích+nhiều hình/bước+6 mô hình thật; khôi phục phiên+lịch sử lớp+PDF thực; điều khiển điện thoại 2 profile có thu hồi (SW v5.14.0) | js/teaching/*,css/teaching.css,geogebra.html,teach-screen.html,teach-remote.html,cloudflare-worker/teach-remote-relay.js,sw,MAP.md | PASS kiem-tra (73 JS/88 precache), unit 4/4+4/4, Chrome 2 cửa sổ+2 profile+offline+PDF 5/5 (0 lỗi); xem bao-cao/ch-03-pro-bang-chung-hoan-tac.md
+
+2026-12-30 14:35 | CH-04 | XONG | Nhóm dữ kiện chung mọi môn Word/JSON (nhận diện Anh/Việt+mơ hồ, GV gộp/tách/sửa/xác nhận, xuất/nhập JSON bảo toàn, đảo nguyên nhóm+rút câu+in ấn, 2 cột desktop/thu gọn mobile, câu lẻ/chữa bài/trình chiếu, SW v5.15.0) | stimulus-group.js,exam-ingest,shuffle,renderer,controller,teacher-lms/assignments,data,history,spaced-review,exam-print,teaching-*,css,index,sw,MAP | PASS kiem-tra (74 JS/89 precache), unit+100x shuffle 6/6, Chrome 3 cỡ+DOCX thật+GV+trình chiếu 0 lỗi; xem bao-cao/ch-04-bang-chung-hoan-tac.md

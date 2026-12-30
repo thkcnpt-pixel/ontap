@@ -476,7 +476,18 @@ async function handleAuthStateChange(fbUser) {
   if (archivePanel) {
     archivePanel.open = false;
     archivePanel.onchange = null;
-    archivePanel.querySelector('output').textContent = '';
+    const subjSel = /** @type {HTMLSelectElement|null} */ (archivePanel.querySelector('[name=subject]'));
+    const daysSel = /** @type {HTMLSelectElement|null} */ (archivePanel.querySelector('[name=days]'));
+    const dateFrom = /** @type {HTMLInputElement|null} */ (archivePanel.querySelector('[name=dateFrom]'));
+    const dateTo = /** @type {HTMLInputElement|null} */ (archivePanel.querySelector('[name=dateTo]'));
+    const dateWrap = /** @type {HTMLElement|null} */ (archivePanel.querySelector('[data-date-range]'));
+    if (subjSel) subjSel.value = '';
+    if (daysSel) daysSel.value = '0';
+    if (dateFrom) dateFrom.value = '';
+    if (dateTo) dateTo.value = '';
+    if (dateWrap) dateWrap.hidden = true;
+    const archiveOut = archivePanel.querySelector('output');
+    if (archiveOut) archiveOut.textContent = '';
     archivePanel.querySelectorAll('button').forEach(button => { button.onclick = null; });
   }
   roadmap?.dispose();

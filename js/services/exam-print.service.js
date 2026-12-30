@@ -9,6 +9,8 @@
    Dev by Thkc
    ========================================================================== */
 
+import { buildAtomicQuestionUnits, hasValidStimulus } from '../quiz/stimulus-group.js';
+
 export const SITE_BRAND_URL = 'onluyendevbythkc.click';
 export const STUDENT_BRAND_HEADER = 'Tài liệu ôn luyện thuộc web onluyendevbythkc.click';
 export const TEACHER_FOOTER_WATERMARK = 'onluyendevbythkc.click';
@@ -204,6 +206,17 @@ export function normalizeQuestionForPrint(q, idx = 0) {
   if (!q || typeof q !== 'object') return null;
   const part = Number(q.part) || (q.type === 'truefalse' ? 2 : q.type === 'short' ? 3 : 1);
   const type = q.type || (part === 2 ? 'truefalse' : part === 3 ? 'short' : 'mcq');
+  const groupFields = hasValidStimulus(q)
+    ? {
+        groupId: String(q.groupId || `grp_p_${idx + 1}`),
+        ...(Number.isInteger(q.groupOrder) ? { groupOrder: q.groupOrder } : {}),
+        ...(Number.isInteger(q.groupSize) ? { groupSize: q.groupSize } : {}),
+        ...(Number.isInteger(q.groupRefNum) ? { groupRefNum: q.groupRefNum } : {}),
+        ...(Number.isInteger(q.groupRefStart) ? { groupRefStart: q.groupRefStart } : {}),
+        ...(Number.isInteger(q.groupRefEnd) ? { groupRefEnd: q.groupRefEnd } : {}),
+        stimulus: { ...q.stimulus },
+      }
+    : {};
 
   if (part === 2 || type === 'truefalse') {
     const statements = (Array.isArray(q.statements) ? q.statements : []).map((st, sIdx) => ({
@@ -217,6 +230,7 @@ export function normalizeQuestionForPrint(q, idx = 0) {
       id: String(q.id || q.key || `tf_${idx + 1}`),
       part: 2,
       type: 'truefalse',
+      ...groupFields,
       question: q.question || q.stem || q.text || '',
       image: q.image || null,
       statements,
@@ -235,6 +249,7 @@ export function normalizeQuestionForPrint(q, idx = 0) {
       id: String(q.id || q.key || `short_${idx + 1}`),
       part: 3,
       type: 'short',
+      ...groupFields,
       question: q.question || q.text || '',
       image: q.image || null,
       answer: shortAns,
@@ -266,6 +281,7 @@ export function normalizeQuestionForPrint(q, idx = 0) {
     id: String(q.id || q.key || `mcq_${idx + 1}`),
     part: 1,
     type: 'mcq',
+    ...groupFields,
     question: q.question || q.text || '',
     image: q.image || null,
     options,
@@ -344,6 +360,11 @@ export function buildExamVariants(rawQuestions, {
   const baseP2 = normalized.filter((q) => q.part === 2);
   const baseP3 = normalized.filter((q) => q.part === 3);
 
+  const shufflePrintUnits = (list) => {
+    const units = buildAtomicQuestionUnits(list);
+    return shuffleArray(units).flatMap((u) => u.items);
+  };
+
   const variants = [];
   for (let v = 0; v < count; v++) {
     const code = baseCodeNum !== null
@@ -351,9 +372,9 @@ export function buildExamVariants(rawQuestions, {
       : (v === 0 ? baseCodeStr : `${baseCodeStr}-${v + 1}`);
 
     const shouldShuffle = v > 0 || shuffleFirstVariant;
-    const p1 = shouldShuffle ? shuffleArray(baseP1).map(shuffleMcqOptions) : baseP1.map((q) => ({ ...q }));
-    const p2 = shouldShuffle ? shuffleArray(baseP2).map((q) => ({ ...q })) : baseP2.map((q) => ({ ...q }));
-    const p3 = shouldShuffle ? shuffleArray(baseP3).map((q) => ({ ...q })) : baseP3.map((q) => ({ ...q }));
+    const p1 = shouldShuffle ? shufflePrintUnits(baseP1).map(shuffleMcqOptions) : baseP1.map((q) => ({ ...q }));
+    const p2 = shouldShuffle ? shufflePrintUnits(baseP2).map((q) => ({ ...q })) : baseP2.map((q) => ({ ...q }));
+    const p3 = shouldShuffle ? shufflePrintUnits(baseP3).map((q) => ({ ...q })) : baseP3.map((q) => ({ ...q }));
 
     variants.push({
       code,
@@ -684,6 +705,27 @@ function renderVariantBody(variant, meta, forWord, wordImgDims = null) {
     : `<div>`;
   let html = bodyWrapperStart;
 
+  const renderStimulusBoxForPrint = (q, groupStartIdx, groupEndIdx) => {
+    if (!hasValidStimulus(q)) return '';
+    const st = q.stimulus;
+    const stImg = st.image
+      ? `<div style="text-align: center; margin: 5px 0;">${renderPrintImageHtml(st.image, forWord, { maxWidthPx: 460, maxHeightPx: 185, wordImgDims })}</div>`
+      : '';
+    const rangeTxt = groupEndIdx > groupStartIdx ? `Câu ${groupStartIdx}–${groupEndIdx}` : `Câu ${groupStartIdx}`;
+    const refNote = q.groupRefStart && q.groupRefEnd && (q.groupRefStart !== groupStartIdx || q.groupRefEnd !== groupEndIdx)
+      ? ` (tham chiếu gốc: ${q.groupRefStart}–${q.groupRefEnd})`
+      : '';
+    return `
+      <div style="border: 1px solid #444; background: #fafafa; padding: 7px 10px; margin: 8px 0 6px 0; border-radius: 3px;">
+        <div style="font-weight: bold; font-size: 10.5pt; margin-bottom: 3px;">Dữ kiện chung (${rangeTxt}${escapeHtml(refNote)}):</div>
+        ${st.instruction ? `<div style="font-style: italic; margin-bottom: 4px;">${fmt(st.instruction)}</div>` : ''}
+        ${st.title ? `<div style="font-weight: bold; text-align: center; margin-bottom: 4px;">${fmt(st.title)}</div>` : ''}
+        ${st.content ? `<div>${fmt(st.content)}</div>` : ''}
+        ${stImg}
+      </div>
+    `;
+  };
+
   if (part1.length > 0) {
     html += `
       <div style="font-weight: bold; margin: 8px 0 6px 0; text-transform: uppercase; break-after: avoid;">
@@ -693,7 +735,18 @@ function renderVariantBody(variant, meta, forWord, wordImgDims = null) {
         </span>
       </div>
     `;
+    let lastP1Group = '';
     part1.forEach((q, idx) => {
+      if (q.groupId && hasValidStimulus(q)) {
+        if (q.groupId !== lastP1Group) {
+          lastP1Group = q.groupId;
+          let endIdx = idx;
+          while (endIdx + 1 < part1.length && part1[endIdx + 1]?.groupId === q.groupId) endIdx += 1;
+          html += renderStimulusBoxForPrint(q, idx + 1, endIdx + 1);
+        }
+      } else {
+        lastP1Group = '';
+      }
       const opts = q.options || [];
       const maxLen = Math.max(...opts.map((o) => String(o.text || '').length), 0);
       const cols = useTwoCols ? (maxLen <= 14 ? 2 : 1) : (maxLen <= 18 ? 4 : 2);
@@ -721,10 +774,11 @@ function renderVariantBody(variant, meta, forWord, wordImgDims = null) {
       const imgHtml = q.image
         ? `<div style="text-align: center; margin: 5px 0;">${renderPrintImageHtml(q.image, forWord, { maxWidthPx: 460, maxHeightPx: 155, wordImgDims })}</div>`
         : '';
+      const refBadge = q.groupRefNum && q.groupRefNum !== idx + 1 ? ` <em>[Tham chiếu #${q.groupRefNum}]</em>` : '';
 
       html += `
         <div class="print-avoid-break" style="margin-bottom: 9px;">
-          <div><strong>Câu ${idx + 1}:</strong> ${fmt(q.question)}</div>
+          <div><strong>Câu ${idx + 1}:</strong>${refBadge} ${fmt(q.question)}</div>
           ${imgHtml}
           ${optsTable}
         </div>
@@ -741,7 +795,18 @@ function renderVariantBody(variant, meta, forWord, wordImgDims = null) {
         </span>
       </div>
     `;
+    let lastP2Group = '';
     part2.forEach((q, idx) => {
+      if (q.groupId && hasValidStimulus(q)) {
+        if (q.groupId !== lastP2Group) {
+          lastP2Group = q.groupId;
+          let endIdx = idx;
+          while (endIdx + 1 < part2.length && part2[endIdx + 1]?.groupId === q.groupId) endIdx += 1;
+          html += renderStimulusBoxForPrint(q, idx + 1, endIdx + 1);
+        }
+      } else {
+        lastP2Group = '';
+      }
       const imgHtml = q.image
         ? `<div style="text-align: center; margin: 5px 0;">${renderPrintImageHtml(q.image, forWord, { maxWidthPx: 460, maxHeightPx: 155, wordImgDims })}</div>`
         : '';
@@ -784,7 +849,18 @@ function renderVariantBody(variant, meta, forWord, wordImgDims = null) {
         </span>
       </div>
     `;
+    let lastP3Group = '';
     part3.forEach((q, idx) => {
+      if (q.groupId && hasValidStimulus(q)) {
+        if (q.groupId !== lastP3Group) {
+          lastP3Group = q.groupId;
+          let endIdx = idx;
+          while (endIdx + 1 < part3.length && part3[endIdx + 1]?.groupId === q.groupId) endIdx += 1;
+          html += renderStimulusBoxForPrint(q, idx + 1, endIdx + 1);
+        }
+      } else {
+        lastP3Group = '';
+      }
       const imgHtml = q.image
         ? `<div style="text-align: center; margin: 5px 0;">${renderPrintImageHtml(q.image, forWord, { maxWidthPx: 460, maxHeightPx: 155, wordImgDims })}</div>`
         : '';

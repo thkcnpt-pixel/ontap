@@ -11,6 +11,7 @@
    ========================================================================== */
 
 import { setState, getState } from '../core/state.js';
+import { hydrateQuestionStimuli, normalizeQuestionGroupFields } from '../quiz/stimulus-group.js';
 import {
   auth,
   db,
@@ -746,10 +747,12 @@ async function loadPack(packId) {
 
     const meta = parsePackIdParts(packId);
     let baseQuestionsRaw = [];
+    let baseStimuliMap = null;
     if (baseInfo) {
       const raw = await fetchJson(`${DATA_DIR}bank/${packPath(packId)}?v=${baseInfo.v}`);
       if (raw && Array.isArray(raw.questions)) {
         baseQuestionsRaw = raw.questions;
+        if (raw.stimuli && typeof raw.stimuli === 'object') baseStimuliMap = raw.stimuli;
       }
     }
 
@@ -790,11 +793,13 @@ async function loadPack(packId) {
     });
 
     const list = [];
+    const packVersion = ovMeta?.v || baseInfo?.v || null;
     mergedRaw.forEach((item, i) => {
       const q = normalizeQuestion(item, {
         subjectId: item.subjectId || meta.subjectId,
         topicId: item.topicId || meta.topicId,
         levelId: item.levelId || meta.levelId,
+        packVersion,
         index: i,
         file: packId,
       });
@@ -803,8 +808,11 @@ async function loadPack(packId) {
       list.push(q);
     });
 
-    packCache.set(packId, list);
-    return list;
+    const hydratedList = baseStimuliMap || list.some((q) => q.groupId || q.stimulus)
+      ? hydrateQuestionStimuli(list, baseStimuliMap)
+      : list;
+    packCache.set(packId, hydratedList);
+    return hydratedList;
   })().finally(() => {
     packInflightMap.delete(packId);
   });
@@ -975,6 +983,18 @@ function normalizeQuestion(raw, ctx) {
   const part = rawPart === 1 || rawPart === 2 || rawPart === 3 ? rawPart : TYPE_TO_PART[type];
 
   const keepEvidence = ['toan','vatly','tinhoc'].includes(ctx.subjectId);
+  const rawVersion = raw.version !== undefined && raw.version !== null && String(raw.version).trim() !== ''
+    ? raw.version
+    : null;
+  const groupMeta = normalizeQuestionGroupFields({
+    groupId: raw.groupId,
+    groupOrder: raw.groupOrder,
+    groupSize: raw.groupSize,
+    groupRefNum: raw.groupRefNum,
+    groupRefStart: raw.groupRefStart,
+    groupRefEnd: raw.groupRefEnd,
+    stimulus: raw.stimulus ?? raw.sharedStimulus ?? raw.passage ?? raw.sharedContext,
+  });
   const base = {
     key: id,
     id,
@@ -983,6 +1003,15 @@ function normalizeQuestion(raw, ctx) {
     subjectId: ctx.subjectId,
     topicId: ctx.topicId,
     levelId: ctx.levelId,
+    ...(groupMeta.groupId ? { groupId: groupMeta.groupId } : {}),
+    ...(groupMeta.groupOrder ? { groupOrder: groupMeta.groupOrder } : {}),
+    ...(groupMeta.groupSize ? { groupSize: groupMeta.groupSize } : {}),
+    ...(groupMeta.groupRefNum ? { groupRefNum: groupMeta.groupRefNum } : {}),
+    ...(groupMeta.groupRefStart ? { groupRefStart: groupMeta.groupRefStart } : {}),
+    ...(groupMeta.groupRefEnd ? { groupRefEnd: groupMeta.groupRefEnd } : {}),
+    ...(groupMeta.stimulus ? { stimulus: groupMeta.stimulus } : {}),
+    ...(rawVersion !== null ? { version: rawVersion } : {}),
+    ...(ctx.packVersion ? { packVersion: String(ctx.packVersion) } : {}),
     ...(keepEvidence && typeof raw.qualityFlag === 'string' && {qualityFlag:raw.qualityFlag}),
     ...(keepEvidence && typeof raw.evalSource === 'string' && {evalSource:raw.evalSource}),
     ...(keepEvidence && typeof raw.allowSelectiveHarvest === 'boolean' && {allowSelectiveHarvest:raw.allowSelectiveHarvest}),

@@ -50,6 +50,7 @@ import { prepareQuizQuestions, sampleQuestionsByPartConfig } from './shuffle.js'
 import { gradeQuestion, gradeQuiz, isAnswered } from './grader.js';
 import {
   createQuestionCard,
+  appendGroupedQuestionCards,
   syncQuestionCardState,
   renderPalette,
   updatePaletteState,
@@ -666,12 +667,12 @@ function renderQuizScreen() {
   if (pauseBtn) pauseBtn.hidden = Boolean(quiz.assignmentId || quiz.cbtMode);
   syncCbtHeaderBadge(quiz);
 
-  // Dựng danh sách thẻ câu hỏi
+  // Dựng danh sách thẻ câu hỏi (tự động bọc Nhóm dữ kiện chung 2 cột Desktop / thu gọn Mobile)
   const container = document.getElementById('quiz-container');
   container.innerHTML = '';
   const frag = document.createDocumentFragment();
 
-  quiz.questions.forEach((q, idx) => {
+  appendGroupedQuestionCards(frag, quiz.questions, (q, idx) => {
     const isChecked = (!quiz.assignmentId || quiz.answerVisibility === 'instant') && Boolean(quiz.checked?.[q.key]);
     const userAnswer = quiz.answers?.[q.key];
     const grade = isChecked ? gradeQuestion(q, userAnswer, { subjectId: quiz.subjectId }) : null;
@@ -710,7 +711,7 @@ function renderQuizScreen() {
       card.appendChild(select);
     }
     cardMap.set(q.key, card);
-    frag.appendChild(card);
+    return card;
   });
   container.appendChild(frag);
 
@@ -877,6 +878,7 @@ export function setViewMode(mode, opts = {}) {
     cardMap.forEach((card) => {
       card.classList.remove('is-active', 'slide-from-left', 'slide-from-right');
     });
+    container?.querySelectorAll('.stimulus-group').forEach((g) => g.classList.remove('has-active'));
     startScrollTimeTracker();
     updateProgressUI();
   }
@@ -931,6 +933,9 @@ export function goToQuestion(index, opts = {}) {
       if (active && group === 1 && dir !== 'none') {
         card.classList.add(dir === 'next' ? 'slide-from-right' : 'slide-from-left');
       }
+    });
+    document.querySelectorAll('#quiz-container .stimulus-group').forEach((g) => {
+      g.classList.toggle('has-active', Boolean(g.querySelector('.question-card.is-active')));
     });
 
     const posEl = document.getElementById('quiz-position');
@@ -1600,7 +1605,7 @@ function renderResultScreen(result) {
 
   const frag = document.createDocumentFragment();
   const seenReviewKeys = new Set();
-  result.questions.forEach((q, idx) => {
+  appendGroupedQuestionCards(frag, result.questions, (q, idx) => {
     const qKey = String(q.key ?? q.id ?? `q_${idx}`);
     const detailKey = seenReviewKeys.has(qKey) ? `${qKey}#${idx}` : qKey;
     seenReviewKeys.add(qKey);
@@ -1804,7 +1809,7 @@ function renderResultScreen(result) {
     errataWrap.append(flagBtn, formBox);
     card.appendChild(errataWrap);
 
-    frag.appendChild(card);
+    return card;
   });
   reviewWrap.appendChild(frag);
 }
@@ -1854,6 +1859,9 @@ function filterReviewCards(filterOrBool, meta = null) {
     const show = matchesReviewFilter({ group, isConfidentWrong }, filterMode);
     card.hidden = !show;
     if (show) visibleCount += 1;
+  });
+  reviewWrap.querySelectorAll('.stimulus-group').forEach((groupEl) => {
+    groupEl.hidden = !groupEl.querySelector('.question-card:not([hidden])');
   });
 
   updateReviewFilterBar(filterMode, meta ? { ...meta, count: visibleCount } : { count: visibleCount });

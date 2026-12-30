@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<!-- ==========================================================================
+     teach-screen.html — Màn hình Trình chiếu Công khai (CH-03 PRO)
+     Chỉ hiển thị nội dung công khai do Giáo viên phát sang, tách hoàn toàn
+     khỏi đáp án ẩn, nháp riêng và ghi chú riêng của Giáo viên.
+     Hỗ trợ: Slide, Chia đôi Đề/Bảng vô hạn, GeoGebra tương tác cạnh đề + phóng
+     to/thu lại không mất hình, lớp chú thích, tia laser và dụng cụ hình học.
+     Dev by Thkc
+     ========================================================================== -->
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; frame-src 'self' https://www.geogebra.org https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self';"
+  />
+  <title>Màn hình trình chiếu · Không gian giảng dạy | Dev by Thkc</title>
+  <meta name="author" content="Thkc" />
+  <meta name="generator" content="Dev by Thkc" />
+  <meta name="theme-color" content="#09090b" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('thkc_theme');
+        if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/teaching.css" />
+</head>
+<body class="teach-student-window">
+  <button type="button" id="btn-student-fullscreen" class="teach-student-fs-btn" aria-label="Toàn màn hình trình chiếu" title="Toàn màn hình (F11)">
+    <svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+  </button>
+
+  <div id="student-waiting-wrap" class="teach-stage-viewport teach-stage-viewport--student">
+    <div id="student-waiting-screen" class="teach-waiting-card">
+      <div class="teach-waiting-card__badge">Màn hình trình chiếu · Dev by Thkc</div>
+      <h1>Đang chờ Giáo viên trình chiếu</h1>
+      <p>Kéo cửa sổ này sang máy chiếu hoặc màn hình chia sẻ. Đáp án ẩn và ghi chú riêng của Giáo viên không bao giờ hiển thị tại đây.</p>
+    </div>
+  </div>
+
+  <main id="student-split-shell" class="teach-split-shell teach-split-shell--student" data-layout="slide" hidden>
+    <section id="student-left-pane" class="teach-left-pane">
+      <div id="student-stage-viewport" class="teach-stage-viewport">
+        <div id="student-stage-frame" class="teach-stage-frame">
+          <div id="student-stage-content" class="teach-stage-content"></div>
+          <div class="teach-scratchpad-layer" data-bg="grid" hidden></div>
+          <canvas id="student-ink-canvas" class="teach-ink-canvas teach-ink-canvas--readonly" aria-label="Nét viết giảng bài"></canvas>
+          <div class="teach-curtain" data-mode="off" hidden>
+            <div class="teach-curtain__label">Màn che giảng dạy</div>
+          </div>
+          <div class="teach-timer-badge" hidden aria-live="polite">
+            <span class="teach-timer-badge__clock">00:00</span>
+          </div>
+          <div class="teach-picker-overlay" hidden aria-live="polite">
+            <div class="teach-picker-card">
+              <div class="teach-picker-card__sub">Học sinh được chọn</div>
+              <div class="teach-picker-card__name">...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="student-right-pane" class="teach-right-pane" hidden>
+      <div id="student-inf-board-wrap" class="teach-inf-board-wrap">
+        <canvas id="student-inf-canvas" class="teach-inf-canvas teach-ink-canvas--readonly" aria-label="Bảng viết vô hạn trình chiếu"></canvas>
+      </div>
+
+      <div id="student-ggb-modal" class="teach-ggb-dock teach-ggb-dock--student" hidden>
+        <div class="teach-ggb-overlay__bar">
+          <span id="student-ggb-title">Mô hình tương tác GeoGebra</span>
+          <button type="button" id="btn-student-ggb-close" class="btn btn--ghost btn--sm" hidden>Đóng</button>
+        </div>
+        <div class="teach-ggb-dock__stage">
+          <iframe id="student-ggb-iframe" class="teach-ggb-dock__iframe" title="GeoGebra trình chiếu" allowfullscreen></iframe>
+          <canvas id="student-ggb-annot-canvas" class="teach-ggb-annot-canvas teach-ink-canvas--readonly" aria-label="Chú thích trên GeoGebra"></canvas>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/teaching/teach-screen-entry.js"></script>
+</body>
+</html>

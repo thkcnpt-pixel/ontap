@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<!-- ==========================================================================
+     teach-remote.html — Tay Cầm Điều Khiển Giảng Dạy Từ Điện Thoại (CH-03 PRO · GĐ4)
+     - Hoạt động trên thiết bị / trình duyệt hoàn toàn độc lập với máy chiếu.
+     - Ghép nối an toàn bằng mã 1 lần + Bearer token, hỗ trợ thu hồi tức thì.
+     - Chỉ hiển thị trạng thái trình chiếu công khai, không chứa dữ liệu nhạy cảm.
+     Dev by Thkc
+     ========================================================================== -->
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; img-src 'self' data:; object-src 'none'; base-uri 'self';"
+  />
+  <title>Điều khiển giảng dạy từ điện thoại · ONTAP | Dev by Thkc</title>
+  <meta name="theme-color" content="#09090b" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <style>
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      background: var(--c-bg);
+      color: var(--c-text);
+      font-family: var(--font-sans);
+      display: flex;
+      justify-content: center;
+      padding: calc(14px + var(--safe-top)) 14px calc(24px + var(--safe-bottom));
+    }
+    .remote-shell {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .remote-card {
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-bg-elevated);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: var(--shadow-md);
+    }
+    .remote-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .remote-badge {
+      padding: 4px 10px;
+      border-radius: var(--radius-full);
+      font-size: var(--fs-xs);
+      font-weight: var(--fw-bold);
+      background: var(--c-primary-soft);
+      color: var(--c-primary-text);
+    }
+    .remote-badge--bad {
+      background: var(--c-danger-soft);
+      color: var(--c-danger);
+    }
+    .remote-input {
+      width: 100%;
+      min-height: 48px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-surface);
+      color: var(--c-text);
+      font-size: 16px;
+      box-sizing: border-box;
+    }
+    .remote-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .remote-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .remote-btn {
+      min-height: 52px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-surface);
+      color: var(--c-text);
+      font-family: inherit;
+      font-size: var(--fs-sm);
+      font-weight: var(--fw-semi);
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .remote-btn:active { transform: scale(0.98); }
+    .remote-btn--primary {
+      background: var(--c-primary);
+      border-color: var(--c-primary);
+      color: var(--c-text-invert);
+      font-weight: var(--fw-bold);
+    }
+    .remote-btn--danger {
+      border-color: var(--c-danger-border);
+      color: var(--c-danger);
+    }
+    .remote-btn.is-active {
+      background: var(--c-primary-soft);
+      border-color: var(--c-primary);
+      color: var(--c-primary-text);
+    }
+    .remote-slide-box {
+      padding: 12px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--c-border);
+      background: var(--c-surface);
+    }
+    .remote-msg {
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      font-size: var(--fs-sm);
+      border: 1px solid var(--c-border-strong);
+      background: var(--c-surface);
+    }
+    .remote-msg--error {
+      border-color: var(--c-danger-border);
+      background: var(--c-danger-soft);
+      color: var(--c-danger);
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="remote-shell">
+    <section class="remote-card">
+      <div class="remote-head">
+        <strong>Điều khiển giảng dạy ONTAP</strong>
+        <span id="remote-conn-badge" class="remote-badge">Chưa ghép nối</span>
+      </div>
+      <div id="remote-msg" class="remote-msg" hidden aria-live="polite"></div>
+
+      <form id="remote-pair-form" style="display:flex;flex-direction:column;gap:10px">
+        <label class="xsmall muted" for="remote-session-input">Mã phiên giảng dạy</label>
+        <input id="remote-session-input" class="remote-input" type="text" autocomplete="off" placeholder="VD: tr_9a2b..." required />
+
+        <label class="xsmall muted" for="remote-code-input">Mã ghép nối 6 ký tự (dùng 1 lần)</label>
+        <input id="remote-code-input" class="remote-input" type="text" autocomplete="off" maxlength="10" placeholder="VD: K8M4P2" style="text-transform:uppercase;letter-spacing:0.12em;font-weight:700" required />
+
+        <label class="xsmall muted" for="remote-device-input">Tên thiết bị điều khiển</label>
+        <input id="remote-device-input" class="remote-input" type="text" maxlength="40" value="Điện thoại GV" />
+
+        <button type="submit" id="btn-remote-pair" class="remote-btn remote-btn--primary" disabled>Ghép nối điều khiển</button>
+      </form>
+    </section>
+
+    <section id="remote-controls-card" class="remote-card" hidden>
+      <div class="remote-slide-box">
+        <div id="remote-deck-title" class="xsmall muted">Bài giảng</div>
+        <div id="remote-slide-title" style="font-size:1.05rem;font-weight:700;margin-top:4px">Trang 1 / 1</div>
+      </div>
+
+      <div class="remote-grid-2">
+        <button type="button" class="remote-btn remote-btn--primary" data-rcmd="slide_prev">◀ Câu trước</button>
+        <button type="button" class="remote-btn remote-btn--primary" data-rcmd="slide_next">Câu sau ▶</button>
+      </div>
+
+      <div class="remote-grid-2">
+        <button type="button" id="rbtn-hint" class="remote-btn" data-rcmd="toggle_hint">Mở gợi ý</button>
+        <button type="button" id="rbtn-step" class="remote-btn" data-rcmd="step_next">Mở bước (+1)</button>
+        <button type="button" id="rbtn-answer" class="remote-btn" data-rcmd="toggle_answer">Mở đáp án</button>
+        <button type="button" class="remote-btn" data-rcmd="reveal_reset">Ẩn hết</button>
+      </div>
+
+      <div class="xsmall muted">Điều khiển chiếu &amp; Bảng</div>
+      <div class="remote-grid-3">
+        <button type="button" id="rbtn-lay-slide" class="remote-btn" data-rcmd="layout_mode" data-mode="slide">Chỉ Slide</button>
+        <button type="button" id="rbtn-lay-split" class="remote-btn" data-rcmd="layout_mode" data-mode="split">Chia đôi</button>
+        <button type="button" id="rbtn-lay-board" class="remote-btn" data-rcmd="layout_mode" data-mode="board">Bảng vô hạn</button>
+      </div>
+
+      <div class="remote-grid-3">
+        <button type="button" id="rbtn-laser" class="remote-btn" data-rcmd="toggle_laser">Laser</button>
+        <button type="button" id="rbtn-ggb-max" class="remote-btn" data-rcmd="ggb_toggle_max">Phóng/Thu GGB</button>
+        <button type="button" class="remote-btn" data-rcmd="timer_toggle">Bật/Dừng Timer</button>
+      </div>
+
+      <div class="remote-grid-3">
+        <button type="button" class="remote-btn" data-rcmd="curtain_mode" data-mode="off">Tắt rèm</button>
+        <button type="button" class="remote-btn" data-rcmd="curtain_mode" data-mode="top">Che trên</button>
+        <button type="button" class="remote-btn" data-rcmd="curtain_mode" data-mode="full">Che toàn màn</button>
+      </div>
+
+      <div class="remote-grid-3">
+        <button type="button" class="remote-btn" data-rcmd="zoom_delta" data-delta="-0.2">Zoom −</button>
+        <button type="button" class="remote-btn" data-rcmd="zoom_reset">100%</button>
+        <button type="button" class="remote-btn" data-rcmd="zoom_delta" data-delta="0.2">Zoom +</button>
+      </div>
+
+      <button type="button" id="btn-remote-disconnect" class="remote-btn remote-btn--danger">Ngắt kết nối thiết bị này</button>
+    </section>
+  </main>
+
+  <script type="module" src="js/teaching/teach-remote-entry.js"></script>
+</body>
+</html>

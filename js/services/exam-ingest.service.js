@@ -33,8 +33,35 @@ import {
 import { getState } from '../core/state.js';
 import { withTimeout, isOnline } from './offline.service.js';
 import { normalizeRandomDrawConfig } from '../quiz/shuffle.js';
+import {
+  detectStimulusCueLine,
+  detectAndGroupSharedStimuli,
+  hydrateQuestionStimuli,
+  prepareQuestionsAndStimuliForStorage,
+  normalizeQuestionGroupFields,
+  buildExamJsonExportPayload,
+  importExamJsonPayload,
+  mergeQuestionsIntoGroup,
+  splitGroupToStandalone,
+  detachQuestionFromGroup,
+  updateGroupStimulus,
+  confirmQuestionGroup,
+  getQuestionGroupsSummary,
+} from '../quiz/stimulus-group.js';
 import { getTaxonomySync, loadTopics, inferTopicFromQuestion, getSubjectTopicsMeta } from './data.service.js';
 import { invokeGeminiSingleKeyWithRetry } from '../core/ai-config.js';
+
+export {
+  buildExamJsonExportPayload,
+  importExamJsonPayload,
+  mergeQuestionsIntoGroup,
+  splitGroupToStandalone,
+  detachQuestionFromGroup,
+  updateGroupStimulus,
+  confirmQuestionGroup,
+  getQuestionGroupsSummary,
+  hydrateQuestionStimuli,
+};
 
 const LOCAL_TEACHER_EXAMS_KEY = 'thkc_teacher_custom_exams_v1';
 
@@ -157,7 +184,10 @@ export function sanitizeQuestionText(raw) {
 export function suggestQuestionTags(subjectId, qRaw) {
   const subj = SUBJECT_CODES[subjectId] ? subjectId : 'toan';
   const rules = AUTO_TAG_RULES[subj] || AUTO_TAG_RULES.toan;
-  const text = `${qRaw?.question || ''} ${qRaw?.explanation || ''}`;
+  const stimText = qRaw?.stimulus
+    ? `${qRaw.stimulus.instruction || ''} ${qRaw.stimulus.title || ''} ${qRaw.stimulus.content || ''}`
+    : '';
+  const text = `${stimText} ${qRaw?.question || ''} ${qRaw?.explanation || ''}`;
 
   let topicId = qRaw?.topicId || '';
   let skill = qRaw?.skill || null;
@@ -412,25 +442,120 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
   const answerTable = parseAnswerTableSection(answerTableText);
 
   // Tách các khối theo dòng bắt đầu bằng "Câu <số>" hoặc "Question <số>"
+  // đồng thời giữ lại các khối dữ kiện chung đứng TRƯỚC cụm câu (Anh & Việt)
   const lines = bodyText.split('\n');
   const blocks = [];
+  const preBlocks = [];
   let current = [];
+  let currentHasAnswerOrOptions = false;
   let currentPartHint = null;
   let currentQNum = null;
+  let pendingStimulus = null;
+
+  const flushPendingStimulus = (beforeIdx) => {
+    if (!pendingStimulus || !pendingStimulus.lines.length) {
+      pendingStimulus = null;
+      return;
+    }
+    const text = pendingStimulus.lines.join('\n').trim();
+    if (text) {
+      preBlocks.push({
+        beforeQuestionIndex: beforeIdx,
+        text,
+        partHint: pendingStimulus.partHint,
+        range: pendingStimulus.range,
+        lang: pendingStimulus.lang,
+      });
+    }
+    pendingStimulus = null;
+  };
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (/^phần\s*(iii|3)\b/i.test(trimmed)) { currentPartHint = 3; continue; }
-    if (/^phần\s*(ii|2)\b/i.test(trimmed)) { currentPartHint = 2; continue; }
-    if (/^phần\s*(i|1)\b/i.test(trimmed)) { currentPartHint = 1; continue; }
+    if (/^phần\s*(iii|3)\b/i.test(trimmed)) {
+      if (current.length) {
+        blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
+        current = [];
+        currentHasAnswerOrOptions = false;
+      }
+      pendingStimulus = null;
+      currentPartHint = 3;
+      continue;
+    }
+    if (/^phần\s*(ii|2)\b/i.test(trimmed)) {
+      if (current.length) {
+        blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
+        current = [];
+        currentHasAnswerOrOptions = false;
+      }
+      pendingStimulus = null;
+      currentPartHint = 2;
+      continue;
+    }
+    if (/^phần\s*(i|1)\b/i.test(trimmed)) {
+      if (current.length) {
+        blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
+        current = [];
+        currentHasAnswerOrOptions = false;
+      }
+      pendingStimulus = null;
+      currentPartHint = 1;
+      continue;
+    }
 
     const qStart = /^(?:câu|question)\s*(\d+)\s*[.:)\-]\s*/i.exec(trimmed);
     if (qStart) {
-      if (current.length) blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
+      if (current.length) {
+        blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
+        current = [];
+        currentHasAnswerOrOptions = false;
+      }
+      if (pendingStimulus) {
+        flushPendingStimulus(blocks.length);
+      }
       currentQNum = Number(qStart[1]);
       current = [trimmed.slice(qStart[0].length)];
-    } else if (current.length) {
+      continue;
+    }
+
+    if (pendingStimulus) {
+      pendingStimulus.lines.push(line);
+      continue;
+    }
+
+    if (current.length) {
+      if (
+        /^\*?[A-D]\s*[.)]\s/.test(trimmed) ||
+        /^\*?[a-d]\s*\)\s/.test(trimmed) ||
+        /^(?:đáp\s*án|đ\/a|answer|key|lời\s+giải|giải\s+thích|hướng\s+dẫn|hd)\s*[:=\-]/i.test(trimmed)
+      ) {
+        currentHasAnswerOrOptions = true;
+      } else if (currentHasAnswerOrOptions) {
+        const cue = detectStimulusCueLine(trimmed);
+        if (cue.isCue) {
+          blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
+          current = [];
+          currentHasAnswerOrOptions = false;
+          pendingStimulus = {
+            lines: [line],
+            partHint: currentPartHint,
+            range: cue.range,
+            lang: cue.lang,
+          };
+          continue;
+        }
+      }
       current.push(line);
+    } else if (trimmed) {
+      const cue = detectStimulusCueLine(trimmed);
+      if (cue.isCue) {
+        pendingStimulus = {
+          lines: [line],
+          partHint: currentPartHint,
+          range: cue.range,
+          lang: cue.lang,
+        };
+      }
     }
   }
   if (current.length) blocks.push({ lines: current, partHint: currentPartHint, qNum: currentQNum });
@@ -519,6 +644,7 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
       const qObj = {
         part: 2,
         type: 'truefalse',
+        _sourceQNum: blk.qNum,
         question: stem || 'Xét tính đúng sai của các mệnh đề sau:',
         statements,
         answer: statements.map((s) => s.answer),
@@ -564,6 +690,7 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
       const qObj = {
         part: 1,
         type: 'mcq',
+        _sourceQNum: blk.qNum,
         question: stem,
         options,
         answer: isValidIdx ? correctIdx : null,
@@ -575,7 +702,8 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
             }
           : {}),
       };
-      if (qObj.question) {
+      if (qObj.question || preBlocks.length > 0) {
+        if (!qObj.question) qObj.question = `Chọn đáp án đúng cho vị trí (${blk.qNum || partCounters[1]}).`;
         parsedQuestions.push({ ...qObj, ...suggestQuestionTags(subjectId, qObj) });
       }
       return;
@@ -596,6 +724,7 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
     const qObj = {
       part: 3,
       type: 'short',
+      _sourceQNum: blk.qNum,
       question: sanitizeQuestionText(mainBody),
       options: [],
       answer: ansList,
@@ -612,7 +741,8 @@ export function parseWordTextToQuestions(rawText, subjectId = 'toan') {
     }
   });
 
-  return parsedQuestions;
+  const grouped = detectAndGroupSharedStimuli(parsedQuestions, { preBlocks, subjectId });
+  return grouped.map((q) => ({ ...q, ...suggestQuestionTags(subjectId, q) }));
 }
 
 /**
@@ -670,12 +800,12 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
   }
   const rawList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.questions) ? parsed.questions : []);
 
-  return rawList.map((q) => {
-    const cleanQ = {
+  const mappedList = rawList.map((q) => {
+    const cleanQ = normalizeQuestionGroupFields({
       ...q,
       question: sanitizeQuestionText(q.question || ''),
       explanation: sanitizeQuestionText(q.explanation || ''),
-    };
+    });
     if (Array.isArray(cleanQ.options)) {
       cleanQ.options = cleanQ.options.map((o) => ({
         text: sanitizeQuestionText(typeof o === 'string' ? o : o?.text || ''),
@@ -696,6 +826,11 @@ export async function parseExamTextWithGemini(rawText, subjectId = 'toan', { cla
       ? { ...cleanQ, ...suggestQuestionTags(subjectId, cleanQ), evalSource: 'heuristic_pending' }
       : { ...cleanQ, topicId: 'CUSTOM', levelId: 'CUSTOM', skill: null, evalSource: 'unrated_private' };
   }).filter((q) => q.question);
+
+  const hydratedAi = hydrateQuestionStimuli(mappedList, parsed?.stimuli || null);
+  return hydratedAi.some((q) => q.groupId && q.stimulus)
+    ? hydratedAi
+    : detectAndGroupSharedStimuli(hydratedAi, { subjectId });
 }
 
 function readLocalTeacherExams() {
@@ -868,7 +1003,7 @@ function prepareValidatedTeacherQuestions(questions, { user, subjectId = 'toan',
       ? existingId
       : `${teacherPrefix}-${subjCode}-${tags.topicId}-${tags.levelId}-${seq}`;
 
-    const cleanQ = {
+    const cleanQ = normalizeQuestionGroupFields({
       ...q,
       id: qId,
       key: qId,
@@ -890,7 +1025,7 @@ function prepareValidatedTeacherQuestions(questions, { user, subjectId = 'toan',
         : {}),
       contributorUid: user?.uid || '',
       contributorName: user?.displayName || (user?.email ? user.email.split('@')[0] : 'Giáo viên'),
-    };
+    });
     delete cleanQ.missingAnswer;
     delete cleanQ.answerWarning;
     return cleanQ;
@@ -899,18 +1034,30 @@ function prepareValidatedTeacherQuestions(questions, { user, subjectId = 'toan',
 
 async function compressExamQuestionsAdaptive(docObj, estimateBytes) {
   const compressAllImages = async (maxDim, quality) => {
+    const cache = new Map();
     const recompress = async (dataUrl) => {
       if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) return dataUrl;
+      if (cache.has(dataUrl)) return cache.get(dataUrl);
       try {
         const res = await fetch(dataUrl);
         const blob = await res.blob();
-        return await compressImageFileToDataUrl(blob, { maxDim, quality });
+        const out = await compressImageFileToDataUrl(blob, { maxDim, quality });
+        cache.set(dataUrl, out);
+        return out;
       } catch {
         return dataUrl;
       }
     };
+    if (docObj.stimuli && typeof docObj.stimuli === 'object') {
+      for (const st of Object.values(docObj.stimuli)) {
+        if (st && typeof st === 'object' && st.image) {
+          st.image = await recompress(st.image);
+        }
+      }
+    }
     for (const q of docObj.questions) {
       if (q.image) q.image = await recompress(q.image);
+      if (q.stimulus?.image) q.stimulus.image = await recompress(q.stimulus.image);
       if (Array.isArray(q.options)) {
         for (const opt of q.options) {
           if (opt && typeof opt === 'object' && opt.image) {
@@ -993,6 +1140,7 @@ export async function saveTeacherCustomExam({
     ? { enabled: true, part1: normDraw.part1, part2: normDraw.part2, part3: normDraw.part3 }
     : null;
 
+  const storagePack = prepareQuestionsAndStimuliForStorage(preparedQuestions);
   const teacherExamDoc = {
     id: examId,
     code,
@@ -1012,7 +1160,8 @@ export async function saveTeacherCustomExam({
     teacherName: user.displayName || (user.email ? user.email.split('@')[0] : 'Giáo viên'),
     questionCount: preparedQuestions.length,
     questionKeys: preparedQuestions.map((q) => q.id),
-    questions: preparedQuestions, // Bản đầy đủ lưu local sau khi đồng bộ đám mây thành công
+    ...(Object.keys(storagePack.stimuli).length > 0 ? { stimuli: storagePack.stimuli } : {}),
+    questions: storagePack.questions, // Bản đầy đủ lưu local sau khi đồng bộ đám mây thành công
     status: 'open',
     createdAt: now,
   };
@@ -1248,6 +1397,7 @@ export async function updatePublishedTeacherExam(examId, {
     || (safeScoreVis === 'immediate' && (safeAnswerVis === 'immediate' || safeAnswerVis === 'instant'));
   const nextStatus = prevAssign.status === 'closed' ? 'closed' : 'open';
 
+  const updateStoragePack = prepareQuestionsAndStimuliForStorage(preparedQuestions);
   const teacherExamDoc = {
     id: customRefId,
     code,
@@ -1268,7 +1418,8 @@ export async function updatePublishedTeacherExam(examId, {
     teacherName,
     questionCount: preparedQuestions.length,
     questionKeys: preparedQuestions.map((q) => q.id),
-    questions: preparedQuestions,
+    ...(Object.keys(updateStoragePack.stimuli).length > 0 ? { stimuli: updateStoragePack.stimuli } : {}),
+    questions: updateStoragePack.questions,
     status: nextStatus,
     createdAt,
   };
@@ -1298,6 +1449,7 @@ export async function updatePublishedTeacherExam(examId, {
     teacherName,
     questionCount: preparedQuestions.length,
     questionKeys: preparedQuestions.map((q) => q.id),
+    ...(teacherExamDoc.stimuli ? { stimuli: teacherExamDoc.stimuli } : {}),
     questions: publicQuestions,
     status: nextStatus,
     createdAt,
@@ -1439,7 +1591,8 @@ export async function loadCustomTeacherExamQuestions(examId) {
     try {
       const snap = await withTimeout(getDoc(doc(db, COLLECTIONS.TEACHER_EXAMS, examId)), 6000, 'Tải câu hỏi đề riêng');
       if (snap.exists() && Array.isArray(snap.data()?.questions)) {
-        return structuredClone(snap.data().questions);
+        const data = snap.data();
+        return hydrateQuestionStimuli(structuredClone(data.questions), data.stimuli || null);
       }
     } catch (err) {
       console.warn('[exam-ingest] Không đọc được teacher_exams từ Firestore, dùng cache cục bộ:', err);
@@ -1447,7 +1600,7 @@ export async function loadCustomTeacherExamQuestions(examId) {
   }
   const localHit = readLocalTeacherExams().find((e) => e.id === examId);
   if (localHit && Array.isArray(localHit.questions) && localHit.questions.length) {
-    return structuredClone(localHit.questions);
+    return hydrateQuestionStimuli(structuredClone(localHit.questions), localHit.stimuli || null);
   }
   return [];
 }
@@ -2038,6 +2191,19 @@ export function reattachDocxImagesToQuestions(questions = [], imageMap = {}) {
 
   return questions.map((q) => {
     const next = { ...q };
+    if (next.stimulus && typeof next.stimulus === 'object') {
+      const st = { ...next.stimulus };
+      for (const field of ['content', 'instruction', 'title']) {
+        if (typeof st[field] === 'string') {
+          const m = st[field].match(tokenRx);
+          if (m && m.length) {
+            if (!st.image && imageMap[m[0]]) st.image = imageMap[m[0]];
+            st[field] = st[field].replace(tokenRx, '').replace(/\s{2,}/g, ' ').trim();
+          }
+        }
+      }
+      next.stimulus = st;
+    }
     if (typeof next.question === 'string') {
       const m = next.question.match(tokenRx);
       if (m && m.length) {

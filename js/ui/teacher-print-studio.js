@@ -12,14 +12,16 @@ import { createOnlineAssignment, fetchTeacherClasses, buildExamDraftFromBlueprin
 import { printExamToPdf, downloadExamWord, TEACHER_PRINT_TEMPLATES } from '../services/exam-print.service.js';
 
 let toastFn = () => {};
+let sendToTeachingFn = null;
 let inited = false;
 let currentPool = [];
 let currentTopics = [];
 let cartQuestions = [];
 let cartMap = new Map();
 
-export function initTeacherPrintStudio({ toast } = {}) {
+export function initTeacherPrintStudio({ toast, onSendToTeaching } = {}) {
   if (typeof toast === 'function') toastFn = toast;
+  if (typeof onSendToTeaching === 'function') sendToTeachingFn = onSendToTeaching;
   if (inited) return;
   inited = true;
 
@@ -121,6 +123,21 @@ export function initTeacherPrintStudio({ toast } = {}) {
       toastFn(`🚀 Đã phát hành đề online "${exam.title}" — Mã Đề: ${exam.code}`, 'success');
     } catch (err) {
       toastFn(err.message || 'Không phát hành được đề online.', 'error');
+    }
+  });
+
+  document.getElementById('btn-studio-send-teaching')?.addEventListener('click', async () => {
+    if (!cartQuestions.length) {
+      toastFn('Giỏ câu hỏi đang trống. Hãy chọn ít nhất 1 câu hỏi trước khi bấm Giảng bài.', 'warning');
+      return;
+    }
+    const titleEl = /** @type {HTMLInputElement|null} */ (document.getElementById('studio-inline-exam-title'));
+    if (typeof sendToTeachingFn === 'function') {
+      await sendToTeachingFn({
+        title: titleEl?.value?.trim() || 'Bài giảng từ Kho câu hỏi',
+        subjectId: subjSel?.value || cartQuestions[0]?.subjectId || 'toan',
+        questions: cartQuestions,
+      });
     }
   });
 

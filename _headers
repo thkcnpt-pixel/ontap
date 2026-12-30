@@ -14,6 +14,9 @@ https://ontap-web.thkc-ontap.workers.dev/*
 /geogebra.html
   Cache-Control: no-cache
 
+/teach-screen.html
+  Cache-Control: no-cache
+
 /teacher_studio.html
   Cache-Control: no-cache
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://thkc-gemini-proxy.thkc-ontap.workers.dev https://*.workers.dev https://api.ipify.org https://cdn.jsdelivr.net; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.geogebra.org; object-src 'none'; base-uri 'self';"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://cdn.jsdelivr.net https://apis.google.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://thkc-gemini-proxy.thkc-ontap.workers.dev https://*.workers.dev https://api.ipify.org https://cdn.jsdelivr.net https://www.geogebra.org https://cdn.geogebra.org; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.geogebra.org https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self';"
   />
 
   <!-- ===================== SEO & BRANDING ===================== -->
@@ -362,25 +362,36 @@
           <section id="panel-home-progress-history" class="panel" role="tabpanel" aria-labelledby="h-history" data-home-panel="progress">
             <h2 id="h-history" class="panel__title">Lịch sử gần đây</h2>
             <details id="a00-panel">
-              <summary>Xuất hồ sơ học tập cho AI · Toán, Vật lí, Tin học</summary>
+              <summary>Xuất dữ liệu học tập JSON · Toán, Vật lí, Tin học</summary>
               <div class="a00-controls">
                 <select aria-label="Môn học" name="subject">
                   <option value="">Cả 3 môn</option><option value="toan">Toán</option>
                   <option value="vatly">Vật lí</option><option value="tinhoc">Tin học</option>
                 </select>
-                <select aria-label="Thời gian" name="days">
+                <select aria-label="Khoảng thời gian" name="days">
                   <option value="0">Toàn bộ trên máy</option><option value="7">7 ngày</option>
                   <option value="30">30 ngày</option><option value="90">90 ngày</option>
+                  <option value="custom">Khoảng ngày tùy chọn</option>
                 </select>
+              </div>
+              <div class="a00-date-range" data-date-range hidden>
+                <label class="a00-field">
+                  <span>Từ ngày</span>
+                  <input type="date" name="dateFrom" aria-label="Từ ngày" />
+                </label>
+                <label class="a00-field">
+                  <span>Đến ngày</span>
+                  <input type="date" name="dateTo" aria-label="Đến ngày" />
+                </label>
               </div>
               <output aria-live="polite">Đang kiểm tra dữ liệu…</output>
               <div class="a00-controls">
-                <button type="button" class="btn btn--primary" data-format="json">Tải JSON chi tiết</button>
+                <button type="button" class="btn btn--primary" data-format="json">Xuất JSON học tập</button>
                 <button type="button" class="btn btn--ghost" data-format="xlsx">Excel</button>
                 <button type="button" class="btn btn--ghost" data-format="zip">ZIP</button>
                 <button type="button" class="btn btn--ghost" data-format="prompt">Sao chép yêu cầu AI</button>
               </div>
-              <small>Chỉ gồm bài được phép xem trên thiết bị này. Đề kín chỉ dùng điểm tổng để đối chiếu. Hình ảnh được đánh dấu để kiểm tra riêng.</small>
+              <small>Chỉ xuất dữ liệu của học sinh đang đăng nhập trên thiết bị này, tải trực tiếp cục bộ và tự động loại thông tin định danh (UID, email, tên, lớp). Đề kín chỉ dùng điểm tổng để đối chiếu; dữ liệu thiếu được tách riêng khỏi câu sai.</small>
             </details>
             <ul id="history-list" class="history-list">
               <li class="muted small">Chưa có lịch sử làm bài.</li>
@@ -891,6 +902,7 @@
           <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="analytics"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-17"/></svg> Thống kê</button>
           <button type="button" id="tab-admin-teachers" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="admin-teachers" hidden><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-21"/></svg> Quản trị (Admin) <span id="admin-teacher-req-badge" class="badge badge--warn" hidden>0</span></button>
           <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="print-studio"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg> Kho &amp; Xuất Đề In A4</button>
+          <button type="button" class="teacher-tab" role="tab" aria-selected="false" data-teacher-tab="teaching"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg> Giảng dạy</button>
         </nav>
 
         <!-- TAB 1: QUẢN LÝ LỚP HỌC & DUYỆT HỌC SINH (TỐI ĐA 5 LỚP) -->
@@ -1003,6 +1015,7 @@
               <div class="blueprint-draft-actions">
                 <button type="button" id="btn-generate-draft" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="12" height="12" x="2" y="10" rx="2" ry="2"/><path d="m17.92 14 3.5-3.5a2.24 2.24 0 0 0 0-3l-5-4.92a2.24 2.24 0 0 0-3 0L10 6"/><path d="M6 18h.01"/><path d="M10 14h.01"/><path d="M15 6h.01"/><path d="M18 9h.01"/></svg> Sinh &amp; Xem Trước Bộ Câu Hỏi</button>
                 <button type="button" id="btn-send-draft-studio" class="btn btn--ghost btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-18"/></svg> Đẩy Sang Teacher Studio (In PDF/Word)</button>
+                <button type="button" id="btn-send-draft-teaching" class="btn btn--primary btn--sm"><svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg> Giảng bài</button>
               </div>
 
               <div id="blueprint-draft-preview" class="blueprint-draft-box" hidden></div>
@@ -1125,6 +1138,9 @@
                   <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg> Tải tệp .json
                   <input id="custom-exam-json-file" type="file" accept=".json,application/json" hidden />
                 </label>
+                <button type="button" id="btn-export-custom-exam-json" class="btn btn--ghost btn--sm" title="Xuất danh sách câu hỏi hiện tại ra tệp JSON bảo toàn nhóm dữ kiện chung">
+                  <svg class="ui-icon ui-icon--sm" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Xuất tệp .json
+                </button>
               </div>
 
               <div class="form__group">
@@ -1207,6 +1223,7 @@
               <div class="custom-exam-actions">
                 <button type="button" id="btn-audit-custom-exam-rubric" class="btn btn--secondary btn--block">🔍 AI Kiểm tra Đáp án &amp; Phân loại</button>
                 <div id="custom-exam-audit-summary" class="rubric-audit-summary" hidden></div>
+                <button type="button" id="btn-custom-exam-teaching" class="btn btn--ghost btn--block">Giảng bài trực tiếp từ bộ câu hỏi này</button>
                 <button type="button" id="btn-save-publish-custom-exam" class="btn btn--primary btn--block"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-26"/></svg> Lưu Đề &amp; Phát Hành Mã Đề 6 Số</button>
               </div>
             </div>
@@ -1396,12 +1413,18 @@
               <button type="button" id="btn-studio-shuffle-cart" class="btn btn--ghost btn--sm">Trộn thứ tự Giỏ</button>
               <button type="button" id="btn-studio-clear-cart" class="btn btn--ghost btn--sm">Xóa Giỏ</button>
               <button type="button" id="btn-studio-publish-online" class="btn btn--ghost btn--sm">Giao Đề Online (Mã 6 số)</button>
+              <button type="button" id="btn-studio-send-teaching" class="btn btn--primary btn--sm">Giảng bài</button>
               <button type="button" id="btn-studio-print-pdf" class="btn btn--primary btn--sm">Xuất PDF A4</button>
               <button type="button" id="btn-studio-export-word" class="btn btn--ghost btn--sm">Xuất Word (.doc)</button>
             </div>
 
             <div id="studio-inline-pool-list" class="blueprint-draft-box" style="max-height:360px"></div>
           </section>
+        </div>
+
+        <!-- TAB: KHÔNG GIAN GIẢNG DẠY & TRÌNH CHIẾU (CH-03) -->
+        <div class="teacher-tab-pane" data-teacher-pane="teaching" hidden>
+          <div id="teacher-teaching-root"></div>
         </div>
 
         <!-- TAB 5 (CHỈ ADMIN): PHÊ DUYỆT & QUẢN LÝ TÀI KHOẢN GIÁO VIÊN -->
@@ -1670,6 +1693,47 @@
         <button type="button" class="btn btn--primary btn--sm" data-action="close-exam-preview">Đóng</button>
       </footer>
     </div>
+  </dialog>
+
+  <dialog id="stimulus-editor-dialog" class="modal" aria-labelledby="stimulus-editor-title">
+    <form id="stimulus-editor-form" class="modal__content" method="dialog">
+      <header class="modal__header">
+        <div>
+          <h2 id="stimulus-editor-title">Chỉnh sửa dữ kiện chung</h2>
+          <p id="stimulus-editor-sub" class="muted xsmall"></p>
+        </div>
+        <button type="button" class="icon-btn" data-action="close-stimulus-editor" aria-label="Đóng"><svg class="ui-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#ic-16"/></svg></button>
+      </header>
+      <div class="modal__body">
+        <div class="form__group">
+          <label class="form__label small" for="se-instruction">Câu dẫn nhập (tùy chọn)</label>
+          <input id="se-instruction" type="text" class="input" placeholder="VD: Read the following passage... / Đọc đoạn tư liệu sau và trả lời các câu 1–4..." />
+        </div>
+        <div class="form__group">
+          <label class="form__label small" for="se-title">Tiêu đề ngữ liệu (tùy chọn)</label>
+          <input id="se-title" type="text" class="input" maxlength="200" placeholder="VD: LIVES THAT INSPIRE US / Thí nghiệm đo suất điện động..." />
+        </div>
+        <div class="form__group">
+          <label class="form__label small" for="se-content">Nội dung dữ kiện chung (hỗ trợ KaTeX $...$ và dán ảnh Ctrl+V)</label>
+          <textarea id="se-content" rows="8" class="input" placeholder="Nhập hoặc chỉnh sửa đoạn văn, bảng số liệu, tình huống, đoạn mã dùng chung..."></textarea>
+        </div>
+        <div class="form__group">
+          <label class="form__label small">Hình minh họa chung của nhóm (tùy chọn)</label>
+          <div class="qe-img-row">
+            <label class="btn btn--ghost btn--sm" style="cursor:pointer">
+              🖼️ Chọn ảnh chung
+              <input id="se-image-input" type="file" accept="image/*" hidden />
+            </label>
+            <button type="button" id="se-image-clear" class="btn btn--ghost btn--sm" hidden>✕ Xóa ảnh</button>
+          </div>
+          <img id="se-image-preview" class="exam-preview-opt-img" alt="Ảnh dữ kiện chung" hidden />
+        </div>
+      </div>
+      <footer class="modal__footer">
+        <button type="button" class="btn btn--ghost btn--sm" data-action="close-stimulus-editor">Hủy</button>
+        <button type="submit" id="btn-save-stimulus-editor" class="btn btn--primary btn--sm">💾 Lưu dữ kiện chung</button>
+      </footer>
+    </form>
   </dialog>
 
   <dialog id="exam-scope-dialog" class="modal modal--sm" aria-labelledby="exam-scope-dialog-title">

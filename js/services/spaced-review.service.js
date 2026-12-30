@@ -78,6 +78,14 @@ function stripHeavyImage(img) {
 function buildCompactSnapshot(q, fallback = {}) {
   if (!q || typeof q !== 'object') return null;
   const key = String(q.key || q.id || '');
+  const compactStimulus = q.stimulus && typeof q.stimulus === 'object'
+    ? {
+        title: String(q.stimulus.title || ''),
+        instruction: String(q.stimulus.instruction || ''),
+        content: String(q.stimulus.content || ''),
+        image: stripHeavyImage(q.stimulus.image),
+      }
+    : null;
   return {
     id: q.id || key,
     key,
@@ -86,6 +94,13 @@ function buildCompactSnapshot(q, fallback = {}) {
     subjectId: q.subjectId || fallback.subjectId || 'toan',
     topicId: q.topicId ?? fallback.topicId ?? null,
     levelId: q.levelId ?? fallback.levelId ?? null,
+    ...(q.groupId ? { groupId: String(q.groupId) } : {}),
+    ...(Number.isInteger(q.groupOrder) ? { groupOrder: q.groupOrder } : {}),
+    ...(Number.isInteger(q.groupSize) ? { groupSize: q.groupSize } : {}),
+    ...(Number.isInteger(q.groupRefNum) ? { groupRefNum: q.groupRefNum } : {}),
+    ...(Number.isInteger(q.groupRefStart) ? { groupRefStart: q.groupRefStart } : {}),
+    ...(Number.isInteger(q.groupRefEnd) ? { groupRefEnd: q.groupRefEnd } : {}),
+    ...(compactStimulus ? { stimulus: compactStimulus } : {}),
     question: q.question || '',
     image: stripHeavyImage(q.image),
     options: Array.isArray(q.options) ? structuredClone(q.options) : null,

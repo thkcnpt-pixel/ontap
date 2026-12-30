@@ -133,4 +133,5 @@ export function closeGeoGebraModal({ fromPop = false } = {}) {
     lastFocusedEl.focus({ preventScroll: true });
   }
   lastFocusedEl = null;
+  window.dispatchEvent(new CustomEvent('thkc:ggb-modal-closed'));
 }

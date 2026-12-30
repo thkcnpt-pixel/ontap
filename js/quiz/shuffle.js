@@ -3,8 +3,12 @@
    - Mọi phần tử có thuộc tính `shuffle: false` sẽ được giữ nguyên đúng
      chỉ số (index) ban đầu trong mảng.
    - Chỉ các phần tử được phép xáo trộn mới hoán đổi vị trí cho nhau.
+   - Bảo toàn nguyên khối các Nhóm Dữ Kiện Chung (`groupId` + `stimulus`):
+     khi đảo đề, cả nhóm di chuyển cùng nhau và giữ nguyên thứ tự nội bộ.
    Dev by Thkc
    ========================================================================== */
+
+import { buildAtomicQuestionUnits } from './stimulus-group.js';
 
 /**
  * Xáo trộn mảng nhưng giữ nguyên vị trí các phần tử có `shuffle === false`.
@@ -67,6 +71,7 @@ export function prepareQuizQuestions(questions, settings = {}) {
 
   const cloned = questions.map((q) => ({
     ...q,
+    ...(q.stimulus && typeof q.stimulus === 'object' ? { stimulus: { ...q.stimulus } } : {}),
     options: Array.isArray(q.options)
       ? q.options.map((opt, idx) => (
           typeof opt === 'string'
@@ -79,9 +84,16 @@ export function prepareQuizQuestions(questions, settings = {}) {
 
   const getQuestionPart = getQuestionPartNumber;
 
+  const shuffleBucketAtomic = (bucket) => {
+    const units = buildAtomicQuestionUnits(bucket);
+    const shuffledUnits = shuffleWithLockedPositions(units, (u) => !u.locked);
+    return shuffledUnits.flatMap((u) => u.items);
+  };
+
   let orderedQuestions = cloned;
   if (shuffleQuestions) {
     // Đảo câu hỏi trong nội bộ từng Phần I, II, III — giữ nguyên thứ tự các Phần
+    // và đảo NGUYÊN NHÓM đối với các câu chung dữ kiện (giữ đúng thứ tự nội bộ nhóm)
     const partBuckets = new Map([[1, []], [2, []], [3, []]]);
     const extraBuckets = new Map();
     for (const q of cloned) {
@@ -94,11 +106,14 @@ export function prepareQuizQuestions(questions, settings = {}) {
       }
     }
     orderedQuestions = [
-      ...shuffleWithLockedPositions(partBuckets.get(1), (q) => q.shuffle !== false),
-      ...shuffleWithLockedPositions(partBuckets.get(2), (q) => q.shuffle !== false),
-      ...shuffleWithLockedPositions(partBuckets.get(3), (q) => q.shuffle !== false),
-      ...[...extraBuckets.values()].flatMap((b) => shuffleWithLockedPositions(b, (q) => q.shuffle !== false)),
+      ...shuffleBucketAtomic(partBuckets.get(1)),
+      ...shuffleBucketAtomic(partBuckets.get(2)),
+      ...shuffleBucketAtomic(partBuckets.get(3)),
+      ...[...extraBuckets.values()].flatMap((b) => shuffleBucketAtomic(b)),
     ];
+  } else if (cloned.some((q) => q?.groupId && q?.stimulus)) {
+    // Không đảo câu hỏi nhưng vẫn đảm bảo câu cùng nhóm nằm liền kề đúng thứ tự nội bộ
+    orderedQuestions = buildAtomicQuestionUnits(cloned).flatMap((u) => u.items);
   }
 
   if (!shuffleOptions) return orderedQuestions;
@@ -197,15 +212,40 @@ export function sampleQuestionsByPartConfig(questions = [], rawConfig = null) {
   }
   const pickRandom = (arr, k) => {
     if (k <= 0 || arr.length === 0) return [];
-    if (k >= arr.length) return [...arr];
-    const copy = [...arr];
-    for (let i = copy.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const tmp = copy[i];
-      copy[i] = copy[j];
-      copy[j] = tmp;
+    if (k >= arr.length) return buildAtomicQuestionUnits(arr).flatMap((u) => u.items);
+
+    const units = buildAtomicQuestionUnits(arr);
+    const hasGroups = units.some((u) => u.kind === 'group' && u.items.length > 1);
+    if (!hasGroups) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = copy[i];
+        copy[i] = copy[j];
+        copy[j] = tmp;
+      }
+      return copy.slice(0, k);
     }
-    return copy.slice(0, k);
+
+    // Xáo trộn các đơn vị nguyên tử (nhóm giữ nguyên khối) rồi chọn đủ k câu không xé lẻ nhóm
+    for (let i = units.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = units[i];
+      units[i] = units[j];
+      units[j] = tmp;
+    }
+    const chosen = [];
+    for (const unit of units) {
+      if (chosen.length + unit.items.length <= k) {
+        chosen.push(...unit.items);
+      }
+      if (chosen.length >= k) break;
+    }
+    if (chosen.length === 0 && units.length > 0) {
+      const smallest = [...units].sort((a, b) => a.items.length - b.items.length)[0];
+      chosen.push(...smallest.items.slice(0, k));
+    }
+    return chosen;
   };
   return [
     ...pickRandom(buckets[1], cfg.part1),

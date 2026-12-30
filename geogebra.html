@@ -497,7 +497,31 @@
     (function () {
       const params = new URLSearchParams(window.location.search);
       const rawFile = params.get('file') || '';
+      const rawMode = (params.get('mode') || '').toLowerCase(); // '' | 'blank' | 'base64'
       const rawApp = params.get('app') === '3d' ? '3d' : 'classic';
+      const isWarmup = params.get('warmup') === '1';
+      const isStudio = params.get('studio') === '1';
+      const isEmbed = params.get('embed') === '1';
+      const isSync = params.get('sync') === '1';
+      const isReadOnly = params.get('readonly') === '1';
+      const instanceId = params.get('instanceId') || '';
+
+      if (isEmbed) {
+        const topbar = document.querySelector('.ggb-topbar');
+        if (topbar) topbar.hidden = true;
+      }
+
+      function postToParent(payload) {
+        if (!window.parent || window.parent === window) return;
+        try {
+          window.parent.postMessage({ instanceId, ...payload }, window.location.origin);
+        } catch (_) {}
+      }
+
+      function notifyWarmup(type, extra = {}) {
+        if (!isWarmup) return;
+        postToParent({ type, file: rawFile, app: rawApp, mode: rawMode || 'file', ...extra });
+      }
 
       const loadingEl = document.getElementById('ggb-loading');
       const errorEl = document.getElementById('ggb-error');
@@ -514,17 +538,27 @@
         });
       });
 
-      // Chỉ cho phép đường dẫn nội bộ hợp lệ tới file .ggb
+      const isBlankMode = rawMode === 'blank';
+      const isBase64Mode = rawMode === 'base64';
+      const isFileMode = !isBlankMode && !isBase64Mode;
+
+      // Chỉ cho phép đường dẫn nội bộ hợp lệ tới file .ggb khi ở chế độ file
       const isValidPath = /^assets\/geogebra\/[a-zA-Z0-9_\/-]+\.ggb$/.test(rawFile);
-      if (!isValidPath) {
+      if (isFileMode && !isValidPath) {
         loadingEl.hidden = true;
         errorMsgEl.textContent = 'Đường dẫn file .ggb không hợp lệ hoặc không được cung cấp.';
         errorEl.hidden = false;
+        notifyWarmup('ggb-warmup-error', { message: errorMsgEl.textContent });
         return;
       }
 
-      btnDownload.href = rawFile;
-      btnErrorDownload.href = rawFile;
+      if (isFileMode && isValidPath) {
+        btnDownload.href = rawFile;
+        btnErrorDownload.href = rawFile;
+      } else {
+        btnDownload.hidden = true;
+        btnErrorDownload.hidden = true;
+      }
 
       function loadDeployGgb(timeoutMs = 12000) {
         if (typeof window.GGBApplet === 'function') return Promise.resolve();
@@ -534,7 +568,7 @@
           s.async = true;
           const t = setTimeout(() => reject(new Error('Hết thời gian kết nối GeoGebra')), timeoutMs);
           s.onload = () => { clearTimeout(t); resolve(); };
-          s.onerror = () => { clearTimeout(t); reject(new Error('Không tải được thư viện GeoGebra')); };
+          s.onerror = () => { clearTimeout(t); reject(new Error('Chưa có bộ công cụ GeoGebra ngoại tuyến trên thiết bị')); };
           document.head.appendChild(s);
         });
       }
@@ -549,9 +583,9 @@
         return btoa(binary);
       }
 
-      Promise.all([
-        loadDeployGgb(12000),
-        fetch(rawFile).then((res) => {
+      async function fetchGgbArrayBuffer(fileUrl) {
+        try {
+          const res = await fetch(fileUrl);
           if (!res.ok) {
             const err = new Error('HTTP ' + res.status);
             err.status = res.status;
@@ -559,75 +593,397 @@
           }
           btnDownload.hidden = false;
           btnErrorDownload.hidden = false;
-          return res.arrayBuffer();
-        }),
+          return await res.arrayBuffer();
+        } catch (netErr) {
+          if (typeof caches !== 'undefined') {
+            const cached = await caches.match(fileUrl, { ignoreSearch: true })
+              || await caches.match('./' + fileUrl, { ignoreSearch: true });
+            if (cached && cached.ok) {
+              btnDownload.hidden = false;
+              btnErrorDownload.hidden = false;
+              return await cached.arrayBuffer();
+            }
+          }
+          throw netErr;
+        }
+      }
+
+      let liveApi = null;
+      let appletInjected = false;
+      let applyingRemote = false;
+      let syncReady = false;
+      let resolveIncomingBase64 = null;
+      const pendingRemoteQueue = [];
+      const pendingCommandQueue = [];
+      let syncXmlTimer = 0;
+
+      function runCommandBatch(api, commands, clearFirst = false) {
+        if (!api || !Array.isArray(commands)) return 0;
+        const prevRemote = applyingRemote;
+        applyingRemote = true;
+        let okCount = 0;
+        try {
+          if (clearFirst && typeof api.newConstruction === 'function') {
+            try { api.newConstruction(); } catch (_) {}
+          }
+          for (const cmd of commands) {
+            const c = String(cmd || '').trim();
+            if (!c) continue;
+            try {
+              if (api.evalCommand(c)) okCount += 1;
+            } catch (_) {}
+          }
+        } finally {
+          applyingRemote = prevRemote;
+        }
+        return okCount;
+      }
+      let syncDeltaTimer = 0;
+      const pendingOutboundUpdates = new Map();
+
+      function flushOutboundDeltas() {
+        if (!isSync || !pendingOutboundUpdates.size) return;
+        const updates = Array.from(pendingOutboundUpdates.values());
+        pendingOutboundUpdates.clear();
+        postToParent({ type: 'ggb-live-delta', op: 'updates', updates, ts: Date.now() });
+      }
+
+      function scheduleOutboundDelta() {
+        if (!isSync || syncDeltaTimer) return;
+        syncDeltaTimer = setTimeout(() => {
+          syncDeltaTimer = 0;
+          flushOutboundDeltas();
+        }, 20);
+      }
+
+      function scheduleOutboundXml(delayMs = 65) {
+        if (!isSync || !liveApi) return;
+        if (syncXmlTimer) clearTimeout(syncXmlTimer);
+        syncXmlTimer = setTimeout(() => {
+          syncXmlTimer = 0;
+          try {
+            const xml = liveApi.getXML();
+            if (typeof xml === 'string' && xml.length > 20) {
+              postToParent({ type: 'ggb-live-delta', op: 'xml', xml, ts: Date.now() });
+            }
+          } catch (_) {}
+        }, delayMs);
+      }
+
+      function applyRemoteDelta(api, msg) {
+        if (!api || !msg) return;
+        applyingRemote = true;
+        try {
+          if (msg.op === 'xml' && typeof msg.xml === 'string' && msg.xml.length > 20) {
+            api.setXML(msg.xml);
+          } else if (msg.op === 'updates' && Array.isArray(msg.updates)) {
+            for (const u of msg.updates) {
+              if (!u || typeof u.name !== 'string') continue;
+              if (typeof api.exists === 'function' && !api.exists(u.name)) continue;
+              if (u.op === 'value' && Number.isFinite(u.value)) {
+                api.setValue(u.name, u.value);
+              } else if (u.op === 'coords' && Number.isFinite(u.x) && Number.isFinite(u.y)) {
+                api.setCoords(u.name, u.x, u.y);
+              } else if (u.op === 'coords3d' && Number.isFinite(u.x) && Number.isFinite(u.y) && Number.isFinite(u.z)) {
+                api.setCoords(u.name, u.x, u.y, u.z);
+              }
+            }
+          }
+        } catch (_) {
+          // Bỏ qua lỗi cục bộ nếu đối tượng chưa tồn tại
+        } finally {
+          applyingRemote = false;
+        }
+        postToParent({ type: 'ggb-delta-applied', op: msg.op || '', ts: Number(msg.ts) || 0, appliedAt: Date.now() });
+      }
+
+      const incomingBase64Promise = isBase64Mode
+        ? new Promise((resolve) => { resolveIncomingBase64 = resolve; })
+        : Promise.resolve('');
+
+      function extractBase64FromApi(api) {
+        return new Promise((resolve, reject) => {
+          if (!api || typeof api.getBase64 !== 'function') {
+            reject(new Error('GeoGebra chưa sẵn sàng để lưu hình.'));
+            return;
+          }
+          let done = false;
+          const finish = (val) => {
+            if (done) return;
+            done = true;
+            if (typeof val === 'string' && val.length > 20) resolve(val);
+            else reject(new Error('Không trích xuất được dữ liệu dựng hình GeoGebra.'));
+          };
+          try {
+            const ret = api.getBase64((b64) => finish(b64));
+            if (typeof ret === 'string' && ret.length > 20) finish(ret);
+          } catch (err) {
+            reject(err);
+          }
+          setTimeout(() => {
+            if (!done) reject(new Error('Hết thời gian xuất dữ liệu dựng hình GeoGebra.'));
+          }, 8000);
+        });
+      }
+
+      window.addEventListener('message', (ev) => {
+        if (ev.origin !== window.location.origin) return;
+        if (window.parent && window.parent !== window && ev.source !== window.parent) return;
+        const msg = ev.data;
+        if (!msg || typeof msg !== 'object') return;
+        if (instanceId && msg.instanceId && msg.instanceId !== instanceId) return;
+
+        if (msg.type === 'ggb-load-base64' && typeof msg.base64 === 'string') {
+          if (liveApi && typeof liveApi.setBase64 === 'function' && appletInjected) {
+            try { liveApi.setBase64(msg.base64); } catch (_) {}
+          } else if (resolveIncomingBase64) {
+            const fn = resolveIncomingBase64;
+            resolveIncomingBase64 = null;
+            fn(msg.base64);
+          }
+        } else if (msg.type === 'ggb-get-base64') {
+          extractBase64FromApi(liveApi)
+            .then((base64) => {
+              let objectCount = 0;
+              try { objectCount = liveApi.getAllObjectNames().length; } catch (_) {}
+              postToParent({
+                type: 'ggb-base64-result',
+                reqId: msg.reqId || '',
+                ok: true,
+                base64,
+                app: rawApp,
+                objectCount,
+              });
+            })
+            .catch((err) => {
+              postToParent({
+                type: 'ggb-base64-result',
+                reqId: msg.reqId || '',
+                ok: false,
+                error: err?.message || 'Không lưu được dựng hình.',
+              });
+            });
+        } else if (msg.type === 'ggb-get-xml') {
+          try {
+            const xml = liveApi && typeof liveApi.getXML === 'function' ? liveApi.getXML() : '';
+            postToParent({
+              type: 'ggb-xml-result',
+              reqId: msg.reqId || '',
+              ok: typeof xml === 'string' && xml.length > 20,
+              xml: typeof xml === 'string' ? xml : '',
+            });
+          } catch (err) {
+            postToParent({
+              type: 'ggb-xml-result',
+              reqId: msg.reqId || '',
+              ok: false,
+              error: err?.message || 'Không đọc được XML GeoGebra.',
+            });
+          }
+        } else if (msg.type === 'ggb-run-commands' && Array.isArray(msg.commands)) {
+          if (liveApi && appletInjected) {
+            const count = runCommandBatch(liveApi, msg.commands, Boolean(msg.clearFirst));
+            let objCount = 0;
+            try { objCount = liveApi.getAllObjectNames().length; } catch (_) {}
+            postToParent({ type: 'ggb-commands-done', reqId: msg.reqId || '', ok: true, count, objectCount: objCount });
+            if (isSync) scheduleOutboundXml(40);
+          } else {
+            pendingCommandQueue.push({ commands: msg.commands, clearFirst: Boolean(msg.clearFirst), reqId: msg.reqId || '' });
+          }
+        } else if (msg.type === 'ggb-apply-delta') {
+          if (liveApi && appletInjected) {
+            applyRemoteDelta(liveApi, msg);
+          } else {
+            if (msg.op === 'xml') pendingRemoteQueue.length = 0;
+            pendingRemoteQueue.push(msg);
+          }
+        } else if (msg.type === 'ggb-reset') {
+          try { liveApi?.reset?.(); } catch (_) {}
+          if (isSync) scheduleOutboundXml(50);
+        }
+      });
+
+      if (isBase64Mode) {
+        postToParent({ type: 'ggb-host-ready' });
+      }
+
+      const dataPromise = isBlankMode
+        ? Promise.resolve('')
+        : (isBase64Mode
+          ? Promise.race([
+              incomingBase64Promise,
+              new Promise((_, reject) => setTimeout(() => reject(new Error('Chưa nhận được dữ liệu dựng hình GeoGebra.')), 10000)),
+            ])
+          : fetchGgbArrayBuffer(rawFile).then(arrayBufferToBase64));
+
+      Promise.all([
+        loadDeployGgb(12000),
+        dataPromise,
       ])
-        .then(([, buf]) => {
+        .then(([, base64]) => {
           if (typeof window.GGBApplet !== 'function') {
             throw new Error('Trình khởi tạo GeoGebra chưa sẵn sàng');
           }
-          const base64 = arrayBufferToBase64(buf);
           const rect = stageEl.getBoundingClientRect();
 
           let loaded = false;
           const injectWatchdog = setTimeout(() => {
             if (!loaded) {
               loadingEl.hidden = true;
-              errorMsgEl.textContent = 'Khởi tạo GeoGebra quá chậm. Bạn có thể tải file .ggb bên dưới để mở trực tiếp.';
+              errorMsgEl.textContent = 'Khởi tạo GeoGebra quá chậm. Nếu đang ngoại tuyến, hãy bấm "Tải bộ công cụ GeoGebra (2D + 3D)" khi có mạng.';
               errorEl.hidden = false;
+              notifyWarmup('ggb-warmup-error', { message: errorMsgEl.textContent });
             }
-          }, 18000);
+          }, 20000);
 
-          const applet = new window.GGBApplet({
+          const showEditorChrome = !isReadOnly && (isStudio || isBlankMode || isFileMode || !isEmbed);
+          const appletConfig = {
             appName: rawApp,
-            width: Math.max(320, Math.floor(rect.width)),
-            height: Math.max(320, Math.floor(rect.height)),
-            showToolBar: true,
-            showAlgebraInput: true,
+            width: Math.max(200, Math.floor(rect.width)),
+            height: Math.max(180, Math.floor(rect.height)),
+            showToolBar: showEditorChrome,
+            showAlgebraInput: showEditorChrome,
             showMenuBar: false,
-            showResetIcon: true,
-            enableRightClick: true,
+            showResetIcon: !isReadOnly,
+            enableRightClick: !isReadOnly,
             enableShiftDragZoom: true,
-            allowStyleBar: true,
+            allowStyleBar: showEditorChrome,
             language: 'vi',
-            ggbBase64: base64,
             appletOnLoad: function (api) {
               loaded = true;
+              appletInjected = true;
+              liveApi = api;
               clearTimeout(injectWatchdog);
+              window.__thkcGgbApi = api;
               loadingEl.hidden = true;
-              btnReset.hidden = false;
-              btnReset.addEventListener('click', () => api.reset());
+              if (!isReadOnly) {
+                btnReset.hidden = false;
+                btnReset.addEventListener('click', () => {
+                  api.reset();
+                  if (isSync) scheduleOutboundXml(50);
+                });
+              }
+
+              if (pendingCommandQueue.length) {
+                const batches = pendingCommandQueue.splice(0, pendingCommandQueue.length);
+                batches.forEach((b) => {
+                  const count = runCommandBatch(api, b.commands, b.clearFirst);
+                  let oc = 0;
+                  try { oc = api.getAllObjectNames().length; } catch (_) {}
+                  postToParent({ type: 'ggb-commands-done', reqId: b.reqId, ok: true, count, objectCount: oc });
+                });
+                if (isSync) scheduleOutboundXml(45);
+              }
+
+              if (pendingRemoteQueue.length) {
+                const queued = pendingRemoteQueue.splice(0, pendingRemoteQueue.length);
+                queued.forEach((item) => applyRemoteDelta(api, item));
+              }
+
+              if (isSync && !isReadOnly) {
+                const handleUpdate = (objName) => {
+                  if (!syncReady || applyingRemote || !objName) return;
+                  try {
+                    const type = api.getObjectType(objName);
+                    const isIndep = typeof api.isIndependent === 'function' ? api.isIndependent(objName) : true;
+                    const isMov = typeof api.isMoveable === 'function' ? api.isMoveable(objName) : isIndep;
+                    if (!isIndep && !isMov) return;
+                    if (type === 'numeric' || type === 'angle' || type === 'boolean') {
+                      const val = api.getValue(objName);
+                      if (Number.isFinite(val)) {
+                        pendingOutboundUpdates.set(objName, { op: 'value', name: objName, value: val });
+                        scheduleOutboundDelta();
+                      }
+                    } else if (type === 'point') {
+                      const x = api.getXcoord(objName);
+                      const y = api.getYcoord(objName);
+                      if (Number.isFinite(x) && Number.isFinite(y)) {
+                        pendingOutboundUpdates.set(objName, { op: 'coords', name: objName, x, y });
+                        scheduleOutboundDelta();
+                      }
+                    } else if (type === 'point3d') {
+                      const x = api.getXcoord(objName);
+                      const y = api.getYcoord(objName);
+                      const z = api.getZcoord(objName);
+                      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+                        pendingOutboundUpdates.set(objName, { op: 'coords3d', name: objName, x, y, z });
+                        scheduleOutboundDelta();
+                      }
+                    } else {
+                      scheduleOutboundXml(90);
+                    }
+                  } catch (_) {}
+                };
+                try { api.registerUpdateListener(handleUpdate); } catch (_) {}
+                try { api.registerAddListener((n) => { if (syncReady && !applyingRemote && n) scheduleOutboundXml(60); }); } catch (_) {}
+                try { api.registerRemoveListener((n) => { if (syncReady && !applyingRemote && n) scheduleOutboundXml(60); }); } catch (_) {}
+                try { api.registerRenameListener(() => { if (syncReady && !applyingRemote) scheduleOutboundXml(60); }); } catch (_) {}
+                try { api.registerClearListener(() => { if (syncReady && !applyingRemote) scheduleOutboundXml(60); }); } catch (_) {}
+                syncReady = true;
+              }
+
+              if (isWarmup && isBlankMode) {
+                try {
+                  if (rawApp === '3d') {
+                    api.evalCommand('r = 2');
+                    api.evalCommand('S = Sphere((0, 0, 0), r)');
+                  } else {
+                    api.evalCommand('a = 1');
+                    api.evalCommand('f(x) = a * x^2');
+                    api.evalCommand('A = (a, f(a))');
+                  }
+                } catch (_) {}
+              }
+
+              let objCount = 0;
+              try { objCount = api.getAllObjectNames().length; } catch (_) {}
+              postToParent({ type: 'ggb-applet-ready', app: rawApp, objectCount: objCount });
+
+              if (isWarmup) {
+                setTimeout(() => {
+                  let count = 0;
+                  try { count = api.getAllObjectNames().length; } catch (_) {}
+                  notifyWarmup('ggb-warmup-ready', { objectCount: count });
+                }, 1600);
+              }
               let resizeRaf = 0;
               let lastW = 0;
               let lastH = 0;
-              window.addEventListener('resize', () => {
+              const syncSize = () => {
                 if (resizeRaf) cancelAnimationFrame(resizeRaf);
                 resizeRaf = requestAnimationFrame(() => {
                   const r = stageEl.getBoundingClientRect();
-                  const w = Math.max(320, Math.floor(r.width));
-                  const h = Math.max(320, Math.floor(r.height));
+                  const w = Math.max(200, Math.floor(r.width));
+                  const h = Math.max(180, Math.floor(r.height));
                   if ((w !== lastW || h !== lastH) && typeof api.setSize === 'function') {
                     lastW = w;
                     lastH = h;
                     api.setSize(w, h);
                   }
                 });
-              });
+              };
+              window.addEventListener('resize', syncSize);
+              if (typeof ResizeObserver !== 'undefined') {
+                new ResizeObserver(syncSize).observe(stageEl);
+              }
             }
-          }, true);
+          };
+          if (base64) appletConfig.ggbBase64 = base64;
 
+          const applet = new window.GGBApplet(appletConfig, true);
           applet.inject('ggb-container');
         })
         .catch((err) => {
           loadingEl.hidden = true;
-          btnDownload.hidden = err?.status === 404;
-          btnErrorDownload.hidden = err?.status === 404;
+          btnDownload.hidden = !isFileMode || err?.status === 404;
+          btnErrorDownload.hidden = !isFileMode || err?.status === 404;
           if (err && err.status === 404) {
             errorMsgEl.textContent = 'Không tìm thấy tệp mô hình trên máy chủ (HTTP 404).';
           } else {
-            errorMsgEl.textContent = 'Không tải được trình xem trực tuyến (' + err.message + '). Bạn vẫn có thể tải file .ggb bên dưới.';
+            errorMsgEl.textContent = 'Không tải được GeoGebra (' + err.message + '). Nếu đang ngoại tuyến, hãy bấm "Tải bộ công cụ GeoGebra (2D + 3D)" hoặc "Tải bài ngoại tuyến" khi có mạng.';
           }
           errorEl.hidden = false;
+          notifyWarmup('ggb-warmup-error', { message: errorMsgEl.textContent });
         });
     })();
   </script>

@@ -692,7 +692,7 @@
 .ggb-modal {
   position: fixed;
   inset: 0;
-  z-index: 950;
+  z-index: calc(var(--z-modal) + 60);
   width: 100%;
   height: 100dvh;
   background: var(--c-bg);
@@ -700,7 +700,7 @@
 }
 
 .ggb-modal[hidden] {
-  display: none;
+  display: none !important;
 }
 
 .ggb-modal__frame {

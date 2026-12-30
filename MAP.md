@@ -7,14 +7,16 @@
 - Python helpers: scripts/build_bank.py (build question bank), scripts/train_cognitive_ai.py
 
 ## Entry points
-- index.html (student + teacher LMS app) → js/app.js | teacher_studio.html (redirect → index.html#teacher) | geogebra.html
+- index.html (student + teacher LMS app) → js/app.js | teacher_studio.html (redirect → index.html#teacher) | geogebra.html | teach-screen.html (màn hình trình chiếu công khai GV) | teach-remote.html (tay cầm điều khiển từ điện thoại chéo thiết bị)
 - service-worker.js (cache/offline; bump cache version when assets change)
 
 ## Modules
+- `js/teaching/` (`teaching-model`, `teaching-store`, `teaching-sync`, `teaching-board`, `teaching-stage`, `teaching-offline`, `teaching-ggb-library`, `teaching-pdf`, `teaching-remote`, `teaching-ui`, `teach-screen-entry`, `teach-remote-entry`), `css/teaching.css`, `teach-screen.html`, `teach-remote.html`, `cloudflare-worker/teach-remote-relay.js` — Không gian giảng dạy PRO cục bộ & ngoại tuyến cho GV (CH-03 PRO): bảng viết vô hạn theo câu, chia đôi đề/bảng kéo chỉnh, thanh thông minh tự ẩn, laser/thước/compa/đo góc/4 nền, GeoGebra tương tác cạnh đề phóng/thu không mất hình kèm lớp chú thích, nhiều hình/câu lưu trạng thái theo bước, kho mô hình thật, tự khôi phục phiên, lịch sử theo lớp, xuất PDF thực, điều khiển điện thoại chéo thiết bị có thu hồi.
 - `js/ui/preferences.js`, `css/preferences.css` — cài đặt thiết bị, hồ sơ, giao diện, bộ đếm học. `js/ui/study-audio.js` — Web Audio và thư viện IndexedDB riêng. Cả hai khởi tạo từ `js/ui/settings-modal.js`.
+- `js/services/a00-archive.js`, `js/ui/a00-panel.js` — Xuất dữ liệu học tập cục bộ JSON/Excel/ZIP cho học sinh (Toán, Vật lí, Tin học; lọc môn & khoảng ngày, tương thích lịch sử cũ, tách dữ liệu thiếu/sai, danh sách trường cho phép loại thông tin định danh).
 - `js/roadmap/` (`core`, `lessons`, `pilot`, `ui`, `exam-ui`, `calendar`, `sync`), `css/lt9.css` — Lộ trình 9+ THPT 2027 (lịch 12 tuần, Hồ sơ 3.0, chuỗi lửa, phân trang lưu dài hạn, thi đề kín).
 - js/core/: ai-config, dom, firebase, router, state, storage
-- js/quiz/: controller, grader, renderer, shuffle, cbt-exam-mode, repair-room
+- js/quiz/: stimulus-group, controller, grader, renderer, shuffle, cbt-exam-mode, repair-room
 - js/services/: auth, classroom, data, history, profile, offline, audit, ai-diagnostic,
   difficulty-rubric, exam-ingest, exam-print, knowledge-graph, question-harvester, spaced-review (all >25KB except auth/audit/offline/difficulty-rubric/spaced-review)
 - js/ui/: accordion, swipe, theme, smart-header, modals (settings/guide/geogebra), streak (chuỗi lửa học tập), ai-lms-dashboard,

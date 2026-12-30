@@ -5,6 +5,7 @@
    ========================================================================== */
 
 import { gradeQuestion, isAnswered } from './grader.js';
+import { hasValidStimulus } from './stimulus-group.js';
 import { scheduleMathRender, renderMathNow, renderSafeRichText, isSafeResourceUrl } from '../core/dom.js';
 
 const TYPE_BADGES = {
@@ -58,6 +59,19 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
   indexEl.textContent = `Câu ${displayIndex + 1}`;
   typeEl.textContent = TYPE_BADGES[question.type] || 'Câu hỏi';
   const headEl = card.querySelector('.question-card__head');
+  if (
+    headEl &&
+    question.groupId &&
+    Number.isInteger(question.groupRefNum) &&
+    question.groupRefNum > 0 &&
+    question.groupRefNum !== displayIndex + 1
+  ) {
+    const refBadge = document.createElement('span');
+    refBadge.className = 'badge badge--warn question-card__ref-badge';
+    refBadge.textContent = `Tham chiếu #${question.groupRefNum}`;
+    refBadge.title = `Câu này ứng với vị trí/số thứ tự ${question.groupRefNum} trong dữ kiện chung`;
+    headEl.appendChild(refBadge);
+  }
   if (headEl && !headEl.querySelector('.btn-flag-question')) {
     const flagBtn = document.createElement('button');
     flagBtn.type = 'button';
@@ -260,6 +274,162 @@ export function createQuestionCard(question, displayIndex, opts = {}) {
 
   scheduleMathRender(card, { immediate: displayIndex < 4 });
   return card;
+}
+
+/* --------------------------------------------------------------------------
+   Dựng khung Nhóm Dữ Kiện Chung (2 cột Desktop, thu gọn Mobile)
+   -------------------------------------------------------------------------- */
+
+/**
+ * Tạo phần tử `.stimulus-group` chứa khung dữ kiện chung (cột trái desktop /
+ * khối thu gọn trên mobile) và cột `.stimulus-questions` chứa các câu hỏi thuộc nhóm.
+ * @param {Object} stimulus
+ * @param {{ groupId: string, startNum: number, endNum: number, refStart?: number|null, refEnd?: number|null, isSingleReview?: boolean }} meta
+ * @returns {{ groupEl: HTMLElement, questionsWrap: HTMLElement }}
+ */
+export function createStimulusGroupWrapper(stimulus, meta = {}) {
+  const groupEl = document.createElement('section');
+  groupEl.className = 'stimulus-group';
+  groupEl.dataset.groupId = String(meta.groupId || '');
+
+  const pane = document.createElement('aside');
+  pane.className = 'stimulus-pane';
+  pane.setAttribute('aria-label', 'Dữ kiện chung của nhóm câu hỏi');
+
+  const head = document.createElement('header');
+  head.className = 'stimulus-pane__head';
+
+  const metaWrap = document.createElement('div');
+  metaWrap.className = 'stimulus-pane__meta';
+
+  const badge = document.createElement('span');
+  badge.className = 'badge badge--info';
+  badge.textContent = 'Dữ kiện chung';
+
+  const rangeSpan = document.createElement('span');
+  rangeSpan.className = 'stimulus-pane__range';
+  const startNum = Number(meta.startNum) || 1;
+  const endNum = Number(meta.endNum) || startNum;
+  const rangeBase = endNum > startNum ? `Câu ${startNum}–${endNum}` : `Câu ${startNum}`;
+  const hasRefDiff =
+    Number.isInteger(meta.refStart) &&
+    Number.isInteger(meta.refEnd) &&
+    (meta.refStart !== startNum || meta.refEnd !== endNum);
+  const singleRefNote =
+    endNum === startNum && Number.isInteger(meta.singleRefNum) && meta.singleRefNum !== startNum
+      ? ` · Tham chiếu #${meta.singleRefNum}`
+      : '';
+  rangeSpan.textContent = hasRefDiff
+    ? `${rangeBase} · Tham chiếu gốc ${meta.refStart}–${meta.refEnd}`
+    : `${rangeBase}${singleRefNote}`;
+
+  metaWrap.append(badge, rangeSpan);
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = 'btn btn--ghost btn--sm stimulus-pane__toggle';
+  toggleBtn.setAttribute('aria-expanded', 'true');
+  toggleBtn.textContent = 'Thu gọn';
+  toggleBtn.addEventListener('click', () => {
+    const collapsed = pane.classList.toggle('is-collapsed');
+    toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    toggleBtn.textContent = collapsed ? 'Mở dữ kiện' : 'Thu gọn';
+  });
+
+  head.append(metaWrap, toggleBtn);
+  pane.appendChild(head);
+
+  const body = document.createElement('div');
+  body.className = 'stimulus-pane__body';
+
+  if (stimulus?.instruction) {
+    const instrEl = document.createElement('p');
+    instrEl.className = 'stimulus-pane__instruction math-content';
+    instrEl.textContent = stimulus.instruction;
+    body.appendChild(instrEl);
+  }
+  if (stimulus?.title) {
+    const titleEl = document.createElement('h3');
+    titleEl.className = 'stimulus-pane__title math-content';
+    titleEl.textContent = stimulus.title;
+    body.appendChild(titleEl);
+  }
+  if (stimulus?.content) {
+    const contentEl = document.createElement('div');
+    contentEl.className = 'stimulus-pane__content math-content';
+    contentEl.textContent = stimulus.content;
+    body.appendChild(contentEl);
+  }
+  if (stimulus?.image && isSafeResourceUrl(stimulus.image)) {
+    const fig = document.createElement('figure');
+    fig.className = 'stimulus-pane__figure';
+    const img = document.createElement('img');
+    img.className = 'stimulus-pane__image';
+    img.loading = 'lazy';
+    img.src = stimulus.image;
+    img.alt = stimulus.title || 'Hình minh họa dữ kiện chung';
+    img.onerror = () => { fig.hidden = true; };
+    fig.appendChild(img);
+    body.appendChild(fig);
+  }
+
+  pane.appendChild(body);
+  scheduleMathRender(pane, { immediate: true });
+
+  const questionsWrap = document.createElement('div');
+  questionsWrap.className = 'stimulus-questions';
+
+  groupEl.append(pane, questionsWrap);
+  return { groupEl, questionsWrap };
+}
+
+/**
+ * Dựng danh sách thẻ câu hỏi vào `targetEl` (DocumentFragment hoặc HTMLElement),
+ * tự động bọc các câu có cùng `groupId` + `stimulus` (kể cả 1 câu lẻ ôn tập có `stimulus`)
+ * trong `.stimulus-group` và giữ nguyên câu đơn cũ không bọc thừa.
+ * @param {HTMLElement|DocumentFragment} targetEl
+ * @param {Array<Object>} questions
+ * @param {(question: Object, index: number) => HTMLElement} buildCardFn
+ */
+export function appendGroupedQuestionCards(targetEl, questions, buildCardFn) {
+  if (!targetEl || !Array.isArray(questions)) return;
+  let i = 0;
+  while (i < questions.length) {
+    const q = questions[i];
+    if (!hasValidStimulus(q)) {
+      const card = buildCardFn(q, i);
+      if (card) targetEl.appendChild(card);
+      i += 1;
+      continue;
+    }
+
+    const gid = String(q.groupId || `grp_single_${i}`);
+    let end = i;
+    while (
+      end + 1 < questions.length &&
+      hasValidStimulus(questions[end + 1]) &&
+      String(questions[end + 1].groupId || '') === gid
+    ) {
+      end += 1;
+    }
+
+    const { groupEl, questionsWrap } = createStimulusGroupWrapper(q.stimulus, {
+      groupId: gid,
+      startNum: i + 1,
+      endNum: end + 1,
+      refStart: q.groupRefStart || null,
+      refEnd: q.groupRefEnd || null,
+      singleRefNum: i === end ? (q.groupRefNum || null) : null,
+    });
+
+    for (let k = i; k <= end; k += 1) {
+      const card = buildCardFn(questions[k], k);
+      if (card) questionsWrap.appendChild(card);
+    }
+
+    targetEl.appendChild(groupEl);
+    i = end + 1;
+  }
 }
 
 /* --------------------------------------------------------------------------

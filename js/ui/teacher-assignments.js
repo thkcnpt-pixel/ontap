@@ -271,6 +271,7 @@ export function renderExamPreviewContentHtml({
       </div>`;
   }
 
+  let lastStimGroupId = '';
   const questionsHtml = questions.map((q, idx) => {
     const num = idx + 1;
     const stem = safeDisplayText(q?.question ?? q?.prompt ?? q?.text ?? '');
@@ -279,6 +280,28 @@ export function renderExamPreviewContentHtml({
     const qImgHtml = q?.image && isSafeResourceUrl(q.image)
       ? `<img class="azota-q-img" src="${escapeHtml(q.image)}" alt="Hình câu ${num}" loading="lazy" />`
       : '';
+
+    let stimulusHtml = '';
+    const hasStim = Boolean(q?.groupId && q?.stimulus && (q.stimulus.content || q.stimulus.instruction || q.stimulus.title || q.stimulus.image));
+    if (hasStim && q.groupId !== lastStimGroupId) {
+      lastStimGroupId = q.groupId;
+      const st = q.stimulus;
+      const stImgHtml = st.image && isSafeResourceUrl(st.image)
+        ? `<img class="azota-q-img" src="${escapeHtml(st.image)}" alt="Hình dữ kiện chung" loading="lazy" />`
+        : '';
+      const rangeNote = q.groupRefStart && q.groupRefEnd ? ` (tham chiếu ${q.groupRefStart}–${q.groupRefEnd})` : '';
+      stimulusHtml = `
+        <div class="lms-box exam-preview-stimulus">
+          <div class="xsmall muted" style="font-weight:700;margin-bottom:4px">📚 Dữ kiện chung${escapeHtml(rangeNote)}</div>
+          ${st.instruction ? `<div class="xsmall muted math-content" style="font-style:italic;margin-bottom:4px">${escapeHtml(st.instruction)}</div>` : ''}
+          ${st.title ? `<div class="small math-content" style="font-weight:700;margin-bottom:4px">${escapeHtml(st.title)}</div>` : ''}
+          ${st.content ? `<div class="small math-content" style="white-space:pre-line;line-height:1.55">${escapeHtml(st.content)}</div>` : ''}
+          ${stImgHtml}
+        </div>
+      `;
+    } else if (!hasStim) {
+      lastStimGroupId = '';
+    }
 
     let bodyDetailHtml = '';
     if (q?.type === 'truefalse' || partNum === 2 || Array.isArray(q?.statements)) {
@@ -339,12 +362,13 @@ export function renderExamPreviewContentHtml({
       ? `<details class="small" style="margin-top:6px"><summary class="muted" style="cursor:pointer">💡 Xem lời giải</summary><div class="math-content" style="margin-top:4px">${escapeHtml(explanationText)}</div></details>`
       : '';
 
-    return `
+    return `${stimulusHtml}
       <article class="azota-q-card">
         <header class="azota-q-card__head">
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
             <strong>Câu ${num}</strong>
             <span class="badge">${escapeHtml(partLabel)}</span>
+            ${q?.groupRefNum && q.groupRefNum !== num ? `<span class="badge badge--warn">Tham chiếu #${q.groupRefNum}</span>` : ''}
             ${q?.levelId ? `<span class="badge badge--info">${escapeHtml(safeDisplayText(q.levelId))}</span>` : ''}
           </div>
           ${q?.id ? `<code class="xsmall muted">${escapeHtml(safeDisplayText(q.id))}</code>` : ''}
