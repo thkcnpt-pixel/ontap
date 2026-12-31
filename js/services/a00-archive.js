@@ -138,7 +138,7 @@ export const EXPORT_DICTIONARY = Object.freeze({
   statements: 'Kết quả từng ý Đúng/Sai gồm answer, chosen, answered, correct và status riêng từng ý',
   missingFields: 'Danh sách trường dữ liệu bị thiếu ở lượt/bài này (tách bạch với làm sai)',
   irt: 'a, c và expectedSec là tham số khởi tạo. b được điều chỉnh tạm theo mẫu nếu source=provisional_group. rPb là tương quan, không phải a.',
-  quality: 'unverified = chưa xác minh. Loại key_mismatch khi phân tích.',
+  quality: 'unverified = chưa xác minh. Phải bỏ qua câu có quality = key_mismatch khi phân tích, không dùng câu này để ước lượng năng lực.',
   exposure: 'first_recorded là lần đầu trên thiết bị. possible_variant là nghi trùng theo mẫu số.',
   cause: 'Nhãn tự chọn sau khi làm sai. certainty là mức tự tin tự khai.',
   legacy: 'Khôi phục từ lịch sử cũ trên thiết bị. Một số trường hành vi hoặc chi tiết câu có thể thiếu.',
@@ -154,11 +154,34 @@ function fnv1a32(str) {
   return (hash >>> 0).toString(36);
 }
 
+function belongsToOwner(record, ownerUid = '') {
+  const cleanOwner = typeof ownerUid === 'string' ? ownerUid.trim() : '';
+  if (!cleanOwner || !record || typeof record !== 'object') return true;
+  const candidates = [
+    record.uid,
+    record.ownerUid,
+    record.userId,
+    record.studentUid,
+    record.user?.uid,
+  ];
+  for (const val of candidates) {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      if (String(val).trim() !== cleanOwner) return false;
+    }
+  }
+  return true;
+}
+
 function sanitizeOpaqueId(rawId, ownerUid = '', prefix = 'att') {
   const s = typeof rawId === 'string' || typeof rawId === 'number' ? String(rawId).trim() : '';
   if (!s) return `${prefix}_unknown`;
   const uidStr = typeof ownerUid === 'string' ? ownerUid.trim() : '';
-  const leaksUid = uidStr.length >= 4 && s.toLowerCase().includes(uidStr.toLowerCase());
+  const lower = s.toLowerCase();
+  const uidLower = uidStr.toLowerCase();
+  const leaksUid = Boolean(uidStr) && (
+    lower === uidLower ||
+    (uidStr.length >= 4 && lower.includes(uidLower))
+  );
   const leaksEmail = /@/.test(s);
   if (leaksUid || leaksEmail) return `${prefix}_${fnv1a32(s)}`;
   return s.slice(0, 120);
@@ -752,7 +775,12 @@ function normalizeStoredItem(raw, subjectId, topicMaps) {
   const explicitStatus = ALLOWED_ITEM_STATUSES.has(raw.status) ? raw.status : null;
   const hasStudentAnswerData = explicitStatus === 'wrong_or_unanswered'
     ? false
-    : raw.answered !== null && raw.answered !== undefined;
+    : raw.answered !== null && (
+        raw.answered !== undefined ||
+        hasPresentRawAnswer(raw.chosen) ||
+        typeof raw.correct === 'boolean' ||
+        explicitStatus === 'unanswered'
+      );
 
   const chosen = hasStudentAnswerData ? sanitizeChosen(raw.chosen, type, raw.statements) : null;
   const { statements, statementSummary } = type === 'truefalse' && Array.isArray(raw.statements) && raw.statements.length
@@ -831,7 +859,7 @@ function normalizeStoredItem(raw, subjectId, topicMaps) {
 }
 
 export function normalizeAttemptForExport(raw, { ownerUid = '', source = null, topicMaps = null } = {}) {
-  if (!raw || typeof raw !== 'object') return null;
+  if (!raw || typeof raw !== 'object' || !belongsToOwner(raw, ownerUid)) return null;
   const subject = raw.subject || raw.subjectId;
   if (!Object.hasOwn(subjects, subject)) return null;
   const maps = topicMaps || buildTopicNameMap();
@@ -888,7 +916,7 @@ export function normalizeAttemptForExport(raw, { ownerUid = '', source = null, t
 }
 
 export function normalizeLegacySnapshot(saved, { ownerUid = '', resolvedQuestionsMap = null, topicMaps = null } = {}) {
-  if (!saved || !permitted(saved)) return null;
+  if (!saved || !belongsToOwner(saved, ownerUid) || !permitted(saved)) return null;
   const id = saved.archiveId || saved.id;
   if (!id) return null;
   const subjectId = saved.subjectId || saved.subject;
@@ -1038,7 +1066,7 @@ export function normalizeLegacySnapshot(saved, { ownerUid = '', resolvedQuestion
 }
 
 export function normalizeLegacyHistoryRecord(rec, { ownerUid = '', topicMaps = null } = {}) {
-  if (!rec || typeof rec !== 'object' || !permitted(rec)) return null;
+  if (!rec || typeof rec !== 'object' || !belongsToOwner(rec, ownerUid) || !permitted(rec)) return null;
   const id = rec.id;
   const subject = rec.subjectId || rec.subject;
   if (!id || !Object.hasOwn(subjects, subject)) return null;
@@ -1151,7 +1179,7 @@ export async function readArchive(uid, opts = {}) {
   const keysToResolve = new Set();
   const pendingKeyOnlySnapshots = [];
   for (const saved of Object.values(snapshots)) {
-    if (!saved || typeof saved !== 'object' || !permitted(saved)) continue;
+    if (!saved || typeof saved !== 'object' || !belongsToOwner(saved, ownerUid) || !permitted(saved)) continue;
     const rawId = saved.archiveId || saved.id;
     if (!rawId) {
       missing += 1;
@@ -1204,7 +1232,7 @@ export async function readArchive(uid, opts = {}) {
     const queueRaw = JSON.parse(storage?.getItem(OFFLINE_QUEUE_KEY) || '[]');
     if (Array.isArray(queueRaw)) {
       for (const entry of queueRaw) {
-        if (!entry || entry.uid !== ownerUid || entry.type !== 'history' || !entry.payload) continue;
+        if (!entry || entry.uid !== ownerUid || entry.type !== 'history' || !entry.payload || !belongsToOwner(entry.payload, ownerUid)) continue;
         const cleanId = sanitizeOpaqueId(entry.payload.id, ownerUid);
         if (attempts.has(cleanId)) continue;
         const legacyRec = normalizeLegacyHistoryRecord(entry.payload, { ownerUid, topicMaps });
@@ -1387,29 +1415,37 @@ export function filterAttempts(attempts, { subject = '', dateRange = null } = {}
   return { attempts: filtered, excludedUndatedCount };
 }
 
-function sanitizeChecks(rawChecks, subjectFilter, dateRange) {
+function sanitizeChecks(rawChecks, subjectFilter, dateRange, ownerUid = '') {
   const out = {};
   for (const key of Object.keys(subjects)) {
     if (subjectFilter && key !== subjectFilter) continue;
     const rows = Array.isArray(rawChecks?.[key]) ? rawChecks[key] : [];
     out[key] = rows
-      .filter((row) => row && Number.isFinite(Number(row.date)) && Number.isFinite(Number(row.score)) && matchesDateRange(Number(row.date), dateRange))
-      .map((row) => ({
-        date: Number(row.date),
-        dateIso: toIsoOrNull(Number(row.date)),
-        estimate: safeNumber(row.estimate, { min: 0, max: 10 }),
-        score: Number(row.score),
-      }));
+      .filter((row) => {
+        if (!row || !belongsToOwner(row, ownerUid)) return false;
+        const d = safeNumber(row.date, { min: 1 });
+        const sc = safeNumber(row.score, { min: 0, max: 10 });
+        return d !== null && sc !== null && matchesDateRange(d, dateRange);
+      })
+      .map((row) => {
+        const d = safeNumber(row.date, { min: 1 });
+        return {
+          date: d,
+          dateIso: toIsoOrNull(d),
+          estimate: safeNumber(row.estimate, { min: 0, max: 10 }),
+          score: safeNumber(row.score, { min: 0, max: 10 }),
+        };
+      });
   }
   return out;
 }
 
-function sanitizeRoadmapSessions(rawRoadmap, allowedSubjectsMap, dateRange) {
+function sanitizeRoadmapSessions(rawRoadmap, allowedSubjectsMap, dateRange, ownerUid = '') {
   if (rawRoadmap === null) return null;
   if (!Array.isArray(rawRoadmap)) return [];
   const out = [];
   for (const s of rawRoadmap) {
-    if (!s || typeof s !== 'object') continue;
+    if (!s || typeof s !== 'object' || !belongsToOwner(s, ownerUid)) continue;
     const subj = typeof s.subject === 'string' ? s.subject.trim().toLowerCase() : '';
     if (!Object.hasOwn(allowedSubjectsMap, subj)) continue;
     const dateStr = safeString(s.date, 20);
@@ -1511,8 +1547,8 @@ export function buildLearningExport({
     subject: subjectFilter,
     dateRange,
   });
-  const sanitizedChecks = sanitizeChecks(checks, subjectFilter, dateRange);
-  const sanitizedRoadmap = sanitizeRoadmapSessions(roadmap, sanitizedChecks, dateRange);
+  const sanitizedChecks = sanitizeChecks(checks, subjectFilter, dateRange, uid);
+  const sanitizedRoadmap = sanitizeRoadmapSessions(roadmap, sanitizedChecks, dateRange, uid);
   const cleanMissingDetails = (Array.isArray(missingDetails) ? missingDetails : []).map((d) => ({
     source: safeString(d?.source, 40) || 'unknown',
     reason: safeString(d?.reason, 80) || 'unknown',

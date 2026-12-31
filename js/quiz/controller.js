@@ -1634,6 +1634,12 @@ function renderResultScreen(result) {
 
     if (['toan','vatly','tinhoc'].includes(result.subjectId) && canShowScore) {
       const details = document.createElement('details');
+      if (q.qualityFlag === 'key_mismatch') {
+        const notice = document.createElement('p');
+        notice.className = 'small';
+        notice.textContent = 'Câu đang chờ kiểm tra đáp án. Kết quả câu này được loại khỏi đánh giá năng lực.';
+        card.appendChild(notice);
+      }
       const title = document.createElement('summary');
       title.textContent = 'Hệ số câu hỏi và mức độ tin cậy';
       details.appendChild(title);

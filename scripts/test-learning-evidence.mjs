@@ -2,7 +2,7 @@
 import { registerHooks } from 'node:module';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { repeatWeight, retention, tfExpected, targets, prepareEvidence } from '../js/services/learning-evidence.js';
+import { repeatWeight, retention, tfExpected, targets, prepareEvidence, eligible } from '../js/services/learning-evidence.js';
 
 globalThis.packs = JSON.parse(readFileSync(new URL('../data/catalog.json',import.meta.url))).packs;
 globalThis.localStorage = new class extends Map {
@@ -47,6 +47,124 @@ const saved = archive.capture('x',result);
 assert.equal(saved.items[0].chosen,0);
 assert.ok(saved.items[0].irt.b > -1.2);
 assert.equal(archive.analyze([saved,structuredClone(saved)])[1].items[0].exposure,'repeat');
+{
+  const ownerUid = 'uid_owner_777';
+  const ownerEmail = 'hocsinh.chu@example.edu.vn';
+  const otherUid = 'uid_other_999';
+  const otherEmail = 'nguoi.khac@example.edu.vn';
+  const localNoon = (y, m, d) => new Date(y, m - 1, d, 12, 0, 0, 0).getTime();
+  const dEarly = localNoon(2026, 3, 1);
+  const dIn1 = localNoon(2026, 3, 10);
+  const dIn2 = localNoon(2026, 3, 11);
+
+  const mkAttempt = ({ id, uid, email, displayName, subject, date, key, qualityFlag }) => {
+    const captured = archive.capture(id, {
+      subjectId: subject,
+      createdAt: date,
+      score: 10,
+      questions: [{
+        key,
+        question: `Cau hoi ${key}`,
+        type: 'mcq',
+        answer: 0,
+        levelId: 'NB',
+        options: [{ index: 0, text: 'A' }, { index: 1, text: 'B' }],
+        ...(qualityFlag ? { qualityFlag } : {}),
+      }],
+      details: { [key]: { points: 0.25, maxPoints: 0.25, answered: true, isCorrect: true, userAnswer: 0 } },
+    });
+    return { ...captured, id, uid, email, displayName };
+  };
+
+  const fixtures = [
+    mkAttempt({ id: `att_${ownerUid}_early`, uid: ownerUid, email: ownerEmail, displayName: 'Nguyen Chu', subject: 'toan', date: dEarly, key: 'TOAN-HAMSO-NB-1' }),
+    mkAttempt({ id: `att_${ownerEmail}_in`, uid: ownerUid, email: ownerEmail, displayName: 'Nguyen Chu', subject: 'toan', date: dIn1, key: 'TOAN-HAMSO-NB-1', qualityFlag: 'key_mismatch' }),
+    mkAttempt({ id: 'att_owner_vatly', uid: ownerUid, email: ownerEmail, displayName: 'Nguyen Chu', subject: 'vatly', date: dIn2, key: 'VATLY-NHIET-NB-1' }),
+    mkAttempt({ id: `att_${otherUid}_leak`, uid: otherUid, email: otherEmail, displayName: 'Tran Khac', subject: 'toan', date: dIn1, key: 'TOAN-HAMSO-NB-1' }),
+    { ...mkAttempt({ id: 'att_other_userid', uid: ownerUid, email: otherEmail, displayName: 'Tran Khac', subject: 'toan', date: dIn1, key: 'TOAN-HAMSO-NB-2' }), userId: otherUid },
+  ];
+  const checks = {
+    toan: [
+      { id: 'c1', uid: ownerUid, email: ownerEmail, date: dEarly, score: 7.5, estimate: 7.2 },
+      { id: 'c2', uid: ownerUid, email: ownerEmail, date: dIn1, score: 8.5, estimate: 8.1 },
+      { id: 'c3', uid: otherUid, email: otherEmail, date: dIn1, score: 9.5, estimate: 9.0 },
+    ],
+    vatly: [
+      { id: 'c4', uid: ownerUid, email: ownerEmail, date: dIn2, score: 8.0, estimate: 7.8 },
+    ],
+  };
+  const roadmap = [
+    { uid: ownerUid, email: ownerEmail, subject: 'toan', week: 1, date: '2026-03-01', kind: 'practice', minutes: 45 },
+    { uid: ownerUid, email: ownerEmail, subject: 'toan', week: 2, date: '2026-03-10', kind: 'review', minutes: 60 },
+    { uid: ownerUid, email: ownerEmail, subject: 'vatly', week: 2, date: '2026-03-11', kind: 'practice', minutes: 30 },
+    { uid: otherUid, email: otherEmail, subject: 'toan', week: 2, date: '2026-03-10', kind: 'practice', minutes: 50 },
+  ];
+
+  const fullExport = archive.buildLearningExport({
+    uid: ownerUid,
+    attempts: fixtures,
+    checks,
+    roadmap,
+    now: dIn2,
+  });
+  assert.equal(fullExport.attempts.length, 3);
+  assert.equal(fullExport.checks.toan.length, 2);
+  assert.equal(fullExport.checks.vatly.length, 1);
+  assert.equal(fullExport.roadmap.length, 3);
+  assert.match(fullExport.dictionary.quality, /key_mismatch/);
+  assert.match(fullExport.dictionary.quality, /bỏ qua/i);
+  assert.match(fullExport.dictionary.quality, /không dùng.*ước lượng năng lực/i);
+
+  const fullJson = JSON.stringify(fullExport);
+  for (const secret of [ownerUid, ownerEmail, otherUid, otherEmail, 'Nguyen Chu', 'Tran Khac']) {
+    assert.equal(fullJson.includes(secret), false, `Export leaked ${secret}`);
+  }
+  for (const a of fullExport.attempts) {
+    assert.equal('uid' in a, false);
+    assert.equal('email' in a, false);
+    assert.equal(a.id.includes('@'), false);
+    assert.equal(a.id.includes(ownerUid), false);
+  }
+
+  const filtered = archive.buildLearningExport({
+    uid: ownerUid,
+    attempts: fixtures,
+    checks,
+    roadmap,
+    filters: { subject: 'toan', dateFrom: '2026-03-08', dateTo: '2026-03-12' },
+    now: dIn2,
+  });
+  assert.equal(filtered.filters.subject, 'toan');
+  assert.equal(filtered.filters.mode, 'custom');
+  assert.equal(filtered.attempts.length, 1);
+  assert.equal(filtered.attempts[0].subject, 'toan');
+  assert.equal(filtered.attempts[0].date, dIn1);
+  assert.equal(filtered.attempts[0].attemptNumber, 2);
+  assert.equal(filtered.attempts[0].items[0].exposure, 'repeat');
+  assert.equal(filtered.attempts[0].items[0].quality, 'key_mismatch');
+  assert.deepEqual(Object.keys(filtered.checks), ['toan']);
+  assert.equal(filtered.checks.toan.length, 1);
+  assert.equal(filtered.checks.toan[0].score, 8.5);
+  assert.equal(filtered.roadmap.length, 1);
+  assert.equal(filtered.roadmap[0].subject, 'toan');
+  assert.equal(filtered.roadmap[0].date, '2026-03-10');
+  const filteredJson = JSON.stringify(filtered);
+  for (const secret of [ownerUid, ownerEmail, otherUid, otherEmail]) {
+    assert.equal(filteredJson.includes(secret), false, `Filtered export leaked ${secret}`);
+  }
+
+  const presetExport = archive.buildLearningExport({
+    uid: ownerUid,
+    attempts: fixtures,
+    checks,
+    roadmap,
+    filters: { days: 7 },
+    now: dIn2,
+  });
+  assert.equal(presetExport.filters.mode, 'preset');
+  assert.equal(presetExport.attempts.length, 2);
+  assert.deepEqual(presetExport.attempts.map((a) => a.subject).sort(), ['toan', 'vatly']);
+}
 const legacy = await import('../js/services/ai-diagnostic.service.js?legacy');
 const data = await import('../js/services/data.service.js');
 const ai = await import('../js/services/ai-diagnostic.service.js');
@@ -70,6 +188,14 @@ assert.equal(normalized.stmtLevels.b,'NB');
 assert.equal(normalized.statements[0].levelId,'TH');
 assert.equal(normalized.statements[0].level,'VDC');
 const quiz = {subjectId:'vatly',questions:[tf],durationSec:90,details:{one:{answered:true,userAnswer:{a:true,b:false},points:.1,maxPoints:1}}};
+assert.equal(eligible(tf,quiz),true);
+assert.equal(eligible({...tf,qualityFlag:'key_mismatch'},quiz),false);
+assert.equal(eligible(tf,{...quiz,qualityFlag:'key_mismatch'}),false);
+const mcqValid = {key:'m1',type:'mcq',levelId:'NB',answer:0};
+const mcqRes = {details:{m1:{answered:true,isCorrect:true,userAnswer:0}}};
+assert.equal(eligible(mcqValid,mcqRes),true);
+assert.equal(eligible({...mcqValid,qualityFlag:'key_mismatch'},mcqRes),false);
+assert.equal(eligible(mcqValid,{...mcqRes,qualityFlag:'key_mismatch'}),false);
 for (const bad of [{evalSource:'unrated_private'},{levelId:'CUSTOM'},{qualityFlag:'key_mismatch'},{allowSelectiveHarvest:false}]) {
   const {model} = await ai.updateAiModelAfterQuiz({...quiz,questions:[{...tf,...bad}]});
   assert.equal(model.totalQuestionsAnswered,0);
