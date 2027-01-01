@@ -116,8 +116,9 @@ export function initSettingsModal({ toast } = {}) {
   applyFontSizeSetting(getState('settings')?.fontSize);
 }
 
-/** Áp dụng cỡ chữ bài làm qua data-attribute trên <html>. */
+/** Áp dụng cỡ chữ bài làm qua data-attribute trên <html> (nhường quyền cho cỡ chữ 4 mức thiết bị nếu đã chọn). */
 function applyFontSizeSetting(fontSize) {
+  if (document.documentElement.hasAttribute('data-device-text-scale')) return;
   const val = fontSize === 'sm' || fontSize === 'lg' ? fontSize : 'md';
   document.documentElement.dataset.quizFont = val;
 }

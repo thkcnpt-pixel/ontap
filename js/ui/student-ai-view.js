@@ -9,6 +9,7 @@ import { axes as evidenceAxes, targets, retention } from '../services/learning-e
 
 import { getState } from '../core/state.js';
 import { escapeHtml } from '../core/dom.js';
+import { readViewState, patchViewState } from '../core/storage.js';
 import {
   getSavedAiProxyUrl,
   saveAiProxyUrl,
@@ -34,6 +35,7 @@ import { startQuiz } from '../quiz/controller.js';
 
 let toastFn = () => {};
 let selectedRadarSubject = 'toan';
+let hydratedAiUid = null;
 
 export const DEEP_AI_MIN_FIRST_EXAMS = 5;
 export const DEEP_AI_NEXT_EXAMS_STEP = 3;
@@ -123,13 +125,29 @@ export function initStudentAiOnce({ toast } = {}) {
   if (studentAiInited) return;
   studentAiInited = true;
 
+  window.addEventListener('thkc:account-changed', () => {
+    hydratedAiUid = null;
+    selectedRadarSubject = 'toan';
+  });
+
   document.querySelectorAll('[data-ai-radar-subj]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      window.dispatchEvent(new CustomEvent('thkc:capture-view-scroll'));
       selectedRadarSubject = /** @type {HTMLElement} */ (btn).dataset.aiRadarSubj || 'toan';
+      const uid = getState('user')?.uid;
+      if (uid) {
+        patchViewState(uid, (vs) => {
+          vs.ai.radarSubject = selectedRadarSubject;
+          return vs;
+        });
+      }
       document.querySelectorAll('[data-ai-radar-subj]').forEach((b) => {
         b.classList.toggle('is-active', /** @type {HTMLElement} */ (b).dataset.aiRadarSubj === selectedRadarSubject);
       });
       renderStudentAiDashboard();
+      window.dispatchEvent(new CustomEvent('thkc:restore-view-scroll', {
+        detail: { viewKey: `ai:${selectedRadarSubject}`, fallbackTop: true },
+      }));
     });
   });
 
@@ -239,6 +257,11 @@ async function triggerAdaptiveRemedialQuiz(subjectId = 'toan') {
 export function renderStudentAiDashboard() {
   const model = getState('aiModel') || hydrateAiModel();
   const user = getState('user');
+  if (user?.uid && hydratedAiUid !== user.uid) {
+    hydratedAiUid = user.uid;
+    const savedSubj = readViewState(user.uid)?.ai?.radarSubject;
+    if (savedSubj) selectedRadarSubject = savedSubj;
+  }
   const isTeacherOrAdmin = user?.role === 'teacher' || user?.role === 'admin';
 
   // Chỉ hiện khung Cấu hình Proxy/API Key nâng cao cho Giáo viên & Admin

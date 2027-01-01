@@ -431,6 +431,43 @@
 }
 
 @media (max-width: 767px) {
+  .smart-header {
+    padding-inline: calc(var(--sp-2) + var(--safe-left)) calc(var(--sp-2) + var(--safe-right));
+  }
+  .smart-header .progress {
+    margin-inline: calc(-1 * (var(--sp-2) + var(--safe-left))) calc(-1 * (var(--sp-2) + var(--safe-right)));
+  }
+  .smart-header__row {
+    gap: 6px;
+    min-height: 50px;
+  }
+  .smart-header__title {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .smart-header__title strong,
+  .smart-header__title span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #quiz-header #quiz-timer {
+    min-width: 56px;
+    min-height: 36px;
+    padding: 4px 8px;
+    font-size: 0.875rem;
+    flex-shrink: 0;
+  }
+  #quiz-header #quiz-cbt-badge {
+    max-width: 82px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 2px 6px;
+    font-size: 11px;
+    flex-shrink: 1;
+  }
   .smart-header .icon-btn--sm {
     min-width: 44px;
     min-height: 44px;
@@ -534,6 +571,33 @@ body.has-quiz-nav #screen-quiz #btn-submit {
 .quiz-stage,
 .quiz-sidebar {
   display: contents;
+}
+
+/* Nút Nộp bài gọn trên thanh tên bài: chỉ hiện trên điện thoại (<768px) */
+.btn.btn-submit-mobile {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .btn.btn-submit-mobile:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-md);
+    font-size: 0.8125rem;
+    font-weight: var(--fw-bold);
+    white-space: nowrap;
+    box-shadow: var(--shadow-sm);
+  }
+
+  body:not(.has-quiz-nav) #screen-quiz #btn-submit,
+  body.has-quiz-nav #screen-quiz #btn-submit,
+  #screen-quiz #btn-submit {
+    display: none !important;
+  }
 }
 
 /* Nút Toàn màn hình: chỉ hiện trên máy tính/tablet ngang (>=768px) */

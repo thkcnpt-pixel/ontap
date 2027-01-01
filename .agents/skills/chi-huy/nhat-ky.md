@@ -133,3 +133,6 @@
 
 2026-12-30 15:57 | CH-04-FIX | TEST-CODE | PASS 437a6b46bb8e89c2ad297329 | 7 tệp (gồm firestore.rules + dom.js + sw v5.15.2), 9 ca biên gom nhóm/đảo đề/XSS/rules đạt
 2026-12-30 15:57 | CH-04-FIX | TEST-WEB | PASS | 127.0.0.1:8765 v5.15.2 đề av 4 (341467): T1 1440px 5 nhóm 2 cột + .text-underline xuống dòng 0 tràn, T2 390px thu gọn OK, T4 0 lỗi; T3 GV chưa mở do phiên HS
+2027-01-01 20:54 | CH-05 | XONG | Mobile nút Nộp trên header; nhớ cuộn/chuyên đề/lọc/tab theo UID không chạm quiz; phím tắt tùy ý+tổ hợp+báo trùng+gỡ+reset; giữ SW | 10 tệp UI/JS | PASS unit 7/7 + Chrome 4/4; xem bao-cao/ch-05-bang-chung-hoan-tac.md
+2027-01-01 22:18 | CH-05-UI2T | BLOCKED-TEST | Giao diện 2 tầng: 6 mẫu xem trước 1 chạm tự lưu, cỡ chữ 4 mức, mặc định+hoàn tác 5s, nâng cao thu gọn, 0 cuộn ngang mobile, giữ nguyên màn thi | preferences.js,preferences.css | Đã soát tĩnh; chưa chạy lại test do headless chặn shell
+2027-01-01 22:22 | CH-05-UI2T | PASS | Vá đồng bộ data-quiz-font qua F5 (data-device-text-scale); PASS unit 7/7+2/2 & Chrome 3/3 (1440/390/360: 6 mẫu, 4 chữ, tự lưu F5, hoàn tác 5s, cấu hình cũ, 0 tràn, #screen-quiz sạch) | preferences.js,settings-modal.js | xem bao-cao/ch-05-bang-chung-hoan-tac.md

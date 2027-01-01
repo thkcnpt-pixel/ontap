@@ -15,6 +15,11 @@ import { saveResult } from '../services/history.service.js';
 import { recordStudyActivity } from '../ui/streak.js';
 import { saveSettings } from '../services/profile.service.js';
 import {
+  eventToHotkey,
+  getActiveHotkeys,
+  shouldIgnoreHotkeyEvent,
+} from '../ui/preferences.js';
+import {
   updateAiModelAfterQuiz,
   explainMistakeWithAi,
   generateAdaptiveRemedialQuiz,
@@ -193,47 +198,30 @@ export function initQuizController({ confirm, toast } = {}) {
     updateProgressUI();
   });
 
-  // Hỗ trợ phím tắt trên máy tính: 1-4 chọn A-D (Phần I), A/← câu trước, D/→ câu tiếp, F gắn cờ
+  // Hỗ trợ phím tắt làm bài tùy chỉnh (phím đơn & tổ hợp, từng đáp án A–D, chuyển câu, gắn cờ)
   window.addEventListener('keydown', (e) => {
-    if (document.documentElement.hasAttribute('data-disable-keys')) return;
     const quizScreen = document.getElementById('screen-quiz');
     if (document.body.dataset.screen !== 'quiz' || !quizScreen || quizScreen.hidden) return;
-    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (shouldIgnoreHotkeyEvent(e)) return;
 
-    const activeEl = /** @type {HTMLElement|null} */ (document.activeElement);
-    const targetEl = /** @type {HTMLElement|null} */ (e.target);
-    const nonTextInputTypes = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'range']);
-    const isEditable = (el) => {
-      if (!el) return false;
-      const t = el.tagName;
-      if (t === 'INPUT') {
-        const inputType = String(/** @type {HTMLInputElement} */ (el).type || 'text').toLowerCase();
-        return !nonTextInputTypes.has(inputType);
-      }
-      return t === 'TEXTAREA' || t === 'SELECT' || Boolean(el.isContentEditable);
-    };
-    if (
-      isEditable(activeEl) ||
-      isEditable(targetEl) ||
-      document.querySelector('dialog[open], .modal:not(dialog):not([hidden]), .ggb-modal:not([hidden])')
-    ) return;
+    const pressed = eventToHotkey(e);
+    if (!pressed) return;
 
-    const code = e.code || '';
-    const pressed = String(e.key || '').toUpperCase();
-    const keys = document.documentElement.dataset;
+    const hk = getActiveHotkeys();
+    const isClaimedByCustom = Object.values(hk).includes(pressed);
 
-    if (e.key === 'ArrowLeft' || pressed === (keys.previous || 'A')) {
+    if ((hk.previous && pressed === hk.previous) || (!isClaimedByCustom && hk.previous && pressed === 'ArrowLeft')) {
       e.preventDefault();
       prevQuestion();
       return;
     }
-    if (e.key === 'ArrowRight' || pressed === (keys.next || 'D')) {
+    if ((hk.next && pressed === hk.next) || (!isClaimedByCustom && hk.next && pressed === 'ArrowRight')) {
       e.preventDefault();
       nextQuestion();
       return;
     }
 
-    if (pressed === (keys.flag || 'F')) {
+    if (hk.flag && pressed === hk.flag) {
       const quiz = getState('quiz');
       const curQ = quiz?.questions?.[quiz.currentIndex || 0];
       if (curQ && !quiz.submitted) {
@@ -246,12 +234,8 @@ export function initQuizController({ confirm, toast } = {}) {
       return;
     }
 
-    let optIdx = -1;
-    if (!e.shiftKey) {
-      const digit = /^(?:Digit|Numpad)[1-8]$/.test(code) ? code.slice(-1) : pressed;
-      if (digit.length === 1) optIdx = (keys.digits || '1234').indexOf(digit);
-    }
-
+    const ansKeys = [hk.ans1, hk.ans2, hk.ans3, hk.ans4];
+    const optIdx = ansKeys.findIndex((k) => Boolean(k) && k === pressed);
     if (optIdx >= 0) {
       const quiz = getState('quiz');
       const curQ = quiz?.questions?.[quiz.currentIndex || 0];
@@ -346,8 +330,11 @@ export function initQuizController({ confirm, toast } = {}) {
     await navigate('home');
   });
 
-  // Nút Nộp bài
+  // Nút Nộp bài (desktop ở cuối bảng câu hỏi + mobile gọn trên thanh tên bài)
   document.getElementById('btn-submit')?.addEventListener('click', () => {
+    requestSubmitQuiz();
+  });
+  document.getElementById('btn-submit-mobile')?.addEventListener('click', () => {
     requestSubmitQuiz();
   });
 

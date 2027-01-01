@@ -57,3 +57,5 @@
 2026-12-24 | Bẫy mới CF-CI-FIX | Mẫu token Cloudflare "Edit Cloudflare Workers" không có sẵn quyền D1: Edit và wrangler d1 execute cần --yes; chỉ chạy d1 execute khi lt9-schema.sql đổi.
 
 2026-12-30 | Bẫy mới CH-04-FIX | teacher_exams bị khóa hasOnlyAllowedFields ở firestore.rules (thêm trường mới phải cập nhật rules); KaTeX \underline{\text{...}} không tự xuống dòng cho câu tiếng Anh dài nên đổi sang .text-underline trước khi render KaTeX.
+2027-01-01 | Bẫy mới CH-05 | Mặc định `lastScreen` của trạng thái giao diện phải là `null` (không đặt `'home'`) để không ghi đè `viewRole='teacher'` ở lần đăng nhập đầu tiên của Giáo viên.
+2027-01-01 | Bẫy mới CH-05-UI2T | `applyFontSizeSetting()` trong `settings-modal.js` chạy sau `initPreferences()` và khi nạp hồ sơ Firestore; phải nhường quyền khi có `data-device-text-scale` để không đè `data-quiz-font` của cỡ chữ 4 mức lúc F5.

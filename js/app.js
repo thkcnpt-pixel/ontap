@@ -22,7 +22,14 @@ import {
   subscribe,
   resetSession,
 } from './core/state.js';
-import { clearSessionCachesOnLogout } from './core/storage.js';
+import {
+  clearSessionCachesOnLogout,
+  readViewState,
+  patchViewState,
+  saveScreenScroll,
+  getScreenScroll,
+  ALLOWED_PERSIST_SCREENS,
+} from './core/storage.js';
 
 import {
   initRouter,
@@ -30,6 +37,7 @@ import {
   navigate,
   setAccessControl,
   setSameScreenPopHandler,
+  setBeforeLeaveScreenHandler,
   currentScreen,
 } from './core/router.js';
 
@@ -122,6 +130,132 @@ function captureDeepLinkParams() {
 }
 
 let currentStudentHomeTab = 'classroom';
+/** UID hiện tại được phép đọc/ghi trạng thái giao diện cục bộ (CH-05) */
+let activeViewUid = null;
+/** Lưu tạm bước Wizard cần khôi phục sau khi `loadSubjects()` hoàn tất trên F5 */
+let pendingWizardRestore = null;
+/** Hủy chu kỳ khôi phục cuộn đang chạy nếu người dùng tự cuộn hoặc đổi màn */
+let cancelScrollRestore = () => {};
+
+function getCurrentScrollViewKey(screen = currentScreen()) {
+  if (screen === 'home') {
+    const sel = getState('selection') || {};
+    const step = Number(sel.wizardStep) || 1;
+    if (step === 1) return `home:1:${currentStudentHomeTab}`;
+    return `home:${step}:${sel.subjectId || 'none'}`;
+  }
+  if (screen === 'ai') {
+    const activeChip = /** @type {HTMLElement|null} */ (document.querySelector('[data-ai-radar-subj].is-active'));
+    return `ai:${activeChip?.dataset.aiRadarSubj || 'default'}`;
+  }
+  if (screen === 'teacher') {
+    const activeTab = /** @type {HTMLElement|null} */ (document.querySelector('[data-teacher-tab].is-active'));
+    return `teacher:${activeTab?.dataset.teacherTab || 'classes'}`;
+  }
+  return null;
+}
+
+function captureCurrentScroll(screen = currentScreen()) {
+  if (!activeViewUid) return;
+  if (!ALLOWED_PERSIST_SCREENS.includes(screen)) return;
+  if (document.body.dataset.screen === 'quiz') return;
+  if (document.querySelector('dialog[open]')) return;
+  const viewKey = getCurrentScrollViewKey(screen);
+  if (!viewKey) return;
+  saveScreenScroll(activeViewUid, viewKey, window.scrollY || 0);
+}
+
+function scheduleScrollRestore(viewKey, { fallbackTop = true } = {}) {
+  cancelScrollRestore();
+  if (!activeViewUid || !viewKey) return;
+  if (currentScreen() === 'quiz' || document.body.dataset.screen === 'quiz') return;
+
+  const targetY = getScreenScroll(activeViewUid, viewKey);
+  if (targetY <= 0) {
+    if (fallbackTop) window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    return;
+  }
+
+  let cancelled = false;
+  let rafId = 0;
+  const timers = [];
+  const abortOnUserScroll = (e) => {
+    if (e.type === 'keydown' && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) {
+      return;
+    }
+    cleanup();
+  };
+  const cleanup = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    timers.forEach((id) => clearTimeout(id));
+    timers.length = 0;
+    window.removeEventListener('wheel', abortOnUserScroll);
+    window.removeEventListener('touchstart', abortOnUserScroll);
+    window.removeEventListener('pointerdown', abortOnUserScroll);
+    window.removeEventListener('keydown', abortOnUserScroll);
+  };
+  cancelScrollRestore = cleanup;
+
+  window.addEventListener('wheel', abortOnUserScroll, { passive: true });
+  window.addEventListener('touchstart', abortOnUserScroll, { passive: true });
+  window.addEventListener('pointerdown', abortOnUserScroll, { passive: true });
+  window.addEventListener('keydown', abortOnUserScroll, { passive: true });
+
+  const applyOnce = () => {
+    if (cancelled) return;
+    if (currentScreen() === 'quiz' || document.body.dataset.screen === 'quiz') {
+      cleanup();
+      return;
+    }
+    if (getCurrentScrollViewKey() !== viewKey || document.querySelector('dialog[open]')) {
+      cleanup();
+      return;
+    }
+    window.scrollTo({ top: targetY, left: 0, behavior: 'instant' });
+    if (Math.abs((window.scrollY || 0) - targetY) <= 4) {
+      cleanup();
+    }
+  };
+
+  rafId = requestAnimationFrame(() => {
+    applyOnce();
+    if (!cancelled) {
+      timers.push(setTimeout(applyOnce, 120));
+      timers.push(setTimeout(() => {
+        applyOnce();
+        cleanup();
+      }, 380));
+    }
+  });
+}
+
+function initViewStateScrollPersistence() {
+  let scrollSaveTimer = null;
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (!activeViewUid) return;
+      const scr = currentScreen();
+      if (!ALLOWED_PERSIST_SCREENS.includes(scr) || document.body.dataset.screen === 'quiz') return;
+      clearTimeout(scrollSaveTimer);
+      scrollSaveTimer = setTimeout(() => captureCurrentScroll(scr), 150);
+    },
+    { passive: true }
+  );
+  window.addEventListener('pagehide', () => captureCurrentScroll());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') captureCurrentScroll();
+  });
+  window.addEventListener('thkc:capture-view-scroll', () => captureCurrentScroll());
+  window.addEventListener('thkc:restore-view-scroll', (e) => {
+    const scr = currentScreen();
+    if (!ALLOWED_PERSIST_SCREENS.includes(scr) || document.body.dataset.screen === 'quiz') return;
+    const explicitKey = /** @type {CustomEvent} */ (e).detail?.viewKey;
+    scheduleScrollRestore(explicitKey || getCurrentScrollViewKey(scr), { fallbackTop: Boolean(/** @type {CustomEvent} */ (e).detail?.fallbackTop) });
+  });
+}
 
 function syncHomeWizardNavVisibility(step = Number(getState('selection')?.wizardStep) || 1, tabName = currentStudentHomeTab) {
   const nav = document.getElementById('home-wizard-nav');
@@ -129,8 +263,13 @@ function syncHomeWizardNavVisibility(step = Number(getState('selection')?.wizard
   nav.hidden = !(step > 1 || (step === 1 && tabName === 'practice'));
 }
 
-export function setStudentHomeTab(tabName = 'classroom') {
+export function setStudentHomeTab(tabName = 'classroom', { persist = true, restoreScroll = true } = {}) {
   const target = ['classroom', 'practice', 'progress'].includes(tabName) ? tabName : 'classroom';
+  const step = Number(getState('selection')?.wizardStep) || 1;
+  if (persist && currentScreen() === 'home' && step === 1 && currentStudentHomeTab !== target) {
+    captureCurrentScroll('home');
+    pendingWizardRestore = null;
+  }
   currentStudentHomeTab = target;
   const tabsWrap = document.getElementById('student-home-tabs');
   if (tabsWrap) {
@@ -150,7 +289,16 @@ export function setStudentHomeTab(tabName = 'classroom') {
       /** @type {HTMLElement} */ (panel).hidden = pName !== target;
     });
   }
-  syncHomeWizardNavVisibility(Number(getState('selection')?.wizardStep) || 1, target);
+  syncHomeWizardNavVisibility(step, target);
+  if (persist && activeViewUid) {
+    patchViewState(activeViewUid, (vs) => {
+      vs.home.tab = target;
+      return vs;
+    });
+  }
+  if (restoreScroll && currentScreen() === 'home' && step === 1) {
+    scheduleScrollRestore(`home:1:${target}`, { fallbackTop: true });
+  }
 }
 
 function initStudentHomeTabs() {
@@ -177,7 +325,7 @@ function initStudentHomeTabs() {
     setStudentHomeTab(nextTab.dataset.homeTab || 'classroom');
     nextTab.focus();
   });
-  setStudentHomeTab('classroom');
+  setStudentHomeTab('classroom', { persist: false, restoreScroll: false });
 }
 
 function initInAppBrowserBanner() {
@@ -254,6 +402,13 @@ function bootstrap() {
 
   // 1) Khởi tạo Router & quyền truy cập màn hình
   initRouter();
+  initViewStateScrollPersistence();
+  setBeforeLeaveScreenHandler((prevScreen) => {
+    cancelScrollRestore();
+    if (ALLOWED_PERSIST_SCREENS.includes(prevScreen)) {
+      captureCurrentScroll(prevScreen);
+    }
+  });
   setAccessControl((target) => {
     const user = getState('user');
     if (!user && target !== 'login') return 'login';
@@ -275,13 +430,19 @@ function bootstrap() {
         }
         return;
       }
+      if (activeViewUid) {
+        patchViewState(activeViewUid, (vs) => {
+          vs.lastScreen = 'home';
+          return vs;
+        });
+      }
       refreshHomeHistory();
       refreshHomeAiSummaryBar();
       refreshStudentClassroomWidget();
       const subjects = getState('subjects');
       if (subjects && subjects.length) renderSubjectCards(subjects);
       const step = getState('selection').wizardStep || 1;
-      goToWizardStep(step, { pushHistory: false });
+      goToWizardStep(step, { pushHistory: false, persist: !pendingWizardRestore, restoreScroll: true });
       applyPendingDeepLinkIfAny();
     },
   });
@@ -289,21 +450,43 @@ function bootstrap() {
   setSameScreenPopHandler((histState) => {
     if (currentScreen() !== 'home') return false;
     const step = Number(histState?.wizardStep) || 1;
-    goToWizardStep(step, { pushHistory: false });
+    goToWizardStep(step, { pushHistory: false, persist: true, restoreScroll: true });
     return true;
   });
 
   onScreen('quiz', {
-    enter: () => resetSmartHeader(),
+    enter: () => {
+      cancelScrollRestore();
+      pendingWizardRestore = null;
+      resetSmartHeader();
+    },
     leave: () => cleanupQuizScreen(),
   });
 
   onScreen('ai', {
-    enter: () => renderStudentAiDashboard(),
+    enter: () => {
+      if (activeViewUid) {
+        patchViewState(activeViewUid, (vs) => {
+          vs.lastScreen = 'ai';
+          return vs;
+        });
+      }
+      renderStudentAiDashboard();
+      scheduleScrollRestore(getCurrentScrollViewKey('ai'), { fallbackTop: true });
+    },
   });
 
   onScreen('teacher', {
-    enter: () => renderTeacherLmsScreen(),
+    enter: () => {
+      if (activeViewUid) {
+        patchViewState(activeViewUid, (vs) => {
+          vs.lastScreen = 'teacher';
+          return vs;
+        });
+      }
+      renderTeacherLmsScreen();
+      scheduleScrollRestore(getCurrentScrollViewKey('teacher'), { fallbackTop: true });
+    },
   });
 
   // 2) Khởi tạo các module UI & Offline
@@ -486,9 +669,28 @@ function registerServiceWorker() {
    XÁC THỰC & ĐỒNG BỘ KHI ĐĂNG NHẬP
    ========================================================================== */
 
+function resetAccountLocalUiState(nextUid = null) {
+  cancelScrollRestore();
+  pendingWizardRestore = null;
+  activeViewUid = null;
+  setStudentHomeTab('classroom', { persist: false, restoreScroll: false });
+  const topicSearchInput = /** @type {HTMLInputElement|null} */ (document.getElementById('step2-topic-search'));
+  if (topicSearchInput) topicSearchInput.value = '';
+  const catList = document.getElementById('category-accordion-list');
+  if (catList) catList.innerHTML = '';
+  document.querySelectorAll('input[name="quizPart"]').forEach((el) => {
+    /** @type {HTMLInputElement} */ (el).checked = true;
+  });
+  window.dispatchEvent(new CustomEvent('thkc:account-changed', { detail: { uid: nextUid } }));
+}
+
 async function handleAuthStateChange(fbUser) {
   const loader = document.getElementById('app-loader');
   const myEpoch = ++authEpoch;
+  const prevUid = activeViewUid;
+  if (prevUid && prevUid !== (fbUser?.uid || null)) {
+    resetAccountLocalUiState(fbUser?.uid || null);
+  }
   // Do not leave lock-screen notifications linked to a different signed-in user.
   if (navigator.serviceWorker?.controller) {
     navigator.serviceWorker.controller.postMessage({ type:'LT9_ACCOUNT', uid:fbUser?.uid || null });
@@ -525,7 +727,7 @@ async function handleAuthStateChange(fbUser) {
     if (examCodeInput) examCodeInput.value = '';
     const classCodeInput = /** @type {HTMLInputElement|null} */ (document.getElementById('input-class-code'));
     if (classCodeInput) classCodeInput.value = '';
-    setStudentHomeTab('classroom');
+    resetAccountLocalUiState(null);
     await navigate('login', { replace: true, force: true });
     resetLoginFormState();
     hideLoader(loader);
@@ -578,15 +780,61 @@ async function handleAuthStateChange(fbUser) {
   syncRoleModeUI();
   syncStep3InlineSettingsUI();
 
-  // Điều hướng thẳng vào không gian tương ứng theo vai trò (Học sinh hoặc Giáo viên)
-  patchState('selection', { wizardStep: 1 });
+  // Khôi phục trạng thái màn / tab / chuyên đề cục bộ theo tài khoản (không bao giờ khôi phục màn thi `quiz`)
+  activeViewUid = user.uid;
+  const savedView = readViewState(user.uid);
+  let hasPendingDeepLink = false;
+  try {
+    hasPendingDeepLink = Boolean(
+      sessionStorage.getItem('thkc_deeplink_exam') || sessionStorage.getItem('thkc_deeplink_join')
+    );
+  } catch { /* ignore */ }
+
+  patchState('selection', {
+    wizardStep: 1,
+    parts: Array.isArray(savedView?.home?.parts) && savedView.home.parts.length ? savedView.home.parts : [1, 2, 3],
+  });
+  setStudentHomeTab(hasPendingDeepLink ? 'classroom' : (savedView?.home?.tab || 'classroom'), {
+    persist: false,
+    restoreScroll: false,
+  });
+
   const hashTarget = window.location.hash;
   const canTeacher = user.role === 'teacher' || user.role === 'admin' || getState('user')?.role === 'teacher' || getState('user')?.role === 'admin';
   let initialScreen = getState('user')?.viewRole === 'teacher' ? 'teacher' : 'home';
   if (hashTarget === '#teacher' && canTeacher) {
     initialScreen = 'teacher';
+  } else if (hasPendingDeepLink) {
+    initialScreen = 'home';
+  } else if (savedView?.lastScreen === 'teacher' && canTeacher) {
+    initialScreen = 'teacher';
+  } else if (savedView?.lastScreen === 'ai') {
+    initialScreen = 'ai';
+  } else if (savedView?.lastScreen === 'home') {
+    initialScreen = 'home';
   }
-  if (!currentScreen() || currentScreen() === 'login') {
+
+  if (
+    initialScreen === 'home' &&
+    !hasPendingDeepLink &&
+    savedView?.home?.wizardStep > 1 &&
+    savedView?.home?.subjectId
+  ) {
+    pendingWizardRestore = {
+      uid: user.uid,
+      wizardStep: savedView.home.wizardStep,
+      subjectId: savedView.home.subjectId,
+      topicId: savedView.home.topicId || null,
+      topicName: savedView.home.topicName || null,
+      levelId: savedView.home.levelId || null,
+      levelName: savedView.home.levelName || null,
+      parts: savedView.home.parts || [1, 2, 3],
+    };
+  } else {
+    pendingWizardRestore = null;
+  }
+
+  if (!currentScreen() || currentScreen() === 'login' || (prevUid && prevUid !== user.uid)) {
     await navigate(initialScreen, { replace: true, force: true });
   }
   if (myEpoch !== authEpoch) return;
@@ -637,6 +885,31 @@ async function refreshSubjects(epoch) {
     if (epoch !== authEpoch) return;
     if (status) status.hidden = true;
     renderSubjectCards(subjects);
+    if (
+      pendingWizardRestore &&
+      pendingWizardRestore.uid === activeViewUid &&
+      currentScreen() === 'home'
+    ) {
+      const restore = pendingWizardRestore;
+      pendingWizardRestore = null;
+      if (getSubjectById(restore.subjectId)) {
+        patchState('selection', {
+          subjectId: restore.subjectId,
+          topicId: restore.topicId,
+          topicName: restore.topicName,
+          levelId: restore.levelId,
+          levelName: restore.levelName,
+          parts: restore.parts,
+        });
+        document.querySelectorAll('input[name="quizPart"]').forEach((el) => {
+          const inp = /** @type {HTMLInputElement} */ (el);
+          inp.checked = restore.parts.includes(Number(inp.value));
+        });
+        goToWizardStep(restore.wizardStep, { pushHistory: false, persist: false, restoreScroll: true });
+      }
+    } else if (currentScreen() === 'home' && Number(getState('selection')?.wizardStep || 1) === 1) {
+      scheduleScrollRestore(getCurrentScrollViewKey('home'), { fallbackTop: false });
+    }
     // Cập nhật số câu khi manifest về sau danh mục cục bộ.
     if (overlayReady) return;
     await overlay;
@@ -1034,13 +1307,24 @@ function bindHomeWizardEvents() {
       return;
     }
 
-    // 2) Bấm tiêu đề chuyên đề -> xổ / thu danh sách mức độ
+    // 2) Bấm tiêu đề chuyên đề -> xổ / thu danh sách mức độ & lưu trạng thái mở theo môn + tài khoản
     const headerBtn = target.closest('.category-item__header');
     if (headerBtn) {
       const itemEl = headerBtn.closest('.category-item');
       if (!itemEl) return;
       const isOpen = itemEl.classList.toggle('is-open');
       headerBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      const subjectId = getState('selection')?.subjectId;
+      if (activeViewUid && subjectId) {
+        const openTopics = [...catListEl.querySelectorAll('.category-item.is-open')]
+          .map((el) => /** @type {HTMLElement} */ (el).dataset.topicId)
+          .filter(Boolean);
+        patchViewState(activeViewUid, (vs) => {
+          const prev = vs.home.step2BySubject[subjectId] || { search: '' };
+          vs.home.step2BySubject[subjectId] = { ...prev, openTopics };
+          return vs;
+        });
+      }
     }
   });
 
@@ -1061,17 +1345,22 @@ function bindHomeWizardEvents() {
     updateStep3BreakdownAndPreview();
   });
 
-  // Tìm nhanh chuyên đề ở Bước 2 (debounce 150ms)
+  // Tìm nhanh chuyên đề ở Bước 2 (debounce 150ms) + lưu theo môn & tài khoản
   const topicSearchInput = /** @type {HTMLInputElement|null} */ (document.getElementById('step2-topic-search'));
   let topicSearchTimer = null;
   topicSearchInput?.addEventListener('input', () => {
     clearTimeout(topicSearchTimer);
     topicSearchTimer = setTimeout(() => {
-      const q = topicSearchInput.value.trim().toLowerCase();
-      document.querySelectorAll('#category-accordion-list .category-item').forEach((item) => {
-        const title = item.querySelector('.category-item__title')?.textContent?.toLowerCase() || '';
-        /** @type {HTMLElement} */ (item).hidden = Boolean(q) && !title.includes(q);
-      });
+      const rawQuery = topicSearchInput.value;
+      applyStep2TopicSearchFilter(rawQuery);
+      const subjectId = getState('selection')?.subjectId;
+      if (activeViewUid && subjectId) {
+        patchViewState(activeViewUid, (vs) => {
+          const prev = vs.home.step2BySubject[subjectId] || {};
+          vs.home.step2BySubject[subjectId] = { ...prev, search: rawQuery.slice(0, 80) };
+          return vs;
+        });
+      }
     }, 150);
   });
 
@@ -1244,6 +1533,20 @@ function syncSelectedPartsFromDOM() {
     if (input.checked) selected.push(Number(input.value));
   });
   patchState('selection', { parts: selected });
+  if (activeViewUid && selected.length > 0) {
+    patchViewState(activeViewUid, (vs) => {
+      vs.home.parts = [...selected];
+      return vs;
+    });
+  }
+}
+
+function applyStep2TopicSearchFilter(rawQuery = '') {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  document.querySelectorAll('#category-accordion-list .category-item').forEach((item) => {
+    const title = item.querySelector('.category-item__title')?.textContent?.toLowerCase() || '';
+    /** @type {HTMLElement} */ (item).hidden = Boolean(q) && !title.includes(q);
+  });
 }
 
 /**
@@ -1302,13 +1605,32 @@ function handleSubjectPick(subj) {
  * Chuyển đổi giữa các màn hình con trong Wizard Trang chủ (`1`, `2`, `3`).
  * @param {1|2|3} step
  */
-export function goToWizardStep(step, { pushHistory = true } = {}) {
+export function goToWizardStep(step, { pushHistory = true, persist = true, restoreScroll = true } = {}) {
   const selection = getState('selection');
   const subject = getSubjectById(selection.subjectId);
+
+  if (persist && currentScreen() === 'home') {
+    captureCurrentScroll('home');
+    pendingWizardRestore = null;
+  }
 
   // Nếu chưa chọn môn mà đòi vào bước sau -> đưa về bước 1
   const targetStep = Number(!subject && step !== 1 ? 1 : step) || 1;
   patchState('selection', { wizardStep: targetStep });
+
+  if (persist && activeViewUid) {
+    const nextSel = getState('selection');
+    patchViewState(activeViewUid, (vs) => {
+      vs.home.wizardStep = targetStep;
+      vs.home.subjectId = nextSel.subjectId || null;
+      vs.home.topicId = nextSel.topicId || null;
+      vs.home.topicName = nextSel.topicName || null;
+      vs.home.levelId = nextSel.levelId || null;
+      vs.home.levelName = nextSel.levelName || null;
+      if (Array.isArray(nextSel.parts) && nextSel.parts.length) vs.home.parts = [...nextSel.parts];
+      return vs;
+    });
+  }
 
   if (pushHistory && currentScreen() === 'home') {
     try {
@@ -1338,7 +1660,9 @@ export function goToWizardStep(step, { pushHistory = true } = {}) {
     populateStep3Config(subject);
   }
 
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (restoreScroll) {
+    scheduleScrollRestore(getCurrentScrollViewKey('home'), { fallbackTop: true });
+  }
 }
 
 /**
@@ -1429,8 +1753,11 @@ function renderTopicAccordion(subject, topics) {
   ));
   frag.appendChild(allWrap);
 
+  const savedStep2 = activeViewUid ? readViewState(activeViewUid)?.home?.step2BySubject?.[subject.id] : null;
+  const savedOpenTopics = Array.isArray(savedStep2?.openTopics) ? new Set(savedStep2.openTopics) : null;
+
   topics.forEach((topic, idx) => {
-    const isOpen = idx === 0;
+    const isOpen = savedOpenTopics ? savedOpenTopics.has(topic.id) : idx === 0;
     const item = document.createElement('div');
     item.className = `category-item${isOpen ? ' is-open' : ''}`;
     item.dataset.topicId = topic.id;
@@ -1474,6 +1801,15 @@ function renderTopicAccordion(subject, topics) {
   });
 
   listEl.appendChild(frag);
+
+  const topicSearchInput = /** @type {HTMLInputElement|null} */ (document.getElementById('step2-topic-search'));
+  const restoredSearch = savedStep2?.search || '';
+  if (topicSearchInput) topicSearchInput.value = restoredSearch;
+  applyStep2TopicSearchFilter(restoredSearch);
+
+  if (currentScreen() === 'home' && Number(getState('selection')?.wizardStep) === 2) {
+    scheduleScrollRestore(`home:2:${subject.id}`, { fallbackTop: false });
+  }
 }
 
 /**
@@ -1481,7 +1817,13 @@ function renderTopicAccordion(subject, topics) {
  * @param {{id: string, name: string, icon: string, total: number}} subject
  */
 async function populateStep3Config(subject) {
-  const { topicId, topicName, levelId, levelName } = getState('selection');
+  const { topicId, topicName, levelId, levelName, parts } = getState('selection');
+  if (Array.isArray(parts) && parts.length > 0) {
+    document.querySelectorAll('input[name="quizPart"]').forEach((el) => {
+      const inp = /** @type {HTMLInputElement} */ (el);
+      inp.checked = parts.includes(Number(inp.value));
+    });
+  }
   const subjBadge = document.getElementById('step3-subject-badge');
   const scopeBadge = document.getElementById('step3-scope-badge');
   const statusBadge = document.getElementById('step3-status-badge');

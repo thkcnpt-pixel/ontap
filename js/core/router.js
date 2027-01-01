@@ -32,10 +32,17 @@ let navToken = 0;
 let isHandlingPopState = false;
 /** @type {null | ((state: any) => boolean)} */
 let sameScreenPopHandler = null;
+/** @type {null | ((prevScreen: string, nextScreen: string) => void)} */
+let beforeLeaveScreenHandler = null;
 
 /** Đăng ký bộ xử lý nút Back nội bộ trong cùng 1 màn hình (VD: lùi bước Wizard 3 -> 2 -> 1). */
 export function setSameScreenPopHandler(fn) {
   sameScreenPopHandler = typeof fn === 'function' ? fn : null;
+}
+
+/** Đăng ký hook chạy ngay trước khi ẩn màn hình hiện tại (dùng lưu vị trí cuộn trước khi reset). */
+export function setBeforeLeaveScreenHandler(fn) {
+  beforeLeaveScreenHandler = typeof fn === 'function' ? fn : null;
 }
 
 /* --------------------------------------------------------------------------
@@ -152,6 +159,7 @@ export async function navigate(name, opts = {}) {
   // 4) Rời màn hình cũ
   const prev = current ? screens.get(current) : null;
   if (prev) {
+    try { beforeLeaveScreenHandler?.(current, name); } catch (err) { console.error('[router] beforeLeave lỗi:', err); }
     try { prev.hooks.leave?.(); } catch (err) { console.error('[router] leave lỗi:', err); }
     prev.el.hidden = true;
   }

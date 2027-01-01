@@ -20,6 +20,7 @@
 
 import { getState, subscribe } from '../core/state.js';
 import { escapeHtml, isSafeResourceUrl } from '../core/dom.js';
+import { readViewState, patchViewState } from '../core/storage.js';
 import {
   fetchMyTeacherRequest,
   submitTeacherRequest,
@@ -192,7 +193,74 @@ let selectedExportTemplate = 'exam_scores';
 let assignedExamsClassFilter = 'all';
 let assignedExamsSearch = '';
 let examPreviewReqSeq = 0;
+let hydratedTeacherUid = null;
+let activeTeacherTabKey = 'classes';
 const knownSubmissionCountByExamId = new Map();
+
+function persistTeacherViewPatch(updater) {
+  const uid = getState('user')?.uid;
+  if (!uid) return;
+  patchViewState(uid, (vs) => {
+    updater(vs.teacher);
+    return vs;
+  });
+}
+
+function resetTeacherViewStateForAccount() {
+  hydratedTeacherUid = null;
+  activeTeacherTabKey = 'classes';
+  assignedExamsClassFilter = 'all';
+  assignedExamsSearch = '';
+  analyticsViewMode = 'exam';
+  analyticsClassFilter = 'all';
+  analyticsScoreMode = 'latest';
+  analyticsClassScoreMode = 'first';
+  activeTeacherExamId = null;
+  activeGradebookClassId = null;
+
+  const setVal = (id, v) => {
+    const el = /** @type {HTMLInputElement|HTMLSelectElement|null} */ (document.getElementById(id));
+    if (el) el.value = v;
+  };
+  setVal('assigned-exams-class-filter', 'all');
+  setVal('assigned-exams-search', '');
+  setVal('analytics-search-input', '');
+  setVal('analytics-filter-select', 'all');
+  setVal('analytics-sort-select', 'score_desc');
+  setVal('analytics-score-mode-select', 'latest');
+  setVal('analytics-class-score-mode-select', 'first');
+  switchAnalyticsViewMode('exam');
+  activateTeacherTab('classes', { persist: false, skipReload: true, restoreScroll: false });
+}
+
+function hydrateTeacherViewStateForUser(uid) {
+  if (!uid || hydratedTeacherUid === uid) return;
+  hydratedTeacherUid = uid;
+  const tv = readViewState(uid)?.teacher;
+  if (!tv) return;
+
+  assignedExamsClassFilter = tv.assignedClassFilter || 'all';
+  assignedExamsSearch = tv.assignedSearch || '';
+  analyticsViewMode = tv.analyticsViewMode === 'class' ? 'class' : 'exam';
+  activeTeacherExamId = tv.analyticsExamId || null;
+  analyticsClassFilter = tv.analyticsClassFilter || 'all';
+  analyticsScoreMode = tv.analyticsScoreMode || 'latest';
+  activeGradebookClassId = tv.analyticsGradebookClassId || null;
+  analyticsClassScoreMode = tv.analyticsClassScoreMode || 'first';
+
+  const setVal = (id, v) => {
+    const el = /** @type {HTMLInputElement|HTMLSelectElement|null} */ (document.getElementById(id));
+    if (el && typeof v === 'string') el.value = v;
+  };
+  setVal('assigned-exams-search', assignedExamsSearch);
+  setVal('analytics-search-input', tv.analyticsSearch || '');
+  setVal('analytics-filter-select', tv.analyticsFilter || 'all');
+  setVal('analytics-sort-select', tv.analyticsSort || 'score_desc');
+  setVal('analytics-score-mode-select', analyticsScoreMode);
+  setVal('analytics-class-score-mode-select', analyticsClassScoreMode);
+  switchAnalyticsViewMode(analyticsViewMode);
+  activateTeacherTab(tv.tab || 'classes', { persist: false, skipReload: true, restoreScroll: false });
+}
 
 function canManageAssignment(ex, user = getState('user')) {
   return Boolean(user?.uid && ex && (ex.teacherId === user.uid || isCurrentUserAdmin(user)));
@@ -510,6 +578,10 @@ function renderAssignedExamsViews() {
         const searchEl = /** @type {HTMLInputElement|null} */ (document.getElementById('assigned-exams-search'));
         if (clsEl) clsEl.value = 'all';
         if (searchEl) searchEl.value = '';
+        persistTeacherViewPatch((t) => {
+          t.assignedClassFilter = 'all';
+          t.assignedSearch = '';
+        });
         renderAssignedExamsViews();
       });
     } else {
@@ -659,11 +731,15 @@ function isCurrentUserAdmin(user = getState('user')) {
   );
 }
 
-function activateTeacherTab(tabKey) {
+function activateTeacherTab(tabKey, { persist = true, skipReload = false, restoreScroll = true } = {}) {
   let key = tabKey || 'classes';
   if (key === 'admin-teachers' && !isCurrentUserAdmin()) {
     key = 'classes';
   }
+  if (persist && document.body.dataset.screen === 'teacher' && activeTeacherTabKey !== key) {
+    window.dispatchEvent(new CustomEvent('thkc:capture-view-scroll'));
+  }
+  activeTeacherTabKey = key;
   document.querySelectorAll('[data-teacher-tab]').forEach((btn) => {
     const isMatch = /** @type {HTMLElement} */ (btn).dataset.teacherTab === key;
     btn.classList.toggle('is-active', isMatch);
@@ -673,6 +749,9 @@ function activateTeacherTab(tabKey) {
     const isMatch = /** @type {HTMLElement} */ (pane).dataset.teacherPane === key;
     /** @type {HTMLElement} */ (pane).hidden = !isMatch;
   });
+  if (persist) {
+    persistTeacherViewPatch((t) => { t.tab = key; });
+  }
   if (key === 'ingest') {
     const samplePre = document.getElementById('ingest-template-preview');
     if (samplePre && !samplePre.textContent?.trim()) {
@@ -681,20 +760,27 @@ function activateTeacherTab(tabKey) {
       }).catch(() => {});
     }
   } else if (key === 'analytics') {
-    renderTeacherLmsScreen({ scope: 'analytics' }).catch(console.warn);
+    if (!skipReload) renderTeacherLmsScreen({ scope: 'analytics' }).catch(console.warn);
   } else if (key === 'assignments') {
     renderAssignedExamsViews();
-    renderTeacherLmsScreen({ scope: 'assignments' }).catch(() => {});
+    if (!skipReload) renderTeacherLmsScreen({ scope: 'assignments' }).catch(console.warn);
   } else if (key === 'admin-teachers') {
-    renderAdminTeacherRequestsPane().catch(() => {});
-    renderAdminAiHealthCard().catch(() => {});
-    renderHarvesterAndErrataConsole().catch(() => {});
+    if (!skipReload) {
+      renderAdminTeacherRequestsPane().catch(() => {});
+      renderAdminAiHealthCard().catch(() => {});
+      renderHarvesterAndErrataConsole().catch(() => {});
+    }
   } else if (key === 'print-studio') {
     initTeacherPrintStudio({ toast: toastFn, onSendToTeaching: openTeachingSpaceFromQuestions });
   } else if (key === 'teaching') {
     loadTeachingUi()
       .then((mod) => mod.initTeachingWorkspace(getTeachingDeps()))
       .catch((err) => console.warn('[teacher-ui] Không nạp được Không gian giảng dạy:', err));
+  }
+  if (restoreScroll && document.body.dataset.screen === 'teacher') {
+    window.dispatchEvent(new CustomEvent('thkc:restore-view-scroll', {
+      detail: { viewKey: `teacher:${key}`, fallbackTop: true },
+    }));
   }
 }
 
@@ -709,6 +795,9 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
   if (typeof confirm === 'function') confirmFn = confirm;
   if (heavyInited) return;
   heavyInited = true;
+  window.addEventListener('thkc:account-changed', () => {
+    resetTeacherViewStateForAccount();
+  });
   subscribe('subjects', (subjects, previous) => {
     if (subjects.length && !previous?.length && !document.getElementById('screen-teacher')?.hidden) {
       populateTeacherScopeSelects().catch(console.warn);
@@ -734,10 +823,12 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
   // 1c) Bộ lọc & tìm kiếm danh sách Đề đã giao tập trung
   document.getElementById('assigned-exams-class-filter')?.addEventListener('change', (e) => {
     assignedExamsClassFilter = /** @type {HTMLSelectElement} */ (e.target).value || 'all';
+    persistTeacherViewPatch((t) => { t.assignedClassFilter = assignedExamsClassFilter; });
     renderAssignedExamsViews();
   });
   document.getElementById('assigned-exams-search')?.addEventListener('input', (e) => {
     assignedExamsSearch = /** @type {HTMLInputElement} */ (e.target).value || '';
+    persistTeacherViewPatch((t) => { t.assignedSearch = assignedExamsSearch.slice(0, 80); });
     renderAssignedExamsViews();
   });
   document.getElementById('btn-refresh-assigned-exams')?.addEventListener('click', async (e) => {
@@ -1237,6 +1328,7 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
       const nextView = /** @type {HTMLElement} */ (btn).dataset.analyticsView === 'class' ? 'class' : 'exam';
       if (analyticsViewMode === nextView) return;
       analyticsViewMode = nextView;
+      persistTeacherViewPatch((t) => { t.analyticsViewMode = analyticsViewMode; });
       document.querySelectorAll('[data-analytics-view]').forEach((b) => {
         const active = /** @type {HTMLElement} */ (b).dataset.analyticsView === analyticsViewMode;
         b.classList.toggle('btn--primary', active);
@@ -1260,24 +1352,32 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     const sel = /** @type {HTMLSelectElement} */ (e.target);
     activeTeacherExamId = sel.value || null;
     analyticsClassFilter = 'all';
+    persistTeacherViewPatch((t) => {
+      t.analyticsExamId = activeTeacherExamId;
+      t.analyticsClassFilter = 'all';
+    });
     const exam = cachedTeacherAssignments.find((a) => a.id === activeTeacherExamId) || null;
     await renderTeacherExamAnalytics(exam);
   });
   document.getElementById('analytics-class-filter-select')?.addEventListener('change', (e) => {
     analyticsClassFilter = /** @type {HTMLSelectElement} */ (e.target).value || 'all';
+    persistTeacherViewPatch((t) => { t.analyticsClassFilter = analyticsClassFilter; });
     rerenderAnalyticsExamCurrentView();
   });
   document.getElementById('analytics-score-mode-select')?.addEventListener('change', (e) => {
     analyticsScoreMode = /** @type {HTMLSelectElement} */ (e.target).value || 'latest';
+    persistTeacherViewPatch((t) => { t.analyticsScoreMode = analyticsScoreMode; });
     rerenderAnalyticsExamCurrentView();
   });
   document.getElementById('analytics-gradebook-class-select')?.addEventListener('change', async (e) => {
     activeGradebookClassId = /** @type {HTMLSelectElement} */ (e.target).value || null;
     selectedGradebookExamIds = [];
+    persistTeacherViewPatch((t) => { t.analyticsGradebookClassId = activeGradebookClassId; });
     await renderTeacherClassGradebookView();
   });
   document.getElementById('analytics-class-score-mode-select')?.addEventListener('change', async (e) => {
     analyticsClassScoreMode = /** @type {HTMLSelectElement} */ (e.target).value || 'first';
+    persistTeacherViewPatch((t) => { t.analyticsClassScoreMode = analyticsClassScoreMode; });
     await renderTeacherClassGradebookView();
   });
   let analyticsSearchTimer = null;
@@ -1286,10 +1386,20 @@ export function initHeavyLmsOnce({ toast, confirm } = {}) {
     if (id === 'analytics-search-input') {
       el?.addEventListener('input', () => {
         clearTimeout(analyticsSearchTimer);
-        analyticsSearchTimer = setTimeout(() => rerenderAnalyticsTableOnly(), 200);
+        analyticsSearchTimer = setTimeout(() => {
+          persistTeacherViewPatch((t) => {
+            t.analyticsSearch = (/** @type {HTMLInputElement} */ (el).value || '').slice(0, 80);
+          });
+          rerenderAnalyticsTableOnly();
+        }, 200);
       });
     } else {
       el?.addEventListener('change', () => {
+        persistTeacherViewPatch((t) => {
+          const val = /** @type {HTMLSelectElement} */ (el).value || '';
+          if (id === 'analytics-filter-select') t.analyticsFilter = val || 'all';
+          if (id === 'analytics-sort-select') t.analyticsSort = val || 'score_desc';
+        });
         rerenderAnalyticsTableOnly();
       });
     }
@@ -1908,6 +2018,8 @@ async function pushBlueprintDraftToStudio() {
 }
 
 export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
+  const activeUid = getState('user')?.uid || null;
+  if (activeUid) hydrateTeacherViewStateForUser(activeUid);
   // Nếu là Admin và đang nạp toàn màn -> nạp độc lập danh sách xin quyền Giáo viên & cập nhật badge đếm
   if (scope === 'all') {
     const currentUser = getState('user');
@@ -2171,6 +2283,11 @@ export async function renderTeacherLmsScreen({ scope = 'all' } = {}) {
 
   if ((scope === 'all' || scope === 'analytics') && isCurrentUserAdmin()) {
     await renderHarvesterAndErrataConsole();
+  }
+  if (document.body.dataset.screen === 'teacher') {
+    window.dispatchEvent(new CustomEvent('thkc:restore-view-scroll', {
+      detail: { viewKey: `teacher:${activeTeacherTabKey}`, fallbackTop: false },
+    }));
   }
 }
 
